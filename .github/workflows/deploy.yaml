@@ -1,0 +1,70 @@
+name: Deploy microservices to AWS (EKS + ECR)
+
+#
+# Builds the two custom images (video-streaming, s3-storage), pushes them to
+# Amazon ECR, then applies the Kubernetes manifests to the EKS cluster created
+# by chapter-7/example-3/aws. MongoDB is pulled from the public Docker Hub image
+# and needs no build or push.
+#
+# Triggers: any push to main, or manual run from the Actions tab.
+#
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  # Image tag for every image built in this run.
+  VERSION: ${{ github.sha }}
+  # Region of the EKS cluster / ECR registry.
+  AWS_REGION: ${{ secrets.AWS_REGION }}
+  EKS_CLUSTER_NAME: ${{ secrets.EKS_CLUSTER_NAME }}
+  # S3 location served by the s3-storage microservice. Defaults match the
+  # docker-compose values; override with secrets/variables if yours differ.
+  S3_AWS_REGION: ${{ secrets.S3_AWS_REGION || 'ap-east-1' }}
+  S3_BUCKET: ${{ secrets.S3_BUCKET || 'tfstate-940104440342-ap-east-1' }}
+  S3_KEY_PREFIX: ${{ secrets.S3_KEY_PREFIX || 'ai-agents-on-eks/' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build images
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: bash ./scripts/build-images.sh
+
+      - name: Push images to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: bash ./scripts/push-images.sh
+
+      - name: Update kubeconfig for EKS
+        run: |
+          aws eks update-kubeconfig \
+            --region "$AWS_REGION" \
+            --name "$EKS_CLUSTER_NAME"
+
+      - name: Deploy to EKS
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: bash ./scripts/deploy.sh
+
+      - name: Seed database fixture (idempotent)
+        run: bash ./scripts/seed-db.sh
