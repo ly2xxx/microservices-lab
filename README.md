@@ -58,12 +58,16 @@ microservices-lab/
 
 3. **GitHub repository secrets** (Settings → Secrets and variables → Actions):
 
-   | Secret | Value | Required? |
+   Non-sensitive values (`AWS_REGION`, `EKS_CLUSTER_NAME`, `S3_*`) may be set as
+   either repository **variables** or **secrets** — the workflow reads both,
+   with the defaults below as fallback. Only the two access keys must be secrets.
+
+   | Name | Value | Required? |
    |---|---|---|
-   | `AWS_ACCESS_KEY_ID` | IAM access key with ECR push + EKS access | yes |
-   | `AWS_SECRET_ACCESS_KEY` | matching secret key | yes |
-   | `AWS_REGION` | cluster/ECR region, e.g. `eu-west-1` | yes |
-   | `EKS_CLUSTER_NAME` | `flixtube` | yes |
+   | `AWS_ACCESS_KEY_ID` | IAM access key with ECR push + EKS access (**secret**) | yes |
+   | `AWS_SECRET_ACCESS_KEY` | matching secret key (**secret**) | yes |
+   | `AWS_REGION` | cluster/ECR region (default `eu-west-1`) | no |
+   | `EKS_CLUSTER_NAME` | (default `flixtube`) | no |
    | `S3_AWS_REGION` | region of the S3 bucket (default `ap-east-1`) | no |
    | `S3_BUCKET` | bucket name (default `tfstate-940104440342-ap-east-1`) | no |
    | `S3_KEY_PREFIX` | object key prefix (default `ai-agents-on-eks/`) | no |

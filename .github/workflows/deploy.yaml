@@ -17,14 +17,15 @@ on:
 env:
   # Image tag for every image built in this run.
   VERSION: ${{ github.sha }}
-  # Region of the EKS cluster / ECR registry.
-  AWS_REGION: ${{ secrets.AWS_REGION }}
-  EKS_CLUSTER_NAME: ${{ secrets.EKS_CLUSTER_NAME }}
+  # Non-sensitive config: accept a repo *variable* first, then a *secret*, then
+  # a default — works regardless of where you store them.
+  AWS_REGION: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'eu-west-1' }}
+  EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || secrets.EKS_CLUSTER_NAME || 'flixtube' }}
   # S3 location served by the s3-storage microservice. Defaults match the
-  # docker-compose values; override with secrets/variables if yours differ.
-  S3_AWS_REGION: ${{ secrets.S3_AWS_REGION || 'ap-east-1' }}
-  S3_BUCKET: ${{ secrets.S3_BUCKET || 'tfstate-940104440342-ap-east-1' }}
-  S3_KEY_PREFIX: ${{ secrets.S3_KEY_PREFIX || 'ai-agents-on-eks/' }}
+  # docker-compose values; override with variables/secrets if yours differ.
+  S3_AWS_REGION: ${{ vars.S3_AWS_REGION || secrets.S3_AWS_REGION || 'ap-east-1' }}
+  S3_BUCKET: ${{ vars.S3_BUCKET || secrets.S3_BUCKET || 'tfstate-940104440342-ap-east-1' }}
+  S3_KEY_PREFIX: ${{ vars.S3_KEY_PREFIX || secrets.S3_KEY_PREFIX || 'ai-agents-on-eks/' }}
 
 jobs:
   deploy:
@@ -39,7 +40,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ secrets.AWS_REGION }}
+          aws-region: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'eu-west-1' }}
 
       - name: Login to Amazon ECR
         id: login-ecr
