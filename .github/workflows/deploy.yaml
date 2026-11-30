@@ -1,24 +1,22 @@
 name: Deploy microservices to AWS (EKS + ECR)
 
 #
-# One pipeline, three jobs:
+# One linear flow:
 #
-#   setup    (manual)           provision/update the EKS cluster and ECR repos
-#                               with the Terraform vendored in ./terraform
-#                               (mirrors chapter-7/example-3/aws)
-#   deploy   (push or manual)   build both images, push to ECR, apply the
-#                               manifests, seed MongoDB — safe to run repeatedly
-#   destroy  (manual + pause)   delete the app (releases the LoadBalancer),
-#                               then terraform destroy the whole stack
+#   setup  ──►  deploy  ──►  destroy (gated)
 #
-# Manual runs: Actions -> "Deploy microservices to AWS (EKS + ECR)" ->
-# "Run workflow" and pick `action` (deploy | setup | destroy).
-#   - `setup` also runs `deploy` afterwards.
-#   - `destroy` additionally requires typing `destroy` into `confirm`, and
-#     passes through the protected `aws-destroy` environment (add required
-#     reviewers there to get the pause/approval).
+#   setup    provision/update the EKS cluster and ECR repos with the Terraform
+#            vendored in ./terraform (mirrors chapter-7/example-3/aws)
+#   deploy   build both images, push to ECR, apply manifests, seed MongoDB.
+#            Runs only if setup succeeded, and is safe to repeat.
+#   destroy  remove the app (releases the LoadBalancer) and terraform destroy.
+#            Only runs when the run is started manually with `teardown` ticked,
+#            and passes through the protected `aws-destroy` environment so it
+#            pauses for approval when reviewers are configured.
 #
-# A push to main always runs `deploy` only.
+# Triggers:
+#   - push to main  : setup -> deploy
+#   - Run workflow  : same, plus destroy afterwards when `teardown` is ticked
 #
 
 on:
@@ -26,19 +24,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      action:
-        description: "Pipeline action"
-        required: true
-        default: deploy
-        type: choice
-        options:
-          - deploy
-          - setup
-          - destroy
-      confirm:
-        description: 'Type "destroy" to confirm the destroy action'
-        required: false
-        type: string
+      teardown:
+        description: "Destroy the whole stack after the run (skips setup/deploy)"
+        type: boolean
+        default: false
 
 # Terraform state and the cluster are shared, so never run two pipelines at
 # the same time. Queue the newer run instead of cancelling the running one.
@@ -65,12 +54,12 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # setup — manual only. Provisions the cluster the same way the chapter-7
-  # README describes, but from CI using the vendored ./terraform copy.
+  # 1) setup — provisions the cluster exactly like the chapter-7 README, from
+  #    CI, using the vendored ./terraform copy and the S3 remote state.
   # ---------------------------------------------------------------------------
   setup:
     name: Setup cluster (Terraform)
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'setup'
+    if: ${{ !inputs.teardown }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -117,14 +106,13 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
-  # deploy — push to main, manual `deploy`, or automatically after `setup`.
-  # Idempotent: every run rebuilds images, re-applies manifests, re-seeds the
-  # fixture (upsert), so it can be run as many times as needed.
+  # 2) deploy — strict dependency on setup: it only runs when setup succeeded.
+  #    Idempotent: rebuilds images, re-applies manifests, re-seeds the fixture.
   # ---------------------------------------------------------------------------
   deploy:
     name: Build and deploy
     needs: [setup]
-    if: always() && (github.event_name == 'push' || inputs.action == 'deploy' || (inputs.action == 'setup' && needs.setup.result == 'success'))
+    if: ${{ !inputs.teardown }}
     runs-on: ubuntu-latest
 
     steps:
@@ -167,14 +155,15 @@ jobs:
         run: bash ./scripts/seed-db.sh
 
   # ---------------------------------------------------------------------------
-  # destroy — manual only, with a typed confirmation and a protected
-  # environment (aws-destroy) so it pauses for approval when configured.
-  # Deletes the app first so the classic LoadBalancer is released, then runs
-  # terraform destroy.
+  # 3) destroy — last stage of the same flow. Manual runs only (tick
+  #    `teardown`), and gated by the protected `aws-destroy` environment.
+  #    Deletes the app first so the classic LoadBalancer is released, then
+  #    runs terraform destroy.
   # ---------------------------------------------------------------------------
   destroy:
     name: Destroy (requires confirmation)
-    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy' && inputs.confirm == 'destroy'
+    needs: [deploy]
+    if: ${{ always() && inputs.teardown }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: aws-destroy

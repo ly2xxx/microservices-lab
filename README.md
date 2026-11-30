@@ -46,11 +46,11 @@ microservices-lab/
 
 1. **Provision the cluster** — either from the pipeline or locally.
 
-   *Option A — pipeline (recommended).* Run the workflow with `action: setup`
-   (Actions → *Deploy microservices to AWS (EKS + ECR)* → **Run workflow**).
-   It runs `terraform init/validate/plan/apply` against the copy vendored in
-   [`terraform/`](terraform) — a mirror of `chapter-7/example-3/aws` — and then
-   automatically runs the `deploy` job.
+   *Option A — pipeline (recommended).* Push to `main`, or run the workflow from
+   the Actions tab. The `setup` job runs
+   `terraform init/validate/plan/apply` against the copy vendored in
+   [`terraform/`](terraform) — a mirror of `chapter-7/example-3/aws` — and
+   `deploy` runs automatically once setup succeeds.
 
    *Option B — locally.*
    ```powershell
@@ -119,31 +119,30 @@ microservices-lab/
 
 4. **`aws-destroy` environment** (Settings → Environments → *New environment*).
    The `destroy` job targets this environment. Add **required reviewers** to it
-   so a destroy run pauses for approval. Without reviewers it still requires the
-   typed `destroy` confirmation, but it will not pause.
+   so a teardown run pauses for approval. Without reviewers the job runs as soon
+   as it is reached in the flow.
 
 ## How the pipeline works (`deploy.yaml`)
 
-The workflow has three jobs. A push to `main` runs only `deploy`; manual runs
-choose one action from the **Run workflow** dropdown. Runs are serialised
+The workflow is a single linear flow — `setup` → `deploy` → `destroy` — and
+`deploy` only runs if `setup` succeeds. Runs are serialised
 (`concurrency: flixtube-pipeline`) because they share the Terraform state and
 the cluster.
 
 | How it is started | `setup` | `deploy` | `destroy` |
 |---|---|---|---|
-| push to `main` | — | runs | — |
-| Run workflow → `deploy` | — | runs | — |
-| Run workflow → `setup` | runs, then | runs | — |
-| Run workflow → `destroy` + `confirm: destroy` | — | — | runs (pauses for approval) |
+| push to `main` | runs | runs after setup | — |
+| Run workflow, `teardown` unticked | runs | runs after setup | — |
+| Run workflow, `teardown` ticked | skipped | skipped | runs (pauses for approval) |
 
-### `setup` — manual
+### `setup` — every run except a teardown
 
 1. **Terraform init** — `-backend-config=backend.hcl`, so state comes from S3.
 2. **validate / plan / apply** — same result as the chapter-7 local workflow:
    EKS cluster, node group, IAM roles, two ECR repositories, subnet tags.
 3. **Summary** — the terraform outputs are written to the run summary.
 
-### `deploy` — push, manual, or chained after `setup`
+### `deploy` — only after `setup` succeeds
 
 1. **Checkout** — pulls this repo so the Docker build contexts
    (`./video-streaming`, `./s3-storage`) and manifests are available.
@@ -165,9 +164,10 @@ the cluster.
 8. **Seed database** — `scripts/seed-db.sh` copies `db-fixture/videos.json` into
    the Mongo pod and `mongoimport`s it (idempotent upsert).
 
-### `destroy` — manual, gated
+### `destroy` — teardown runs only
 
-1. **Confirmation** — the job only starts when `confirm` is exactly `destroy`.
+1. **Trigger** — only manual runs with `teardown` ticked; a normal push never
+   reaches this job.
 2. **Environment** — the job waits on the `aws-destroy` environment; add
    required reviewers there for the pause.
 3. **Release the load balancer** — `aws eks update-kubeconfig` (tolerating an
@@ -226,10 +226,11 @@ bash ./scripts/seed-db.sh
 
 ## Teardown
 
-**From the pipeline** — run the workflow with `action: destroy` and type
-`destroy` in the confirmation box. This deletes the workloads (releasing the
-load balancer) and then destroys the whole Terraform stack, including the EKS
-cluster and both ECR repositories.
+**From the pipeline** — Actions → *Deploy microservices to AWS (EKS + ECR)* →
+**Run workflow** → tick **teardown** → *Run*. The `destroy` job removes the
+workloads (releasing the load balancer), then destroys the whole Terraform
+stack, including the EKS cluster and both ECR repositories. A normal push never
+runs this job.
 
 Remove only the application from the cluster (keeps the cluster and ECR images):
 
@@ -258,7 +259,9 @@ terraform destroy
 | `setup` fails: "cluster already exists" / "already exists" on IAM roles | Terraform state in S3 is empty while the stack exists from a local `apply`. Run the one-time state migration in Prerequisites. |
 | `setup` fails at `terraform init`: AccessDenied on the backend | The access key lacks `s3:GetObject`/`PutObject`/`ListBucket` on `tfstate-940104440342-ap-east-1`, or `terraform/backend.hcl` points at the wrong bucket/region. |
 | `destroy` ends with `DependencyViolation` / subnet or ELB still in use | The classic load balancer was not released yet. Re-run the `destroy` job after a few minutes; `scripts/delete.sh` deletes the Service that owns the ELB. |
-| `destroy` asks for state that does not exist | The stack was never applied through this repo's S3 backend — nothing to destroy, or the migration step was skipped. |
+| Push images fails with "repository with name 'video-streaming' does not exist" | The ECR repositories are gone (stack destroyed or never provisioned). `setup` now runs before `deploy` on every push, so re-run the workflow; if it persists, read the `setup` job log. |
+| `deploy` is skipped | `setup` did not succeed — open the `setup` job and fix that failure first (the dependency is intentional). |
+| `destroy` reports there is no state to remove | The stack was never applied through this repo's S3 backend — nothing to destroy, or the migration step was skipped. |
 
 ## Differences from the Azure version
 
