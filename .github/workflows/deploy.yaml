@@ -1,22 +1,23 @@
 name: Deploy microservices to AWS (EKS + ECR)
 
 #
-# One linear flow:
+# Three jobs, one file. Only `deploy` is automatic; the Terraform jobs are
+# human-triggered so commits do not create (or pay for) infrastructure.
 #
-#   setup  ──►  deploy  ──►  destroy (gated)
+#   setup    manual (action=setup)   provision/update the EKS cluster and ECR
+#                                    repos from ./terraform (mirrors
+#                                    chapter-7/example-3/aws)
+#   deploy   push to main, or        build images, push to ECR, apply manifests,
+#            manual (action=deploy)  seed MongoDB. Starts with a preflight that
+#                                    fails fast unless the cluster and both ECR
+#                                    repos exist — so it can never run against
+#                                    missing infrastructure.
+#   destroy  manual (action=destroy  delete the app (releases the LoadBalancer),
+#            + confirm=destroy)      then terraform destroy. Pauses for
+#                                    approval via the `aws-destroy` environment.
 #
-#   setup    provision/update the EKS cluster and ECR repos with the Terraform
-#            vendored in ./terraform (mirrors chapter-7/example-3/aws)
-#   deploy   build both images, push to ECR, apply manifests, seed MongoDB.
-#            Runs only if setup succeeded, and is safe to repeat.
-#   destroy  remove the app (releases the LoadBalancer) and terraform destroy.
-#            Only runs when the run is started manually with `teardown` ticked,
-#            and passes through the protected `aws-destroy` environment so it
-#            pauses for approval when reviewers are configured.
-#
-# Triggers:
-#   - push to main  : setup -> deploy
-#   - Run workflow  : same, plus destroy afterwards when `teardown` is ticked
+# Running `setup` manually also chains `deploy` after it succeeds, so a first
+# bootstrap is one click. A push only ever runs `deploy`.
 #
 
 on:
@@ -24,10 +25,19 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      teardown:
-        description: "Destroy the whole stack after the run (skips setup/deploy)"
-        type: boolean
-        default: false
+      action:
+        description: "Pipeline action"
+        required: true
+        default: deploy
+        type: choice
+        options:
+          - deploy
+          - setup
+          - destroy
+      confirm:
+        description: 'Type "destroy" to confirm the destroy action'
+        required: false
+        type: string
 
 # Terraform state and the cluster are shared, so never run two pipelines at
 # the same time. Queue the newer run instead of cancelling the running one.
@@ -54,12 +64,12 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1) setup — provisions the cluster exactly like the chapter-7 README, from
-  #    CI, using the vendored ./terraform copy and the S3 remote state.
+  # 1) setup — MANUAL ONLY. Never triggered by a push, so commits cannot
+  #    create billable AWS resources.
   # ---------------------------------------------------------------------------
   setup:
-    name: Setup cluster (Terraform)
-    if: ${{ !inputs.teardown }}
+    name: Setup cluster (Terraform, manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'setup'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:
@@ -106,13 +116,14 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
-  # 2) deploy — strict dependency on setup: it only runs when setup succeeded.
-  #    Idempotent: rebuilds images, re-applies manifests, re-seeds the fixture.
+  # 2) deploy — push to main, manual `deploy`, or chained after a manual
+  #    `setup`. The preflight guarantees it only runs against real
+  #    infrastructure. Idempotent: safe to run on every commit.
   # ---------------------------------------------------------------------------
   deploy:
     name: Build and deploy
     needs: [setup]
-    if: ${{ !inputs.teardown }}
+    if: always() && (github.event_name == 'push' || inputs.action == 'deploy' || (inputs.action == 'setup' && needs.setup.result == 'success'))
     runs-on: ubuntu-latest
 
     steps:
@@ -125,6 +136,20 @@ jobs:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
+
+      - name: Preflight — cluster and ECR repositories must exist
+        run: |
+          if ! aws eks describe-cluster --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION" >/dev/null 2>&1; then
+            echo "::error::EKS cluster '$EKS_CLUSTER_NAME' not found. Run this workflow manually with action=setup first."
+            exit 1
+          fi
+          for repo in video-streaming s3-storage; do
+            if ! aws ecr describe-repositories --repository-names "$repo" --region "$AWS_REGION" >/dev/null 2>&1; then
+              echo "::error::ECR repository '$repo' not found. Run this workflow manually with action=setup first."
+              exit 1
+            fi
+          done
+          echo "Cluster '$EKS_CLUSTER_NAME' and ECR repositories found."
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -155,15 +180,14 @@ jobs:
         run: bash ./scripts/seed-db.sh
 
   # ---------------------------------------------------------------------------
-  # 3) destroy — last stage of the same flow. Manual runs only (tick
-  #    `teardown`), and gated by the protected `aws-destroy` environment.
-  #    Deletes the app first so the classic LoadBalancer is released, then
-  #    runs terraform destroy.
+  # 3) destroy — MANUAL ONLY, with a typed confirmation and the protected
+  #    `aws-destroy` environment so it pauses for approval when reviewers are
+  #    configured. Deletes the app first to release the classic LoadBalancer,
+  #    then runs terraform destroy.
   # ---------------------------------------------------------------------------
   destroy:
     name: Destroy (requires confirmation)
-    needs: [deploy]
-    if: ${{ always() && inputs.teardown }}
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy' && inputs.confirm == 'destroy'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: aws-destroy

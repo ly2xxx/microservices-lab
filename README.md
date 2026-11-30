@@ -46,11 +46,12 @@ microservices-lab/
 
 1. **Provision the cluster** — either from the pipeline or locally.
 
-   *Option A — pipeline (recommended).* Push to `main`, or run the workflow from
-   the Actions tab. The `setup` job runs
+   *Option A — pipeline (recommended).* In the Actions tab choose **Run
+   workflow** → `action: setup`. The `setup` job runs
    `terraform init/validate/plan/apply` against the copy vendored in
    [`terraform/`](terraform) — a mirror of `chapter-7/example-3/aws` — and
-   `deploy` runs automatically once setup succeeds.
+   `deploy` runs automatically once setup succeeds. `setup` is **manual only**:
+   pushes to `main` never create infrastructure, so commits cannot add cost.
 
    *Option B — locally.*
    ```powershell
@@ -124,50 +125,57 @@ microservices-lab/
 
 ## How the pipeline works (`deploy.yaml`)
 
-The workflow is a single linear flow — `setup` → `deploy` → `destroy` — and
-`deploy` only runs if `setup` succeeds. Runs are serialised
-(`concurrency: flixtube-pipeline`) because they share the Terraform state and
-the cluster.
+The workflow has three jobs in one file. Only `deploy` is automatic; the
+Terraform jobs are human-triggered so a commit never creates billable
+infrastructure. Runs are serialised (`concurrency: flixtube-pipeline`) because
+they share the Terraform state and the cluster.
 
 | How it is started | `setup` | `deploy` | `destroy` |
 |---|---|---|---|
-| push to `main` | runs | runs after setup | — |
-| Run workflow, `teardown` unticked | runs | runs after setup | — |
-| Run workflow, `teardown` ticked | skipped | skipped | runs (pauses for approval) |
+| push to `main` | — | runs (preflight requires existing infra) | — |
+| Run workflow → `setup` | runs | runs after setup | — |
+| Run workflow → `deploy` | — | runs | — |
+| Run workflow → `destroy` + `confirm: destroy` | — | — | runs (pauses for approval) |
 
-### `setup` — every run except a teardown
+### `setup` — manual only
 
 1. **Terraform init** — `-backend-config=backend.hcl`, so state comes from S3.
 2. **validate / plan / apply** — same result as the chapter-7 local workflow:
    EKS cluster, node group, IAM roles, two ECR repositories, subnet tags.
 3. **Summary** — the terraform outputs are written to the run summary.
 
-### `deploy` — only after `setup` succeeds
+It never runs on a push. If the stack already exists, `apply` is a no-op apart
+from refreshing state.
+
+### `deploy` — push, manual, or chained after `setup`
 
 1. **Checkout** — pulls this repo so the Docker build contexts
    (`./video-streaming`, `./s3-storage`) and manifests are available.
 2. **Configure AWS credentials** — `aws-actions/configure-aws-credentials`
    injects the static access-key secrets into the job environment for the AWS
    CLI and SDK calls.
-3. **Login to Amazon ECR** — `aws-actions/amazon-ecr-login` authenticates Docker
+3. **Preflight** — verifies the EKS cluster and both ECR repositories exist and
+   fails fast (`Run ... action=setup first`) otherwise, so a push can never
+   deploy against missing infrastructure.
+4. **Login to Amazon ECR** — `aws-actions/amazon-ecr-login` authenticates Docker
    and exposes the registry hostname as `steps.login-ecr.outputs.registry`.
-4. **Build images** — `scripts/build-images.sh` runs `docker build` for both
+5. **Build images** — `scripts/build-images.sh` runs `docker build` for both
    services, tagging each as `<registry>/<name>:${GITHUB_SHA}` plus `:latest`.
-5. **Push images** — `scripts/push-images.sh` pushes all four tags to ECR.
-6. **Update kubeconfig** — `aws eks update-kubeconfig --name flixtube` points
+6. **Push images** — `scripts/push-images.sh` pushes all four tags to ECR.
+7. **Update kubeconfig** — `aws eks update-kubeconfig --name flixtube` points
    `kubectl` at the cluster.
-7. **Deploy** — `scripts/deploy.sh`:
+8. **Deploy** — `scripts/deploy.sh`:
    - creates/updates the `s3-storage-secrets` Secret (AWS creds for S3 access),
    - renders `kubernetes/deploy.yaml` with `envsubst` (registry, version, and S3
      config injected),
    - `kubectl apply`s it, then waits for the three rollouts.
-8. **Seed database** — `scripts/seed-db.sh` copies `db-fixture/videos.json` into
+9. **Seed database** — `scripts/seed-db.sh` copies `db-fixture/videos.json` into
    the Mongo pod and `mongoimport`s it (idempotent upsert).
 
-### `destroy` — teardown runs only
+### `destroy` — manual only
 
-1. **Trigger** — only manual runs with `teardown` ticked; a normal push never
-   reaches this job.
+1. **Trigger** — manual runs with `action: destroy` and `confirm: destroy`; a
+   push never reaches this job.
 2. **Environment** — the job waits on the `aws-destroy` environment; add
    required reviewers there for the pause.
 3. **Release the load balancer** — `aws eks update-kubeconfig` (tolerating an
@@ -227,10 +235,10 @@ bash ./scripts/seed-db.sh
 ## Teardown
 
 **From the pipeline** — Actions → *Deploy microservices to AWS (EKS + ECR)* →
-**Run workflow** → tick **teardown** → *Run*. The `destroy` job removes the
-workloads (releasing the load balancer), then destroys the whole Terraform
-stack, including the EKS cluster and both ECR repositories. A normal push never
-runs this job.
+**Run workflow** → `action: destroy` and type `destroy` in `confirm` → *Run*.
+The `destroy` job removes the workloads (releasing the load balancer), then
+destroys the whole Terraform stack, including the EKS cluster and both ECR
+repositories. A normal push never runs this job.
 
 Remove only the application from the cluster (keeps the cluster and ECR images):
 
@@ -260,6 +268,7 @@ terraform destroy
 | `setup` fails at `terraform init`: AccessDenied on the backend | The access key lacks `s3:GetObject`/`PutObject`/`ListBucket` on `tfstate-940104440342-ap-east-1`, or `terraform/backend.hcl` points at the wrong bucket/region. |
 | `destroy` ends with `DependencyViolation` / subnet or ELB still in use | The classic load balancer was not released yet. Re-run the `destroy` job after a few minutes; `scripts/delete.sh` deletes the Service that owns the ELB. |
 | Push images fails with "repository with name 'video-streaming' does not exist" | The ECR repositories are gone (stack destroyed or never provisioned). `setup` now runs before `deploy` on every push, so re-run the workflow; if it persists, read the `setup` job log. |
+| `deploy` fails at "Preflight — cluster and ECR repositories must exist" | The stack is not provisioned (or was destroyed). Run the workflow manually with `action: setup` once, then push/re-run `deploy`. |
 | `deploy` is skipped | `setup` did not succeed — open the `setup` job and fix that failure first (the dependency is intentional). |
 | `destroy` reports there is no state to remove | The stack was never applied through this repo's S3 backend — nothing to destroy, or the migration step was skipped. |
 
