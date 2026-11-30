@@ -127,6 +127,22 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install test dependencies (video-streaming)
+        working-directory: video-streaming
+        run: npm ci
+
+      - name: Test video-streaming
+        working-directory: video-streaming
+        run: npm test
+
+      - name: Install test dependencies (s3-storage)
+        working-directory: s3-storage
+        run: npm ci
+
+      - name: Test s3-storage
+        working-directory: s3-storage
+        run: npm test
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
