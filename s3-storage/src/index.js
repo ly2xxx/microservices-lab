@@ -110,7 +110,7 @@ if (require.main === module) {
     //
     const s3 = new S3Client({ region: AWS_REGION });
 
-    startMicroservice({ s3, bucket: S3_BUCKET, keyPrefix: S3_KEY_PREFIX, port: Number(PORT) })
+    startMicroservice({ s3, bucket: S3_BUCKET, keyPrefix: S3_KEY_PREFIX, host: "0.0.0.0", port: Number(PORT) })
         .then(() => console.log(`Microservice online`))
         .catch(err => {
             console.error("Microservice failed to start.");
