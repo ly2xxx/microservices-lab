@@ -1,25 +1,22 @@
 name: Deploy microservices to AWS (EKS + ECR)
 
 #
-# One file, one connected chain:
+# One connected chain:
 #
-#   setup ──► deploy ──► destroy
+#   setup (paused for human approval) ──► deploy ──► destroy (manual + approval)
 #
-# `setup` always runs first and `deploy` only starts when it succeeded — but
-# `setup` only *applies* Terraform when a human asks for it, so a commit costs
-# nothing:
-#
-#   push to main / action=deploy : setup only *verifies* the cluster and ECR
-#                                  repos exist (describe APIs, a few seconds);
-#                                  nothing is created.
-#   action=setup                 : setup verifies AND runs terraform
-#                                  init/validate/plan/apply, then deploy runs.
-#   action=destroy               : setup/deploy are skipped; destroy runs last
-#                                  in the chain, gated by a typed confirmation
-#                                  and the protected `aws-destroy` environment.
-#
-# If the infrastructure is missing, `setup` fails its verification and `deploy`
-# is skipped — a push can never deploy against a non-existent cluster.
+#   setup    Terraform only: init/validate/plan/apply on ./terraform (mirrors
+#            chapter-7/example-3/aws). Targets the `aws-setup` environment, so
+#            with required reviewers configured the job sits in
+#            "Waiting for approval" until a human approves it — a commit never
+#            provisions (or pays for) anything by itself. If the stack already
+#            exists, apply is a fast no-op.
+#   deploy   Starts only when setup succeeded. Its first check is a read-only
+#            preflight (scripts/verify-cluster.sh) that the EKS cluster and both
+#            ECR repositories exist; then build, push, deploy, seed.
+#   destroy  Last link of the chain. Manual only (action=destroy + confirm),
+#            skipped stages above it are tolerated via `always()`, and it
+#            pauses on the `aws-destroy` environment.
 #
 
 on:
@@ -34,7 +31,6 @@ on:
         type: choice
         options:
           - deploy
-          - setup
           - destroy
       confirm:
         description: 'Type "destroy" to confirm the destroy action'
@@ -66,14 +62,15 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1) setup — always the first stage. Creates infrastructure only for a manual
-  #    `action=setup`; otherwise it just verifies that infrastructure exists.
+  # 1) setup — Terraform only. Pauses on the `aws-setup` environment until a
+  #    human approves (configure required reviewers there).
   # ---------------------------------------------------------------------------
   setup:
-    name: Setup or verify cluster
-    if: github.event_name == 'push' || inputs.action == 'deploy' || inputs.action == 'setup'
+    name: Setup cluster (Terraform)
+    if: inputs.action != 'destroy'
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    environment: aws-setup
     defaults:
       run:
         working-directory: terraform
@@ -89,42 +86,28 @@ jobs:
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           aws-region: ${{ env.AWS_REGION }}
 
-      # Read-only gate for push/manual-deploy runs: no infrastructure is
-      # created on a commit. Skipped when action=setup, because Terraform is
-      # about to create the stack.
-      - name: Verify cluster and ECR repositories exist
-        if: inputs.action != 'setup'
-        working-directory: .
-        run: bash ./scripts/verify-cluster.sh
-
       - name: Set up Terraform
-        if: inputs.action == 'setup'
         uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.9.8
           terraform_wrapper: false
 
       - name: Terraform init
-        if: inputs.action == 'setup'
         run: terraform init -backend-config=backend.hcl
 
       - name: Terraform validate
-        if: inputs.action == 'setup'
         run: terraform validate
 
       - name: Terraform plan
-        if: inputs.action == 'setup'
         run: terraform plan -out=tfplan
 
       - name: Terraform apply
-        if: inputs.action == 'setup'
         run: terraform apply -auto-approve tfplan
 
       - name: Summary
-        if: inputs.action == 'setup'
         run: |
           {
-            echo "### Cluster provisioned"
+            echo "### Cluster ready"
             echo ""
             echo '```'
             terraform output
@@ -132,8 +115,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
-  # 2) deploy — hard dependency on setup (no `always()`): it runs only when the
-  #    setup stage above succeeded. Idempotent, so it runs on every commit.
+  # 2) deploy — hard dependency on setup (no `always()`): it cannot start
+  #    unless setup succeeded. Preflight re-checks the infrastructure first.
   # ---------------------------------------------------------------------------
   deploy:
     name: Build and deploy
@@ -183,9 +166,8 @@ jobs:
         run: bash ./scripts/seed-db.sh
 
   # ---------------------------------------------------------------------------
-  # 3) destroy — last link in the same chain. Manual only; runs even though the
-  #    earlier stages were skipped for this action (`always()`), and pauses on
-  #    the protected `aws-destroy` environment.
+  # 3) destroy — last link in the chain. Manual only; `always()` lets it run
+  #    when setup/deploy were skipped for this action. Pauses on `aws-destroy`.
   # ---------------------------------------------------------------------------
   destroy:
     name: Destroy (requires confirmation)

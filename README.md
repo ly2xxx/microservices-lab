@@ -47,13 +47,12 @@ microservices-lab/
 
 1. **Provision the cluster** — either from the pipeline or locally.
 
-   *Option A — pipeline (recommended).* In the Actions tab choose **Run
-   workflow** → `action: setup`. The `setup` job runs
-   `terraform init/validate/plan/apply` against the copy vendored in
+   *Option A — pipeline (recommended).* Push to `main` (or **Run workflow**),
+   then approve the paused `setup` job in the run (see *Environments* below).
+   It runs `terraform init/validate/plan/apply` against the copy vendored in
    [`terraform/`](terraform) — a mirror of `chapter-7/example-3/aws` — and
-   `deploy` runs automatically once setup succeeds. Terraform only runs when you
-   pick `action: setup` — pushes to `main` merely verify that the stack exists,
-   so commits never create billable infrastructure.
+   `deploy` follows once setup succeeds. Because `setup` waits for a human,
+   a commit never provisions anything on its own.
 
    *Option B — locally.*
    ```powershell
@@ -120,45 +119,42 @@ microservices-lab/
    > `s3:GetObject` / `s3:PutObject` / `s3:ListBucket` on the state bucket
    > `tfstate-940104440342-ap-east-1`.
 
-4. **`aws-destroy` environment** (Settings → Environments → *New environment*).
-   The `destroy` job targets this environment. Add **required reviewers** to it
-   so a destroy run pauses for approval. Without reviewers the job runs as soon
-   as it is reached in the flow.
+4. **Environments** (Settings → Environments → *New environment*) — both jobs
+   named below pause until a reviewer approves, provided you add **required
+   reviewers**:
+
+   | Environment | Used by | Why |
+   |---|---|---|
+   | `aws-setup` | `setup` | stops a push from provisioning (and paying for) infrastructure without a human |
+   | `aws-destroy` | `destroy` | confirms the teardown was intentional |
+
+   Without required reviewers the jobs do not pause.
 
 ## How the pipeline works (`deploy.yaml`)
 
-The workflow is one connected chain — `setup` → `deploy` → `destroy` — and
-`deploy` only runs when `setup` succeeded. `setup` always runs, but it only
-*applies* Terraform when a human asks for it, so a commit creates nothing and
-costs nothing. Runs are serialised (`concurrency: flixtube-pipeline`) because
-they share the Terraform state and the cluster.
+The workflow is one connected chain — `setup` → `deploy` → `destroy`.
+`setup` is Terraform-only and targets the `aws-setup` environment, so it **waits
+for a human approval** before it runs; `deploy` starts only when `setup`
+succeeded. Runs are serialised (`concurrency: flixtube-pipeline`) because they
+share the Terraform state and the cluster.
 
 | How it is started | `setup` | `deploy` | `destroy` |
 |---|---|---|---|
-| push to `main` | verifies infra only | runs after setup | — |
-| Run workflow → `deploy` | verifies infra only | runs after setup | — |
-| Run workflow → `setup` | verifies + terraform apply | runs after setup | — |
+| push to `main` | waits for approval, then terraform apply | runs after setup | — |
+| Run workflow → `deploy` | waits for approval, then terraform apply | runs after setup | — |
 | Run workflow → `destroy` + `confirm: destroy` | skipped | skipped | runs (pauses for approval) |
 
-### `setup` — verify, or provision on request
+### `setup` — Terraform, paused for approval
 
-*Verification (every push / `action=deploy`):* `scripts/verify-cluster.sh` runs
-a read-only gate —
-
-1. `aws eks describe-cluster` must find `flixtube`.
-2. `aws ecr describe-repositories` must find `video-streaming` and `s3-storage`.
-
-If either is missing the job fails with `Run this workflow manually with
-action=setup first`, and `deploy` is skipped.
-
-*Provisioning (`action=setup`):* the same gate is skipped and Terraform runs —
-
-1. **Terraform init** — `-backend-config=backend.hcl`, so state comes from S3.
-2. **validate / plan / apply** — same result as the chapter-7 local workflow:
+1. **Approval gate** — the job sits in *Waiting for approval* on `aws-setup`.
+   Reject/cancel and nothing is created.
+2. **Terraform init** — `-backend-config=backend.hcl`, so state comes from S3.
+3. **validate / plan / apply** — same result as the chapter-7 local workflow:
    EKS cluster, node group, IAM roles, two ECR repositories, subnet tags.
-3. **Summary** — the terraform outputs are written to the run summary.
+4. **Summary** — the terraform outputs are written to the run summary.
 
 If the stack already exists, `apply` is a no-op apart from refreshing state.
+No verification happens here — that lives at the start of `deploy`.
 
 ### `deploy` — only after `setup` succeeds
 
@@ -169,8 +165,7 @@ If the stack already exists, `apply` is a no-op apart from refreshing state.
    CLI and SDK calls.
 3. **Preflight** — `scripts/verify-cluster.sh` re-checks the cluster and both ECR
    repositories before anything is built, so a deploy can never run against a
-   missing stack (this also covers the `action=setup` path, where `setup`
-   skipped its own check).
+   missing stack (safeguard in case the stack was deleted after `setup`).
 4. **Login to Amazon ECR** — `aws-actions/amazon-ecr-login` authenticates Docker
    and exposes the registry hostname as `steps.login-ecr.outputs.registry`.
 5. **Build images** — `scripts/build-images.sh` runs `docker build` for both
@@ -282,7 +277,8 @@ terraform destroy
 | `setup` fails at `terraform init`: AccessDenied on the backend | The access key lacks `s3:GetObject`/`PutObject`/`ListBucket` on `tfstate-940104440342-ap-east-1`, or `terraform/backend.hcl` points at the wrong bucket/region. |
 | `destroy` ends with `DependencyViolation` / subnet or ELB still in use | The classic load balancer was not released yet. Re-run the `destroy` job after a few minutes; `scripts/delete.sh` deletes the Service that owns the ELB. |
 | Push images fails with "repository with name 'video-streaming' does not exist" | The ECR repositories are gone (stack destroyed or never provisioned). `setup` now runs before `deploy` on every push, so re-run the workflow; if it persists, read the `setup` job log. |
-| `setup` at "Verify cluster and ECR repositories exist", or `deploy` at "Preflight — cluster and ECR repositories must exist" | The stack is not provisioned (or was destroyed). Run the workflow manually with `action: setup` once, then push/re-run. Both steps run `scripts/verify-cluster.sh`. |
+| `deploy` at "Preflight — cluster and ECR repositories must exist" | The stack is missing even though `setup` succeeded (deleted afterwards?), or the `aws-setup` environment has no reviewers and `setup` was skipped. Re-run and approve `setup`; the preflight runs `scripts/verify-cluster.sh`. |
+| Run shows *Waiting for approval* | The `setup` (or `destroy`) job is paused on its environment. Open the run → **Review deployments** → approve. This is intentional: pushes never provision on their own. |
 | `deploy` is skipped | `setup` did not succeed — open the `setup` job and fix that failure first (the dependency is intentional). |
 | `destroy` reports there is no state to remove | The stack was never applied through this repo's S3 backend — nothing to destroy, or the migration step was skipped. |
 
