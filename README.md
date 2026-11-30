@@ -13,15 +13,21 @@ The application (matching the chapter-4 `docker-compose.yml`) is:
 | `s3-storage` | built → ECR | ClusterIP | Streams video objects from S3 |
 | `video-streaming` | built → ECR | **LoadBalancer** | Public entrypoint; looks up id in Mongo, forwards to `s3-storage` |
 
-The EKS cluster and ECR repositories are provisioned by the Terraform in
+The EKS cluster and ECR repositories are provisioned by the Terraform copied
+into [`terraform/`](terraform) from
 [chapter-7/example-3/aws](../../chapter-7-main/example-3/aws) (cluster name
-`flixtube`, region `eu-west-1` by default).
+`flixtube`, region `eu-west-1` by default). The pipeline's `setup` job can run
+that Terraform for you; `destroy` tears it down again.
 
 ## Layout
 
 ```
 microservices-lab/
-├── .github/workflows/deploy.yaml   # GitHub Actions pipeline
+├── .github/workflows/deploy.yaml   # GitHub Actions pipeline (setup/deploy/destroy)
+├── terraform/                      # vendored copy of chapter-7/example-3/aws
+│   ├── backend.tf                  # partial S3 backend (state shared by all jobs)
+│   ├── backend.hcl                 # bucket/key/region for that backend
+│   └── *.tf                        # cluster, IAM, ECR repos, network tags
 ├── scripts/
 │   ├── build-images.sh             # builds video-streaming + s3-storage
 │   ├── push-images.sh              # pushes both images to ECR
@@ -38,8 +44,15 @@ microservices-lab/
 
 ## Prerequisites
 
-1. **Provision the cluster** with Terraform from
-   `chapter-7/example-3/aws`:
+1. **Provision the cluster** — either from the pipeline or locally.
+
+   *Option A — pipeline (recommended).* Run the workflow with `action: setup`
+   (Actions → *Deploy microservices to AWS (EKS + ECR)* → **Run workflow**).
+   It runs `terraform init/validate/plan/apply` against the copy vendored in
+   [`terraform/`](terraform) — a mirror of `chapter-7/example-3/aws` — and then
+   automatically runs the `deploy` job.
+
+   *Option B — locally.*
    ```powershell
    cd h:/code/3rd/chapter-7-main/example-3/aws
    terraform init
@@ -47,9 +60,29 @@ microservices-lab/
    terraform plan -out flixtube.tfplan
    terraform apply flixtube.tfplan
    ```
-   This creates the EKS cluster `flixtube`, the two ECR repositories
+
+   Either way this creates the EKS cluster `flixtube`, the two ECR repositories
    `video-streaming` and `s3-storage`, and tags the default-VPC public subnets
-   with `kubernetes.io/role/elb` so the public LoadBalancer can be placed.
+   with `kubernetes.io/role/elb` so the public load balancer can be placed.
+
+   > **One-time state migration — only if the cluster already exists from a
+   > local `terraform apply` (Option B).** The pipeline keeps Terraform state in
+   > S3 ([`terraform/backend.hcl`](terraform/backend.hcl)) so `setup`, `deploy`
+   > and `destroy` see the same infrastructure. Move your local state there
+   > once, otherwise the `setup` job will try to create a second cluster and
+   > fail with "already exists":
+   > ```powershell
+   > Copy-Item h:/code/3rd/chapter-7-main/example-3/aws/terraform.tfstate `
+   >           h:/code/3rd/chapter-8-example-3-main/microservices-lab/terraform/
+   > cd h:/code/3rd/chapter-8-example-3-main/microservices-lab/terraform
+   > terraform init "-backend-config=backend.hcl" -migrate-state
+   > ```
+   > Answer `yes` to copy the existing state, then delete the local
+   > `terraform.tfstate`. (Quote the backend flag on PowerShell 5, as shown;
+   > unquoted `-flag=value` is parsed as several arguments.)
+   >
+   > Skip this if you provisioned the cluster with the `setup` job — CI already
+   > writes to that S3 state.
 
 2. **S3 bucket** with the sample video objects under the key prefix
    `ai-agents-on-eks/` (matching the chapter-4 compose values). The fixture id
@@ -78,11 +111,39 @@ microservices-lab/
    > `ecr:CompleteLayerUpload`) and access the cluster. Because the chapter-7
    > cluster is created with `bootstrap_cluster_creator_admin_permissions = true`,
    > the same identity that ran `terraform apply` has cluster admin access.
+   >
+   > The `setup` job additionally needs the permissions the chapter-7 stack
+   > uses (EKS, IAM role create/attach, EC2 subnet tagging) plus
+   > `s3:GetObject` / `s3:PutObject` / `s3:ListBucket` on the state bucket
+   > `tfstate-940104440342-ap-east-1`.
+
+4. **`aws-destroy` environment** (Settings → Environments → *New environment*).
+   The `destroy` job targets this environment. Add **required reviewers** to it
+   so a destroy run pauses for approval. Without reviewers it still requires the
+   typed `destroy` confirmation, but it will not pause.
 
 ## How the pipeline works (`deploy.yaml`)
 
-Each push to `main` (or manual run) executes the `deploy` job on
-`ubuntu-latest`:
+The workflow has three jobs. A push to `main` runs only `deploy`; manual runs
+choose one action from the **Run workflow** dropdown. Runs are serialised
+(`concurrency: flixtube-pipeline`) because they share the Terraform state and
+the cluster.
+
+| How it is started | `setup` | `deploy` | `destroy` |
+|---|---|---|---|
+| push to `main` | — | runs | — |
+| Run workflow → `deploy` | — | runs | — |
+| Run workflow → `setup` | runs, then | runs | — |
+| Run workflow → `destroy` + `confirm: destroy` | — | — | runs (pauses for approval) |
+
+### `setup` — manual
+
+1. **Terraform init** — `-backend-config=backend.hcl`, so state comes from S3.
+2. **validate / plan / apply** — same result as the chapter-7 local workflow:
+   EKS cluster, node group, IAM roles, two ECR repositories, subnet tags.
+3. **Summary** — the terraform outputs are written to the run summary.
+
+### `deploy` — push, manual, or chained after `setup`
 
 1. **Checkout** — pulls this repo so the Docker build contexts
    (`./video-streaming`, `./s3-storage`) and manifests are available.
@@ -103,6 +164,17 @@ Each push to `main` (or manual run) executes the `deploy` job on
    - `kubectl apply`s it, then waits for the three rollouts.
 8. **Seed database** — `scripts/seed-db.sh` copies `db-fixture/videos.json` into
    the Mongo pod and `mongoimport`s it (idempotent upsert).
+
+### `destroy` — manual, gated
+
+1. **Confirmation** — the job only starts when `confirm` is exactly `destroy`.
+2. **Environment** — the job waits on the `aws-destroy` environment; add
+   required reviewers there for the pause.
+3. **Release the load balancer** — `aws eks update-kubeconfig` (tolerating an
+   already-deleted cluster), then `scripts/delete.sh` removes the workloads and
+   the `video-streaming` Service, which deletes the classic ELB.
+4. **Terraform destroy** — `terraform destroy -auto-approve`, removing the EKS
+   cluster, node group, IAM roles and both ECR repositories (`force_delete`).
 
 ## Testing
 
@@ -154,16 +226,23 @@ bash ./scripts/seed-db.sh
 
 ## Teardown
 
-Remove the application from the cluster (keeps the cluster and ECR images):
+**From the pipeline** — run the workflow with `action: destroy` and type
+`destroy` in the confirmation box. This deletes the workloads (releasing the
+load balancer) and then destroys the whole Terraform stack, including the EKS
+cluster and both ECR repositories.
+
+Remove only the application from the cluster (keeps the cluster and ECR images):
 
 ```powershell
 bash ./scripts/delete.sh
 ```
 
-To remove **everything** including the cluster and ECR repositories, destroy the
-Terraform stack from `chapter-7/example-3/aws`:
+To remove **everything** from your machine instead, point Terraform at the same
+S3 state and destroy:
 
 ```powershell
+cd h:/code/3rd/chapter-8-example-3-main/microservices-lab/terraform
+terraform init "-backend-config=backend.hcl"
 terraform destroy
 ```
 
@@ -176,6 +255,10 @@ terraform destroy
 | `/video` returns 500 | Mongo isn't seeded (run `seed-db.sh`) or the S3 object/path doesn't exist. Check `kubectl logs deploy/video-streaming` and `deploy/s3-storage`. |
 | `/video` returns 404 | The id isn't in the `videos` collection or the S3 key (`S3_KEY_PREFIX + videoPath`) is missing. |
 | `kubectl rollout status` times out for `s3-storage` | Invalid/missing AWS creds or S3 bucket region; the pod crashes because `AWS_REGION`/`S3_BUCKET` are required. |
+| `setup` fails: "cluster already exists" / "already exists" on IAM roles | Terraform state in S3 is empty while the stack exists from a local `apply`. Run the one-time state migration in Prerequisites. |
+| `setup` fails at `terraform init`: AccessDenied on the backend | The access key lacks `s3:GetObject`/`PutObject`/`ListBucket` on `tfstate-940104440342-ap-east-1`, or `terraform/backend.hcl` points at the wrong bucket/region. |
+| `destroy` ends with `DependencyViolation` / subnet or ELB still in use | The classic load balancer was not released yet. Re-run the `destroy` job after a few minutes; `scripts/delete.sh` deletes the Service that owns the ELB. |
+| `destroy` asks for state that does not exist | The stack was never applied through this repo's S3 backend — nothing to destroy, or the migration step was skipped. |
 
 ## Differences from the Azure version
 

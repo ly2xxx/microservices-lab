@@ -1,0 +1,55 @@
+# Creates the EKS control plane.
+
+resource "aws_eks_cluster" "cluster" {
+  name     = var.app_name
+  version  = var.kubernetes_version
+  role_arn = aws_iam_role.cluster.arn
+
+  access_config {
+    authentication_mode                         = "API_AND_CONFIG_MAP"
+    bootstrap_cluster_creator_admin_permissions = true
+  }
+
+  vpc_config {
+    subnet_ids              = data.aws_subnets.default_public.ids
+    endpoint_public_access  = true
+    endpoint_private_access = false
+  }
+
+  lifecycle {
+    precondition {
+      condition     = length(data.aws_subnets.default_public.ids) >= 2
+      error_message = "The selected region must have a default VPC with at least two public default subnets in different availability zones."
+    }
+  }
+
+  depends_on = [aws_iam_role_policy_attachment.cluster_policy]
+}
+
+# Creates the equivalent of the AKS default node pool.
+
+resource "aws_eks_node_group" "default" {
+  cluster_name    = aws_eks_cluster.cluster.name
+  node_group_name = "default"
+  node_role_arn   = aws_iam_role.nodes.arn
+  subnet_ids      = data.aws_subnets.default_public.ids
+
+  instance_types = ["t3.small"]
+  capacity_type  = "ON_DEMAND"
+
+  scaling_config {
+    desired_size = 1
+    min_size     = 1
+    max_size     = 1
+  }
+
+  update_config {
+    max_unavailable = 1
+  }
+
+  depends_on = [
+    aws_iam_role_policy_attachment.worker_policy,
+    aws_iam_role_policy_attachment.cni_policy,
+    aws_iam_role_policy_attachment.ecr_readonly,
+  ]
+}

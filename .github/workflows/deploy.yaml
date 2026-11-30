@@ -1,18 +1,53 @@
 name: Deploy microservices to AWS (EKS + ECR)
 
 #
-# Builds the two custom images (video-streaming, s3-storage), pushes them to
-# Amazon ECR, then applies the Kubernetes manifests to the EKS cluster created
-# by chapter-7/example-3/aws. MongoDB is pulled from the public Docker Hub image
-# and needs no build or push.
+# One pipeline, three jobs:
 #
-# Triggers: any push to main, or manual run from the Actions tab.
+#   setup    (manual)           provision/update the EKS cluster and ECR repos
+#                               with the Terraform vendored in ./terraform
+#                               (mirrors chapter-7/example-3/aws)
+#   deploy   (push or manual)   build both images, push to ECR, apply the
+#                               manifests, seed MongoDB — safe to run repeatedly
+#   destroy  (manual + pause)   delete the app (releases the LoadBalancer),
+#                               then terraform destroy the whole stack
+#
+# Manual runs: Actions -> "Deploy microservices to AWS (EKS + ECR)" ->
+# "Run workflow" and pick `action` (deploy | setup | destroy).
+#   - `setup` also runs `deploy` afterwards.
+#   - `destroy` additionally requires typing `destroy` into `confirm`, and
+#     passes through the protected `aws-destroy` environment (add required
+#     reviewers there to get the pause/approval).
+#
+# A push to main always runs `deploy` only.
 #
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      action:
+        description: "Pipeline action"
+        required: true
+        default: deploy
+        type: choice
+        options:
+          - deploy
+          - setup
+          - destroy
+      confirm:
+        description: 'Type "destroy" to confirm the destroy action'
+        required: false
+        type: string
+
+# Terraform state and the cluster are shared, so never run two pipelines at
+# the same time. Queue the newer run instead of cancelling the running one.
+concurrency:
+  group: flixtube-pipeline
+  cancel-in-progress: false
+
+permissions:
+  contents: read
 
 env:
   # Image tag for every image built in this run.
@@ -26,9 +61,70 @@ env:
   S3_AWS_REGION: ${{ vars.S3_AWS_REGION || secrets.S3_AWS_REGION || 'ap-east-1' }}
   S3_BUCKET: ${{ vars.S3_BUCKET || secrets.S3_BUCKET || 'tfstate-940104440342-ap-east-1' }}
   S3_KEY_PREFIX: ${{ vars.S3_KEY_PREFIX || secrets.S3_KEY_PREFIX || 'ai-agents-on-eks/' }}
+  TF_IN_AUTOMATION: "1"
 
 jobs:
+  # ---------------------------------------------------------------------------
+  # setup — manual only. Provisions the cluster the same way the chapter-7
+  # README describes, but from CI using the vendored ./terraform copy.
+  # ---------------------------------------------------------------------------
+  setup:
+    name: Setup cluster (Terraform)
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'setup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: terraform
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -backend-config=backend.hcl
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Terraform plan
+        run: terraform plan -out=tfplan
+
+      - name: Terraform apply
+        run: terraform apply -auto-approve tfplan
+
+      - name: Summary
+        run: |
+          {
+            echo "### Cluster provisioned"
+            echo ""
+            echo '```'
+            terraform output
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # deploy — push to main, manual `deploy`, or automatically after `setup`.
+  # Idempotent: every run rebuilds images, re-applies manifests, re-seeds the
+  # fixture (upsert), so it can be run as many times as needed.
+  # ---------------------------------------------------------------------------
   deploy:
+    name: Build and deploy
+    needs: [setup]
+    if: always() && (github.event_name == 'push' || inputs.action == 'deploy' || (inputs.action == 'setup' && needs.setup.result == 'success'))
     runs-on: ubuntu-latest
 
     steps:
@@ -40,7 +136,7 @@ jobs:
         with:
           aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
           aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          aws-region: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'eu-west-1' }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -69,3 +165,54 @@ jobs:
 
       - name: Seed database fixture (idempotent)
         run: bash ./scripts/seed-db.sh
+
+  # ---------------------------------------------------------------------------
+  # destroy — manual only, with a typed confirmation and a protected
+  # environment (aws-destroy) so it pauses for approval when configured.
+  # Deletes the app first so the classic LoadBalancer is released, then runs
+  # terraform destroy.
+  # ---------------------------------------------------------------------------
+  destroy:
+    name: Destroy (requires confirmation)
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'destroy' && inputs.confirm == 'destroy'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: aws-destroy
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Resolve ECR registry
+        run: |
+          ACCOUNT_ID="$(aws sts get-caller-identity --query Account --output text)"
+          echo "ECR_REGISTRY=${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com" >> "$GITHUB_ENV"
+
+      - name: Update kubeconfig for EKS (tolerate a missing cluster)
+        run: |
+          aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME" \
+            || echo "Cluster not reachable; continuing with Terraform destroy."
+
+      - name: Delete application resources (releases the LoadBalancer)
+        run: bash ./scripts/delete.sh || echo "Nothing to delete in the cluster."
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+          terraform_wrapper: false
+
+      - name: Terraform init
+        working-directory: terraform
+        run: terraform init -backend-config=backend.hcl
+
+      - name: Terraform destroy
+        working-directory: terraform
+        run: terraform destroy -auto-approve
