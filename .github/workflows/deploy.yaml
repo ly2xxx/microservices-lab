@@ -181,6 +181,33 @@ jobs:
       - name: Seed database fixture (idempotent)
         run: bash ./scripts/seed-db.sh
 
+      - name: Resolve LoadBalancer endpoint
+        env:
+          SERVICE: video-streaming
+          TIMEOUT_SECONDS: "600"
+        run: echo "BASE_URL=$(bash ./scripts/wait-for-endpoint.sh)" >> "$GITHUB_ENV"
+
+      - name: Install end-to-end dependencies
+        working-directory: e2e
+        run: npm ci
+
+      - name: Run end-to-end deployment checks
+        working-directory: e2e
+        env:
+          BASE_URL: ${{ env.BASE_URL }}
+          VIDEO_ID: 5d9e690ad76fe06a3d7ae416
+        run: npx playwright test
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+
   # ---------------------------------------------------------------------------
   # 3) destroy — last link in the chain. Manual only; `always()` lets it run
   #    when setup/deploy were skipped for this action. Pauses on `aws-destroy`.
