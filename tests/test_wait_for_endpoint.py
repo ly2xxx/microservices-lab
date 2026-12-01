@@ -1,8 +1,9 @@
 """Tests for scripts/wait-for-endpoint.sh.
 
-The script polls kubectl for a LoadBalancer ingress host and prints
-http://<host> on success. We drive it with PATH-stubbed kubectl and sleep
-binaries so no real cluster is needed.
+The script polls kubectl for a LoadBalancer ingress host, waits until the host
+resolves and answers HTTP below 500, and then prints http://<host>. We drive it
+with PATH-stubbed kubectl, getent, curl and sleep binaries so no real cluster or
+network is needed.
 """
 
 import os
@@ -127,6 +128,34 @@ def write_sleep_stub(tmp_path: Path) -> Path:
     return _write_script(tmp_path / "sleep", body)
 
 
+def write_endpoint_probe_stubs(tmp_path: Path, *, getent_failures: int = 0) -> None:
+    """Write getent and curl stubs that answer the readiness probe.
+
+    getent_failures > 0 makes the first N getent calls exit 1, simulating a
+    hostname the controller has published but whose DNS record is not visible
+    yet. curl always answers 404, which the script accepts (below 500).
+    """
+    count_file = _posix_path(tmp_path / "getent-count")
+    getent_body = (
+        "#!/usr/bin/env bash\n"
+        f"count_file='{count_file}'\n"
+        "count=0\n"
+        'if [ -f "$count_file" ]; then count=$(cat "$count_file"); fi\n'
+        "count=$((count + 1))\n"
+        'echo "$count" > "$count_file"\n'
+        f"if [ \"$count\" -le {getent_failures} ]; then exit 1; fi\n"
+        'echo "$2 has address 203.0.113.10"\n'
+        "exit 0\n"
+    )
+    _write_script(tmp_path / "getent", getent_body)
+    _write_script(
+        tmp_path / "curl",
+        "#!/usr/bin/env bash\n"
+        "printf '%s' 404\n"
+        "exit 0\n",
+    )
+
+
 def env_for(tmp_path: Path, **overrides: str | None) -> dict[str, str]:
     """Build a dict of env vars to export in bash.
 
@@ -181,6 +210,7 @@ def test_missing_service_exits_nonzero_without_stdout(tmp_path):
 def test_queries_default_namespace_and_prints_only_url(tmp_path):
     """With no NAMESPACE, must query --namespace default and print http://<host>."""
     write_kubectl_stub(tmp_path, "host")
+    write_endpoint_probe_stubs(tmp_path)
     env = env_for(tmp_path, SERVICE="video-streaming")
     result = run_script(env, timeout=10)
     assert result.returncode == 0, f"Exit code {result.returncode}, stderr: {result.stderr}"
@@ -199,6 +229,7 @@ def test_default_interval_is_15_seconds(tmp_path):
     """When first kubectl returns empty, sleep must be called with INTERVAL_SECONDS default 15."""
     write_kubectl_stub(tmp_path, "second")
     write_sleep_stub(tmp_path)
+    write_endpoint_probe_stubs(tmp_path)
     env = env_for(
         tmp_path,
         SERVICE="video-streaming",
@@ -223,6 +254,7 @@ def test_default_timeout_constant_is_600():
 def test_polls_again_after_empty_host(tmp_path):
     """If first kubectl returns empty, script must poll again and succeed on second call."""
     write_kubectl_stub(tmp_path, "second")
+    write_endpoint_probe_stubs(tmp_path)
     env = env_for(
         tmp_path,
         SERVICE="video-streaming",
@@ -259,3 +291,32 @@ def test_kubectl_failure_exits_one_without_stdout(tmp_path):
     assert result.returncode == 1, f"Expected exit 1, got {result.returncode}"
     assert result.stdout == "", f"Expected empty stdout, got: {result.stdout!r}"
     assert result.stderr != "", f"Expected non-empty stderr"
+
+
+def test_waits_until_the_host_resolves_before_printing(tmp_path):
+    """A published host whose DNS record is not visible yet must not be printed."""
+    write_kubectl_stub(tmp_path, "host")
+    write_endpoint_probe_stubs(tmp_path, getent_failures=1)
+    env = env_for(tmp_path, SERVICE="video-streaming", INTERVAL_SECONDS="1")
+    result = run_script(env, timeout=15)
+    assert result.returncode == 0, f"Exit code {result.returncode}, stderr: {result.stderr}"
+    assert result.stdout == "http://example.elb.amazonaws.com\n", f"stdout: {result.stdout!r}"
+    assert (tmp_path / "getent-count").read_text().strip() == "2", (
+        "the script must poll again after a host that does not resolve"
+    )
+
+
+def test_timeout_when_host_never_answers(tmp_path):
+    """A host that never resolves must time out, not print an unusable endpoint."""
+    write_kubectl_stub(tmp_path, "host")
+    write_endpoint_probe_stubs(tmp_path, getent_failures=10**6)
+    env = env_for(
+        tmp_path,
+        SERVICE="video-streaming",
+        TIMEOUT_SECONDS="2",
+        INTERVAL_SECONDS="1",
+    )
+    result = run_script(env, timeout=20)
+    assert result.returncode == 1, f"Expected exit 1, got {result.returncode}"
+    assert result.stdout == "", f"Expected empty stdout, got: {result.stdout!r}"
+    assert "timed out" in result.stderr.lower(), f"Expected timeout in stderr, got: {result.stderr!r}"
