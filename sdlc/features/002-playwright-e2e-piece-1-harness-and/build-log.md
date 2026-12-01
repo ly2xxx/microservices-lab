@@ -27,3 +27,37 @@ and runs it as a single argument on every platform. Invoking it through
 `cmd.exe /c` (the first attempt) failed on Windows because the npm path contains
 a space; the resolved-path form works on Windows and is identical to plain `npm`
 on the Linux runner.
+
+## Phase 2: LoadBalancer wait script
+
+Status: done.
+
+Files changed:
+- `scripts/wait-for-endpoint.sh`
+- `tests/test_wait_for_endpoint.py`
+
+Built `scripts/wait-for-endpoint.sh` — a pure-Bash script with `set -euo pipefail`
+that requires `SERVICE`, defaults `NAMESPACE` to `default`, `TIMEOUT_SECONDS` to
+600, and `INTERVAL_SECONDS` to 15. It polls `kubectl get svc <service> -o
+jsonpath='{.status.loadBalancer.ingress[0].hostname}'` until a host appears,
+prints `http://<host>` and exits 0. Missing `SERVICE` exits 2. kubectl failure
+or timeout exits 1. Every error is stderr-only; stdout is empty on failure.
+
+`tests/test_wait_for_endpoint.py` drives the script with PATH-stubbed kubectl and
+sleep binaries. Stubs write with `newline="\n"` (Unix LF) because the Windows
+local runner (WSL bash) requires LF shebang lines. env vars are exported on the
+bash command line (`bash -c "export ...; bash script.sh"`) because WSL's
+`bash.exe` does not inherit `subprocess.run(env=...)`.
+
+Commands:
+- `bash -n scripts/wait-for-endpoint.sh` -> exit 0
+- `python -m pytest tests/test_wait_for_endpoint.py -v` -> 8 passed
+- `python -m pytest tests/test_deploy_workflow.py -v` -> 5 passed (no regression)
+
+Deviation: three Windows-specific fixes in the test runner (not in the script
+itself, which is pure Bash and unchanged). 1) Paths passed to bash need WSL
+format (`H:\...` → `/mnt/h/...`) via `_posix_path()`. 2) Stub scripts must be
+written with LF line endings (`newline="\n"`) so shebangs resolve in WSL.
+3) `subprocess.run(env=...)` is ignored by WSL bash.exe, so the test runner
+builds an explicit `bash -c "export KEY='val'; ..."` command. None of these
+affect the Linux CI runner.
