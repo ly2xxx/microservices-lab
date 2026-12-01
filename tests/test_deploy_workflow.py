@@ -70,3 +70,57 @@ def test_deployment_steps_are_not_always_run():
     assert deployment_steps
     for block in deployment_steps:
         assert "if: always()" not in block
+
+
+def test_deploy_job_runs_playwright_e2e_checks_after_seed():
+    text = workflow_text()
+    all_steps = steps(text)
+
+    for name in (
+        "Resolve LoadBalancer endpoint",
+        "Install end-to-end dependencies",
+        "Run end-to-end deployment checks",
+        "Upload Playwright report",
+    ):
+        assert name in all_steps
+
+    resolve_block = all_steps["Resolve LoadBalancer endpoint"]
+    assert "SERVICE: video-streaming" in resolve_block
+    assert 'TIMEOUT_SECONDS: "600"' in resolve_block
+    assert (
+        'run: echo "BASE_URL=$(bash ./scripts/wait-for-endpoint.sh)" >> "$GITHUB_ENV"'
+        in resolve_block
+    )
+
+    install_block = all_steps["Install end-to-end dependencies"]
+    assert "working-directory: e2e" in install_block
+    assert re.search(r"^\s+run: npm ci$", install_block, re.M)
+
+    check_block = all_steps["Run end-to-end deployment checks"]
+    assert "working-directory: e2e" in check_block
+    assert re.search(r"^\s+run: npx playwright test$", check_block, re.M)
+    assert "BASE_URL: ${{ env.BASE_URL }}" in check_block
+    assert "VIDEO_ID: 5d9e690ad76fe06a3d7ae416" in check_block
+    assert "continue-on-error" not in check_block
+    assert "if: always()" not in check_block
+
+    upload_block = all_steps["Upload Playwright report"]
+    assert "if: failure()" in upload_block
+    assert "uses: actions/upload-artifact@v4" in upload_block
+    assert "name: playwright-report" in upload_block
+    assert "e2e/playwright-report" in upload_block
+    assert "e2e/test-results" in upload_block
+    assert "retention-days: 7" in upload_block
+
+    seed_position = text.index("scripts/seed-db.sh")
+    resolve_position = text.index("name: Resolve LoadBalancer endpoint")
+    install_position = text.index("name: Install end-to-end dependencies")
+    check_position = text.index("name: Run end-to-end deployment checks")
+    upload_position = text.index("name: Upload Playwright report")
+    assert (
+        seed_position
+        < resolve_position
+        < install_position
+        < check_position
+        < upload_position
+    )
