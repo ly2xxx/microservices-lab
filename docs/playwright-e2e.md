@@ -56,7 +56,19 @@ any base URL), piece 2 wires it into the deploy job.
 
 ## Done
 
-_Nothing yet._
+Piece 1 (merged in #12):
+
+- `e2e/` — `package.json` (pinned `@playwright/test`), `package-lock.json`,
+  `playwright.config.js` (`testDir: "./tests"`, `baseURL: process.env.BASE_URL`,
+  60 s timeout, 1 retry) and `tests/deployment.spec.js` (seeded video streams
+  200/206 as `video/*`; unknown id is 404). API-only: no browsers.
+- `scripts/wait-for-endpoint.sh` — prints `http://<LoadBalancer host>`, polling
+  every 15 s for up to 600 s; exits 2 without `SERVICE`, 1 on timeout or
+  kubectl failure, with stdout empty on failure.
+- `.gitignore` — the three `e2e/` lines.
+- `tests/test_e2e_harness.py`, `tests/test_wait_for_endpoint.py`,
+  `tests/test_scope_guard.py` — 24 tests total, all passing locally and in the
+  Phase check.
 
 ## Piece 1: Playwright harness and endpoint wait script
 
