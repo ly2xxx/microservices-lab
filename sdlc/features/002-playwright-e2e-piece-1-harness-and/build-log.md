@@ -61,3 +61,24 @@ written with LF line endings (`newline="\n"`) so shebangs resolve in WSL.
 3) `subprocess.run(env=...)` is ignored by WSL bash.exe, so the test runner
 builds an explicit `bash -c "export KEY='val'; ..."` command. None of these
 affect the Linux CI runner.
+
+## Phase 3: Repository hygiene and additive scope guard
+
+Status: done.
+
+Files changed:
+- `.gitignore`
+- `tests/test_scope_guard.py`
+
+Appended exactly three lines to `.gitignore`: `e2e/node_modules/`,
+`e2e/test-results/`, `e2e/playwright-report/`. The `tests/test_scope_guard.py`
+pytest file verifies that the current `.gitignore` starts with the approved
+version and appends only those three lines, that every file changed from the
+approved tag is in the allowed set, that no existing tracked file was edited
+except `.gitignore`, and that no Playwright browser install command or
+`browserName`/`projects` key appears in the harness files.
+
+Commands:
+- `python -m pytest tests/test_scope_guard.py tests/test_wait_for_endpoint.py tests/test_deploy_workflow.py -v` -> 17 passed (4 + 8 + 5)
+
+Deviation: none.
