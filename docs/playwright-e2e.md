@@ -18,7 +18,9 @@ any base URL), piece 2 wires it into the deploy job.
 - **E2E failure fails the job.** No `continue-on-error`, no `if: always()` on the
   check step: it reports the deployment as unhealthy.
 - **LoadBalancer wait:** poll `kubectl get svc` every 15 s for up to 600 s; fail
-  if no ingress host appears. Playwright retries once on transient errors.
+  if no ingress host appears. Once it does, keep polling until the host resolves
+  and answers HTTP below 500 — the ELB's DNS record and listeners lag the
+  hostname the controller reports. Playwright retries once on transient errors.
 - **Artifacts on failure only**, retention 7 days.
 - **Runs only when a deployment happened** — appended after
   `Seed database fixture (idempotent)` in the `deploy` job. The `setup` and
