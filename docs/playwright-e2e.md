@@ -66,10 +66,22 @@ Piece 1 (merged in #12):
   every 15 s for up to 600 s; exits 2 without `SERVICE`, 1 on timeout or
   kubectl failure, with stdout empty on failure.
 - `.gitignore` — the three `e2e/` lines.
-- `tests/test_e2e_harness.py`, `tests/test_wait_for_endpoint.py`,
-  `tests/test_scope_guard.py` — 24 tests total, all passing locally and in the
-  Phase check.
+- `tests/test_e2e_harness.py`, `tests/test_wait_for_endpoint.py` — 20 tests,
+  passing locally and in the Phase check. (The piece-1 scope guard was retired
+  at epic close: it pinned HEAD to the piece-1 approved tag and could not pass
+  once later commits existed.)
 
+Piece 2 (merged in #16):
+
+- `.github/workflows/deploy.yaml` — the `deploy` job now ends with four appended
+  steps after `Seed database fixture (idempotent)`: `Resolve LoadBalancer
+  endpoint` (prints the LoadBalancer URL into `BASE_URL`), `Install end-to-end
+  dependencies` (`npm ci` in `e2e/`), `Run end-to-end deployment checks`
+  (`npx playwright test` with the seeded `VIDEO_ID`), and `Upload Playwright
+  report` (`if: failure()`, retention 7 days).
+- `tests/test_deploy_workflow.py` — one appended test pins the four steps'
+  order, working directory, commands and env, and that the check step cannot
+  fail silently; the file reports 6 passing tests.
 ## Piece 1: Playwright harness and endpoint wait script
 
 A harness that proves any base URL streams the seeded video, plus a script that
