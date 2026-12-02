@@ -29,3 +29,24 @@ Deviation: one strict-mode fix in `src/index.test.ts` — `microservice!.port`
 (non-null assertion), because the CommonJS `require("./index")` is typed `any`
 and TypeScript could not narrow the `| undefined` declaration on the next line.
 Behaviour unchanged; the value is assigned immediately above.
+
+## Phase 2: Runtime contract and entrypoint tests
+
+Status: done.
+
+Files changed:
+- `s3-storage/src/index.test.ts`
+- `tests/test_s3_storage_entrypoint.py` (new)
+
+Extended the `node:test` suite with additive runtime-contract coverage (Range
+forwarding, response-header mapping, default headers/status, keyPrefix, 404 vs
+500 error handling) and standalone-entrypoint coverage (missing-env errors for
+PORT/AWS_REGION/S3_BUCKET, and a spawned start that reaches "Microservice
+online"). Production code (`index.ts`) is unchanged. Added static contract tests
+for the CommonJS export shape and the entry-guard environment contract.
+
+Commands:
+- `npm --prefix s3-storage test` -> 11 passed (build + `node --test dist/index.test.js`)
+- `python -m pytest tests/test_s3_storage_entrypoint.py -v` -> 2 passed
+
+Deviation: none.
