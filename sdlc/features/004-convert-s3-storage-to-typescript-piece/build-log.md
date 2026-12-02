@@ -50,3 +50,30 @@ Commands:
 - `python -m pytest tests/test_s3_storage_entrypoint.py -v` -> 2 passed
 
 Deviation: none.
+
+## Phase 3: Docker build path and ignored dist output
+
+Status: done.
+
+Files changed:
+- `s3-storage/Dockerfile`
+- `.gitignore`
+- `tests/test_s3_storage_dockerfile.py` (new)
+
+Rewrote the Dockerfile to install all deps with `npm ci`, build TypeScript
+inside the image, prune dev dependencies, and run `dist/index.js` via
+`CMD npm start` (base image, workdir and entrypoint otherwise unchanged).
+Appended `s3-storage/dist/` to `.gitignore` so build output is never committed.
+
+Commands:
+- `python -m pytest tests/test_s3_storage_dockerfile.py -v` -> 2 passed
+- `npm --prefix s3-storage run build` -> exit 0
+- `git status --porcelain -- s3-storage/dist` -> empty (dist is ignored)
+
+Deviation / follow-up: the live `docker build` could not run here — the Docker
+Desktop Linux engine was not available (`//./pipe/dockerDesktopLinuxEngine`
+missing). The Dockerfile's instructions are verified structurally by
+`tests/test_s3_storage_dockerfile.py`, and each command it runs (`npm ci`,
+`npm run build`, and the compiled `dist/index.js` entrypoint) passes locally.
+The live image build/run should be confirmed where Docker and registry access
+are available (closing checklist).
