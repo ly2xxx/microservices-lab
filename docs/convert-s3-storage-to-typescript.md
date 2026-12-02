@@ -82,7 +82,21 @@ Read from the code on 2026-12-02. Use these exactly.
 
 ## Done
 
-_Nothing yet._
+- `s3-storage` is TypeScript. `src/index.ts` and `src/index.test.ts` replace the
+  `.js` files; `tsconfig.json` compiles `src/` -> `dist/` (CommonJS, strict).
+- `package.json`: `main`/`start` -> `dist/index.js`; `build` = `tsc`; `test` =
+  `npm run build && node --test dist/index.test.js`; `start:dev` rebuilds and
+  runs via nodemon. Dev deps `typescript` 5.4.5, `@types/node` 18.19.33,
+  `@types/express` 4.17.21; lockfile regenerated and committed.
+- `index.ts` keeps `module.exports = { startMicroservice }`, the
+  `require.main === module` guard, the `GET /video` route, response headers,
+  status codes and the env-var contract.
+- `Dockerfile` builds TypeScript in-image (`npm ci`, `npm run build`,
+  `npm prune --omit=dev`) and runs `dist/index.js`; `.gitignore` ignores
+  `s3-storage/dist/`.
+- Tests: 11 `node:test` tests plus pytest contract files
+  `tests/test_s3_storage_typescript.py`, `tests/test_s3_storage_entrypoint.py`,
+  `tests/test_s3_storage_dockerfile.py`.
 
 ## Piece 1: Convert s3-storage source and tooling to TypeScript
 
