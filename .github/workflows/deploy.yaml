@@ -244,6 +244,48 @@ jobs:
       - name: Delete application resources (releases the LoadBalancer)
         run: bash ./scripts/delete.sh || echo "Nothing to delete in the cluster."
 
+      - name: Sweep orphaned Kubernetes Classic ELBs
+        if: always()
+        run: |
+          set -uo pipefail
+
+          # The legacy in-tree cloud provider creates a `k8s-elb-<lb-name>`
+          # security group for every Service of type LoadBalancer, and removes
+          # the Classic ELB asynchronously. Destroying the cluster too early (or
+          # a failed delete) leaves the LB behind, and it keeps billing roughly
+          # $0.03/hour. Sweep those leftovers for current and past runs.
+          lbs="$(aws elb describe-load-balancers --region "$AWS_REGION" \
+                   --query 'LoadBalancerDescriptions[].LoadBalancerName' --output text)"
+          if [ -z "$lbs" ] || [ "$lbs" = "None" ]; then
+            echo "No Classic Load Balancers in ${AWS_REGION}."
+            exit 0
+          fi
+
+          for lb in $lbs; do
+            sg="$(aws ec2 describe-security-groups --region "$AWS_REGION" \
+                    --filters "Name=group-name,Values=k8s-elb-${lb}" \
+                    --query 'SecurityGroups[0].GroupId' --output text)"
+            if [ -z "$sg" ] || [ "$sg" = "None" ]; then
+              echo "Keeping ${lb}: no k8s-elb-${lb} security group, so it is not Kubernetes-managed."
+              continue
+            fi
+
+            echo "Deleting orphaned Kubernetes ELB ${lb} (security group ${sg})."
+            aws elb delete-load-balancer --region "$AWS_REGION" --load-balancer-name "$lb"
+
+            # Wait for the LB network interfaces (and therefore the SG) to be released.
+            for _ in $(seq 1 30); do
+              remaining="$(aws ec2 describe-network-interfaces --region "$AWS_REGION" \
+                             --filters "Name=group-id,Values=${sg}" \
+                             --query 'NetworkInterfaces[].NetworkInterfaceId' --output text)"
+              [ -z "$remaining" ] && break
+              sleep 5
+            done
+
+            aws ec2 delete-security-group --region "$AWS_REGION" --group-id "$sg" \
+              || echo "Security group ${sg} is still in use; leaving it for a later run."
+          done
+
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
