@@ -5,32 +5,32 @@
 // The S3 client is replaced with an in-process fake, so the suite runs without
 // network access, AWS credentials or a live bucket.
 //
-
-const { test, before, after, beforeEach } = require("node:test");
-const assert = require("node:assert");
-const { Readable } = require("node:stream");
+import { test, before, after, beforeEach } from "node:test";
+import assert from "node:assert";
+import { Readable } from "node:stream";
+import type { GetObjectCommand, GetObjectCommandOutput } from "@aws-sdk/client-s3";
 
 const { startMicroservice } = require("./index");
 
 const existingKey = "my-video-1.mp4";
 const body = Buffer.from("FAKE-VIDEO-BYTES");
-let sentCommands;
-let microservice;
-let baseUrl;
+let sentCommands: GetObjectCommand[] = [];
+let microservice: { port: number; close: () => Promise<void> } | undefined;
+let baseUrl = "";
 
 const s3 = {
-    async send(command) {
+    async send(command: GetObjectCommand): Promise<GetObjectCommandOutput> {
         sentCommands.push(command);
         if (command.input.Key === existingKey) {
             return {
-                Body: Readable.from([body]),
+                Body: Readable.from([body]) as unknown as GetObjectCommandOutput["Body"],
                 ContentLength: body.length,
                 ContentType: "video/mp4",
                 AcceptRanges: "bytes",
                 $metadata: { httpStatusCode: 200 },
             };
         }
-        const err = new Error("NoSuchKey");
+        const err = new Error("NoSuchKey") as Error & { $metadata?: { httpStatusCode?: number } };
         err.name = "NoSuchKey";
         err.$metadata = { httpStatusCode: 404 };
         throw err;
@@ -45,11 +45,11 @@ before(async () => {
         host: "127.0.0.1",
         port: 0,
     });
-    baseUrl = `http://127.0.0.1:${microservice.port}`;
+    baseUrl = `http://127.0.0.1:${microservice!.port}`;
 });
 
 after(async () => {
-    await microservice.close();
+    await microservice?.close();
 });
 
 beforeEach(() => {
