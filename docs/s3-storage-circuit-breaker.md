@@ -113,6 +113,14 @@ Read from the code on 2026-12-03. Use these exactly.
   `npm test` runs 28 tests. Log lines at runtime, in order, when S3 stops
   answering: five failures (`Failed to stream video from S3.`), then
   `Circuit breaker CLOSED -> OPEN.`, then the OPEN line per request.
+- Piece 3 (#42): `kubernetes/deploy.yaml` gives `s3-storage` the four breaker
+  values as literals; `terraform/kubernetes-cluster.tf` adds `aws_eks_addon
+  "vpc_cni"` with `enableNetworkPolicy = "true"`; the demo is
+  `s3-storage/demo/s3-outage-networkpolicy.yaml` (egress to DNS only) and
+  `s3-storage/demo/README.md`, linked from the root README. Contract tests:
+  `tests/test_s3_storage_demo.py`. `tests/test_e2e_harness.py` now installs
+  `e2e/` itself when missing (#41), so `python -m pytest tests` (43 tests)
+  passes from a fresh checkout.
 
 ## Piece 1: Circuit breaker module
 
