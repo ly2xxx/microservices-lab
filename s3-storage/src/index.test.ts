@@ -7,7 +7,7 @@
 //
 import { test, before, after, beforeEach } from "node:test";
 import assert from "node:assert";
-import { Readable } from "node:stream";
+import { Readable, PassThrough } from "node:stream";
 import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { GetObjectCommand, GetObjectCommandOutput } from "@aws-sdk/client-s3";
@@ -214,5 +214,189 @@ test("standalone entry starts with the configured environment", async () => {
             child.kill("SIGTERM");
             await new Promise<void>((resolve) => child.once("exit", () => resolve()));
         }
+    }
+});
+
+//
+// Circuit breaker tests: each starts a second server with its own fake S3 and
+// a breaker whose clock is injected, so nothing waits for real time.
+//
+
+const { CircuitBreaker } = require("./circuit-breaker");
+
+type FakeS3 = {
+    sent: GetObjectCommand[];
+    next: () => Promise<GetObjectCommandOutput>;
+    send(command: GetObjectCommand): Promise<GetObjectCommandOutput>;
+};
+
+function makeFakeS3(): FakeS3 {
+    const fake: FakeS3 = {
+        sent: [],
+        next: async () => { throw timeoutError(); },
+        async send(command: GetObjectCommand) {
+            fake.sent.push(command);
+            return fake.next();
+        },
+    };
+    return fake;
+}
+
+function timeoutError(): Error {
+    return Object.assign(new Error("timeout"), { name: "TimeoutError" });
+}
+
+function videoObject(stream: NodeJS.ReadableStream, length: number): GetObjectCommandOutput {
+    return {
+        Body: stream,
+        ContentLength: length,
+        ContentType: "video/mp4",
+        AcceptRanges: "bytes",
+        $metadata: { httpStatusCode: 200 },
+    } as unknown as GetObjectCommandOutput;
+}
+
+//
+// Runs fn with console.log/console.error captured (and silenced).
+//
+async function captureConsole<T>(fn: () => Promise<T>): Promise<{ result: T; logs: string[]; errors: unknown[][] }> {
+    const originalLog = console.log;
+    const originalError = console.error;
+    const logs: string[] = [];
+    const errors: unknown[][] = [];
+    console.log = (...args: unknown[]) => { logs.push(args.join(" ")); };
+    console.error = (...args: unknown[]) => { errors.push(args); };
+    try {
+        const result = await fn();
+        return { result, logs, errors };
+    } finally {
+        console.log = originalLog;
+        console.error = originalError;
+    }
+}
+
+async function openBreakerWithTimeouts(url: string, fake: FakeS3): Promise<void> {
+    fake.next = async () => { throw timeoutError(); };
+    await captureConsole(async () => {
+        for (let i = 0; i < 5; i += 1) {
+            const response = await fetch(`${url}/video?path=open.mp4`);
+            assert.equal(response.status, 500);
+            await response.arrayBuffer();
+        }
+    });
+}
+
+test("OPEN breaker rejects /video without calling S3 and health mirrors the open status", async () => {
+    let clockNow = 0;
+    const breaker = new CircuitBreaker({ failureThreshold: 5, resetTimeoutMs: 15000, now: () => clockNow });
+    const fake = makeFakeS3();
+    const server = await startMicroservice({ s3: fake, bucket: "bucket", breaker });
+    const url = `http://127.0.0.1:${server.port}`;
+    try {
+        await openBreakerWithTimeouts(url, fake);
+        assert.equal(breaker.status().state, "OPEN");
+        assert.equal(breaker.status().consecutiveFailures, 5);
+        assert.equal(fake.sent.length, 5);
+
+        const { result: response, logs } = await captureConsole(async () => {
+            const res = await fetch(`${url}/video?path=open.mp4`);
+            await res.arrayBuffer();
+            return res;
+        });
+        assert.equal(response.status, 503);
+        assert.equal(response.headers.get("retry-after"), "15");
+        assert.equal(fake.sent.length, 5);
+        assert.ok(logs.includes("Circuit breaker is OPEN: not calling S3 for open.mp4."), logs.join("\n"));
+
+        const health = await fetch(`${url}/health/circuit`);
+        assert.equal(health.status, 200);
+        assert.deepStrictEqual(JSON.parse(await health.text()), breaker.status());
+    } finally {
+        await server.close();
+    }
+});
+
+test("HALF_OPEN recovery after 15 s closes the breaker and health mirrors it", async () => {
+    let clockNow = 0;
+    const breaker = new CircuitBreaker({ failureThreshold: 5, resetTimeoutMs: 15000, now: () => clockNow });
+    const fake = makeFakeS3();
+    const server = await startMicroservice({ s3: fake, bucket: "bucket", breaker });
+    const url = `http://127.0.0.1:${server.port}`;
+    try {
+        await openBreakerWithTimeouts(url, fake);
+        assert.equal(breaker.status().state, "OPEN");
+
+        fake.next = async () => videoObject(Readable.from(["video"]), 5);
+        clockNow = 15000;
+        const response = await fetch(`${url}/video?path=recovered.mp4`);
+        assert.equal(response.status, 200);
+        assert.equal(await response.text(), "video");
+        assert.equal(fake.sent.length, 6);
+        assert.equal(fake.sent[5].input.Key, "recovered.mp4");
+        assert.equal(breaker.status().state, "CLOSED");
+
+        const health = await fetch(`${url}/health/circuit`);
+        assert.equal(health.status, 200);
+        assert.deepStrictEqual(JSON.parse(await health.text()), breaker.status());
+    } finally {
+        await server.close();
+    }
+});
+
+test("body stream error logs and leaves the server answering", async () => {
+    const breaker = new CircuitBreaker({ failureThreshold: 5, resetTimeoutMs: 15000, now: () => 0 });
+    const fake = makeFakeS3();
+    const server = await startMicroservice({ s3: fake, bucket: "bucket", breaker });
+    const url = `http://127.0.0.1:${server.port}`;
+    try {
+        const stream = new PassThrough();
+        stream.write("part"); // the response headers go out with the first chunk
+        const streamError = new Error("stream failed");
+        fake.next = async () => videoObject(stream, 100);
+
+        const { errors } = await captureConsole(async () => {
+            const response = await fetch(`${url}/video?path=broken.mp4`);
+            assert.equal(response.status, 200);
+            stream.destroy(streamError);
+            await assert.rejects(response.text());
+        });
+        assert.ok(
+            errors.some((args) => args[0] === "Video stream from S3 failed." && args[1] === streamError),
+            `console.error calls: ${JSON.stringify(errors.map((args) => String(args[0])))}`,
+        );
+
+        fake.next = async () => videoObject(Readable.from(["video"]), 5);
+        const next = await fetch(`${url}/video?path=ok.mp4`);
+        assert.equal(next.status, 200);
+        assert.equal(await next.text(), "video");
+    } finally {
+        await server.close();
+    }
+});
+
+test("404 and non-404 4xx errors leave the breaker closed", async () => {
+    const breaker = new CircuitBreaker({ failureThreshold: 5, resetTimeoutMs: 15000, now: () => 0 });
+    const fake = makeFakeS3();
+    const server = await startMicroservice({ s3: fake, bucket: "bucket", breaker });
+    const url = `http://127.0.0.1:${server.port}`;
+    try {
+        const cases: Array<[Error, number]> = [
+            [Object.assign(new Error("missing"), { name: "NoSuchKey", $metadata: { httpStatusCode: 404 } }), 404],
+            [Object.assign(new Error("forbidden"), { $metadata: { httpStatusCode: 403 } }), 500],
+            [Object.assign(new Error("bad range"), { $metadata: { httpStatusCode: 416 } }), 500],
+        ];
+        for (const [error, expected] of cases) {
+            fake.next = async () => { throw error; };
+            const { result: status } = await captureConsole(async () => {
+                const response = await fetch(`${url}/video?path=x.mp4`);
+                await response.arrayBuffer();
+                return response.status;
+            });
+            assert.equal(status, expected);
+            assert.equal(breaker.status().state, "CLOSED");
+            assert.equal(breaker.status().consecutiveFailures, 0);
+        }
+    } finally {
+        await server.close();
     }
 });
