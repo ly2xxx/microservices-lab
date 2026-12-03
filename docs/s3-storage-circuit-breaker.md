@@ -102,6 +102,17 @@ Read from the code on 2026-12-03. Use these exactly.
   dist/index.test.js dist/circuit-breaker.test.js` (23 tests).
   `tests/test_s3_storage_circuit_breaker.py` pins that script, the exports and
   the unchanged dependencies; piece 2 must keep them.
+- Piece 2 (#34): `s3-storage/src/index.ts` routes `/video` through the breaker
+  (`503` + `Retry-After` while open, log `Circuit breaker is OPEN: not calling S3
+  for <key>.`), logs `Video stream from S3 failed.` and drops only that response
+  on a body-stream error, and serves `GET /health/circuit` (`200`, JSON of
+  `breaker.status()`). The standalone entry reads `CB_FAILURE_THRESHOLD`,
+  `CB_RESET_TIMEOUT_MS`, `S3_CONNECTION_TIMEOUT_MS`, `S3_REQUEST_TIMEOUT_MS`
+  (defaults 5 / 15000 / 1000 / 3000), builds the S3 client with `maxAttempts: 1`
+  and those timeouts, and logs `Circuit breaker <from> -> <to>.` on each change.
+  `npm test` runs 28 tests. Log lines at runtime, in order, when S3 stops
+  answering: five failures (`Failed to stream video from S3.`), then
+  `Circuit breaker CLOSED -> OPEN.`, then the OPEN line per request.
 
 ## Piece 1: Circuit breaker module
 
