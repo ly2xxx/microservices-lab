@@ -211,7 +211,8 @@ An operator can switch a real S3 outage on and off for the running pod with one
   deploy/s3-storage`; `kubectl port-forward svc/video-storage 8080:80` and
   `curl localhost:8080/health/circuit`; a `curl -r 0-1023 -w "%{http_code}
   %{time_total}s"` loop on the LoadBalancer with the seeded id); the step table
-  (normal 206 → apply policy → five ~3 s `500`s → fast `503`s → a trial every
+  (normal 206 → apply policy → five `500`s taking ~1 s each (the connection
+  timeout; ~3 s on a reused keep-alive connection) → fast `503`s → a trial every
   15 s → delete policy → CLOSED, 206); expected log lines; troubleshooting (still
   206 = policy not enforced or a reused keep-alive connection; 503 for up to 15 s
   after delete is expected); safety (only this pod's egress changes; S3 and IAM
