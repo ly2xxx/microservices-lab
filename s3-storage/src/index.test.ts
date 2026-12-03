@@ -400,3 +400,28 @@ test("404 and non-404 4xx errors leave the breaker closed", async () => {
         await server.close();
     }
 });
+
+test("standalone entry rejects invalid positive-integer environment variables", () => {
+    const entry = join(__dirname, "index.js");
+    for (const name of ["CB_FAILURE_THRESHOLD", "CB_RESET_TIMEOUT_MS", "S3_CONNECTION_TIMEOUT_MS", "S3_REQUEST_TIMEOUT_MS"]) {
+        const result = spawnSync(process.execPath, [entry], {
+            env: {
+                ...process.env,
+                PORT: "0",
+                AWS_REGION: "us-east-1",
+                S3_BUCKET: "test-bucket",
+                CB_FAILURE_THRESHOLD: "5",
+                CB_RESET_TIMEOUT_MS: "15000",
+                S3_CONNECTION_TIMEOUT_MS: "1000",
+                S3_REQUEST_TIMEOUT_MS: "3000",
+                [name]: "abc",
+            },
+            encoding: "utf8",
+        });
+        assert.notEqual(result.status, 0, `${name}: exit status`);
+        assert.ok(
+            result.stderr.includes(`Please specify a positive integer in environment variable ${name}.`),
+            `${name}: ${result.stderr}`,
+        );
+    }
+});

@@ -183,6 +183,22 @@ async function startMicroservice({
 // Runs the microservice as a standalone process (this is what the container
 // runs). Throws if any required environment variable is missing.
 //
+//
+// Reads an optional environment variable that must be a positive integer,
+// returning the default when it is unset.
+//
+function readPositiveIntegerEnv(name: string, defaultValue: number): number {
+    const raw = process.env[name];
+    if (raw === undefined) {
+        return defaultValue;
+    }
+    const value = Number(raw);
+    if (!Number.isInteger(value) || value <= 0) {
+        throw new Error(`Please specify a positive integer in environment variable ${name}.`);
+    }
+    return value;
+}
+
 if (require.main === module) {
 
     if (!process.env.PORT) {
@@ -201,16 +217,44 @@ if (require.main === module) {
     const AWS_REGION = process.env.AWS_REGION;
     const S3_BUCKET = process.env.S3_BUCKET;
     const S3_KEY_PREFIX = process.env.S3_KEY_PREFIX || "";
+    const CB_FAILURE_THRESHOLD = readPositiveIntegerEnv("CB_FAILURE_THRESHOLD", 5);
+    const CB_RESET_TIMEOUT_MS = readPositiveIntegerEnv("CB_RESET_TIMEOUT_MS", 15000);
+    const S3_CONNECTION_TIMEOUT_MS = readPositiveIntegerEnv("S3_CONNECTION_TIMEOUT_MS", 1000);
+    const S3_REQUEST_TIMEOUT_MS = readPositiveIntegerEnv("S3_REQUEST_TIMEOUT_MS", 3000);
 
     console.log(`Serving videos from S3 bucket ${S3_BUCKET} in region ${AWS_REGION}.`);
 
     //
     // Create the S3 client. Credentials are loaded from the standard AWS
     // environment variables (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY).
+    // One attempt per request with bounded timeouts: the circuit breaker, not
+    // SDK retries, decides what happens when S3 stops responding.
     //
-    const s3 = new S3Client({ region: AWS_REGION });
+    const s3 = new S3Client({
+        region: AWS_REGION,
+        maxAttempts: 1,
+        requestHandler: {
+            connectionTimeout: S3_CONNECTION_TIMEOUT_MS,
+            requestTimeout: S3_REQUEST_TIMEOUT_MS,
+        },
+    });
 
-    startMicroservice({ s3, bucket: S3_BUCKET, keyPrefix: S3_KEY_PREFIX, host: "0.0.0.0", port: Number(PORT) })
+    const breaker = new CircuitBreakerClass({
+        failureThreshold: CB_FAILURE_THRESHOLD,
+        resetTimeoutMs: CB_RESET_TIMEOUT_MS,
+        onStateChange: (from: CircuitState, to: CircuitState) => {
+            console.log(`Circuit breaker ${from} -> ${to}.`);
+        },
+    });
+
+    startMicroservice({
+        s3,
+        bucket: S3_BUCKET,
+        keyPrefix: S3_KEY_PREFIX,
+        host: "0.0.0.0",
+        port: Number(PORT),
+        breaker,
+    })
         .then(() => console.log(`Microservice online`))
         .catch(err => {
             console.error("Microservice failed to start.");
