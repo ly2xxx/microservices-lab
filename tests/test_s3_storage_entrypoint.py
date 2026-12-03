@@ -24,4 +24,13 @@ def test_entry_guard_environment_contract():
     assert "port: Number(PORT)" in text
     assert "bucket: S3_BUCKET" in text
     assert "keyPrefix: S3_KEY_PREFIX" in text
-    assert "new S3Client({ region: AWS_REGION })" in text
+    assert "region: AWS_REGION" in text
+    assert "maxAttempts: 1" in text
+    assert "connectionTimeout: S3_CONNECTION_TIMEOUT_MS" in text
+    assert "requestTimeout: S3_REQUEST_TIMEOUT_MS" in text
+    assert 'readPositiveIntegerEnv("CB_FAILURE_THRESHOLD", 5)' in text
+    assert 'readPositiveIntegerEnv("CB_RESET_TIMEOUT_MS", 15000)' in text
+    assert 'readPositiveIntegerEnv("S3_CONNECTION_TIMEOUT_MS", 1000)' in text
+    assert 'readPositiveIntegerEnv("S3_REQUEST_TIMEOUT_MS", 3000)' in text
+    assert "Please specify a positive integer in environment variable ${name}." in text
+    assert "Circuit breaker ${from} -> ${to}." in text
