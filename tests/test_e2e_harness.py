@@ -31,6 +31,23 @@ def npm_command(*args):
     return [shutil.which("npm") or "npm", *args]
 
 
+@pytest.fixture(scope="module", autouse=True)
+def e2e_dependencies():
+    """Install e2e/ from its lockfile when @playwright/test is missing.
+
+    The Playwright runner these tests drive lives in e2e/node_modules. Installing
+    it here (once, only if absent) lets `python -m pytest tests` pass from a
+    fresh checkout, as the SDLC pipeline's verification runs it.
+    """
+    if not (E2E_DIR / "node_modules" / "@playwright" / "test").exists():
+        subprocess.run(
+            npm_command("--prefix", "e2e", "ci", "--no-audit", "--no-fund"),
+            cwd=REPO_ROOT,
+            check=True,
+            timeout=300,
+        )
+
+
 def run_playwright(env, extra_args=None):
     command = npm_command("--prefix", "e2e", "test")
     if extra_args:
