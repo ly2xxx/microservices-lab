@@ -43,6 +43,10 @@ microservices-lab/
     └── videos.json                 # Mongo fixture imported by seed-db.sh
 ```
 
+## S3 outage demo
+
+See [s3-storage/demo/README.md](s3-storage/demo/README.md) to simulate an S3 outage and watch the circuit breaker move through CLOSED, OPEN, and HALF_OPEN.
+
 ## Prerequisites
 
 1. **Provision the cluster** — either from the pipeline or locally.

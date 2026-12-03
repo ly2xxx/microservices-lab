@@ -11,6 +11,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEPLOY = ROOT / "kubernetes" / "deploy.yaml"
 TERRAFORM = ROOT / "terraform" / "kubernetes-cluster.tf"
 POLICY = ROOT / "s3-storage" / "demo" / "s3-outage-networkpolicy.yaml"
+DEMO_README = ROOT / "s3-storage" / "demo" / "README.md"
+ROOT_README = ROOT / "README.md"
 
 VPC_CNI_BLOCK = '''resource "aws_eks_addon" "vpc_cni" {
   cluster_name                = aws_eks_cluster.cluster.name
@@ -88,3 +90,53 @@ def test_network_policy_shape_and_dns_only_egress():
     assert "egress to DNS only" in comment
     assert "kubectl apply -f s3-storage/demo/s3-outage-networkpolicy.yaml" in comment
     assert "kubectl delete -f s3-storage/demo/s3-outage-networkpolicy.yaml" in comment
+
+
+def test_required_demo_files_exist_and_are_not_empty():
+    for path in (POLICY, DEMO_README):
+        assert path.exists(), f"{path} is missing"
+        assert path.read_text().strip(), f"{path} is empty"
+
+
+def test_demo_readme_documents_network_policy_outage():
+    text = _read(DEMO_README)
+    for required in (
+        "s3-outage-networkpolicy.yaml",
+        "kubectl apply -f",
+        "kubectl delete -f",
+        "/health/circuit",
+        "CLOSED",
+        "OPEN",
+        "HALF_OPEN",
+        "fig. 11.16",
+        "vpc-cni",
+        "--configuration-values '{\"enableNetworkPolicy\":\"true\"}'",
+        "kubectl logs -f deploy/s3-storage",
+        "kubectl port-forward svc/video-storage 8080:80",
+        "curl localhost:8080/health/circuit",
+        "curl -r 0-1023 -w \"%{http_code} %{time_total}s\"",
+        "5d9e690ad76fe06a3d7ae416",
+        "206",
+        "500",
+        "503",
+        "~1 s",
+        "~3 s",
+        "15 s",
+    ):
+        assert required in text, required
+    for row in (
+        "| Step | Action | Expected result |",
+        "| 1 | Normal request | `206`",
+        "| 2 | Apply the outage policy",
+        "| 3 | First five failures",
+        "| 4 | Breaker opens",
+        "| 5 | Trial request",
+        "| 6 | Delete the policy",
+        "| 7 | Normal request again | `206`",
+    ):
+        assert row in text, row
+
+
+def test_root_readme_links_to_demo_readme():
+    text = _read(ROOT_README)
+    assert "](s3-storage/demo/README.md)" in text
