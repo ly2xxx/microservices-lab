@@ -10,6 +10,7 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DEPLOY = ROOT / "kubernetes" / "deploy.yaml"
 TERRAFORM = ROOT / "terraform" / "kubernetes-cluster.tf"
+POLICY = ROOT / "s3-storage" / "demo" / "s3-outage-networkpolicy.yaml"
 
 VPC_CNI_BLOCK = '''resource "aws_eks_addon" "vpc_cni" {
   cluster_name                = aws_eks_cluster.cluster.name
@@ -64,3 +65,26 @@ def test_terraform_enables_vpc_cni_network_policy():
 
     assert block == VPC_CNI_BLOCK
     assert re.search(r"^\s*version\s*=", block, re.MULTILINE) is None
+
+
+def test_network_policy_shape_and_dns_only_egress():
+    text = _read(POLICY)
+    assert text.startswith("#")
+    comment = text[:text.index("apiVersion:")]
+
+    assert "apiVersion: networking.k8s.io/v1" in text
+    assert "kind: NetworkPolicy" in text
+    assert "metadata:\n  name: s3-storage-outage" in text
+    assert "podSelector:\n    matchLabels:\n      app: s3-storage" in text
+
+    policy_types = text[text.index("  policyTypes:"):text.index("  egress:")]
+    assert re.findall(r"^\s+- (\w+)$", policy_types, re.MULTILINE) == ["Egress"]
+
+    egress = text[text.index("  egress:"):]
+    assert egress.count("    - ports:") == 1
+    assert re.findall(r"- protocol: ([A-Z]+)\n\s+port: (\d+)", egress) == [("UDP", "53"), ("TCP", "53")]
+
+    assert "S3 becoming unreachable" in comment
+    assert "egress to DNS only" in comment
+    assert "kubectl apply -f s3-storage/demo/s3-outage-networkpolicy.yaml" in comment
+    assert "kubectl delete -f s3-storage/demo/s3-outage-networkpolicy.yaml" in comment
