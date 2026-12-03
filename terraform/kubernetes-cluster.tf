@@ -53,3 +53,14 @@ resource "aws_eks_node_group" "default" {
     aws_iam_role_policy_attachment.ecr_readonly,
   ]
 }
+
+# Manages the VPC CNI as an EKS addon so NetworkPolicy is enforced (used by the
+# s3-storage outage demo in s3-storage/demo/).
+
+resource "aws_eks_addon" "vpc_cni" {
+  cluster_name                = aws_eks_cluster.cluster.name
+  addon_name                  = "vpc-cni"
+  configuration_values        = jsonencode({ enableNetworkPolicy = "true" })
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+}
