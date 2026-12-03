@@ -89,7 +89,19 @@ Read from the code on 2026-12-03. Use these exactly.
 
 ## Done
 
-Nothing yet.
+- Piece 1 (#29): `s3-storage/src/circuit-breaker.ts` exports, via
+  `module.exports = { CircuitBreaker, CircuitOpenError, isCircuitFailure }`,
+  plus `export type CircuitState`. Load it with `const { CircuitBreaker,
+  CircuitOpenError } = require("./circuit-breaker")` (as the tests do).
+  `new CircuitBreaker({ failureThreshold, resetTimeoutMs, isFailure?, now?,
+  onStateChange? })`; `exec(fn)`; `status()` → `{ state, consecutiveFailures,
+  openedAt, nextAttemptAt }` (in HALF_OPEN: `nextAttemptAt` is `null`, `openedAt`
+  keeps the last opening). `CircuitOpenError` has `name` and `retryAfterSeconds`.
+  `onStateChange` must not throw: it runs inside the breaker's bookkeeping.
+- `s3-storage/package.json` `test`: `npm run build && node --test
+  dist/index.test.js dist/circuit-breaker.test.js` (23 tests).
+  `tests/test_s3_storage_circuit_breaker.py` pins that script, the exports and
+  the unchanged dependencies; piece 2 must keep them.
 
 ## Piece 1: Circuit breaker module
 
@@ -147,7 +159,7 @@ and the service recovers by itself when S3 is back.
     integer in environment variable <NAME>.`. It builds `new S3Client({ region:
     AWS_REGION, maxAttempts: 1, requestHandler: { connectionTimeout:
     S3_CONNECTION_TIMEOUT_MS, requestTimeout: S3_REQUEST_TIMEOUT_MS } })` and a
-    breaker whose `onStateChange` logs `Circuit breaker <from> -> <to>.`.
+    breaker whose `onStateChange` only logs `Circuit breaker <from> -> <to>.`.
 - `s3-storage/src/index.test.ts`, added tests on a second server with an
   injected breaker and clock: 5 `TimeoutError`s, then `/video` answers `503`
   with `Retry-After` and `sentCommands` stops growing; after the clock passes
