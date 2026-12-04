@@ -37,10 +37,26 @@ spec:
         runAsUser: 1000
         runAsGroup: 1000
         fsGroup: 1000
+      # The root filesystem is read-only; gco writes only to the emptyDirs below.
+      # The init container copies the image's backup/ (the seed data) into one of them.
+      initContainers:
+        - name: seed-backup
+          image: ${GCO_IMAGE}
+          imagePullPolicy: Always
+          command: ["sh", "-c", "cp -a /app/backup/. /seed/"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: gco-backup
+              mountPath: /seed
       containers:
         - name: gco
           image: ${GCO_IMAGE}
           imagePullPolicy: Always
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
           ports:
             - name: http
               containerPort: 8501
@@ -65,11 +81,19 @@ spec:
               readOnly: true
             - name: gco-data
               mountPath: /app/data
+            - name: gco-backup
+              mountPath: /app/backup
+            - name: gco-tmp
+              mountPath: /tmp
       volumes:
         - name: gco-secrets
           secret:
             secretName: gco-secrets
         - name: gco-data
+          emptyDir: {}
+        - name: gco-backup
+          emptyDir: {}
+        - name: gco-tmp
           emptyDir: {}
 ---
 apiVersion: v1

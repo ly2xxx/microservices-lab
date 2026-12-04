@@ -158,6 +158,22 @@ def test_rendered_manifest_secret_and_empty_dir_mounts():
         assert part in doc
 
 
+def test_rendered_manifest_root_filesystem_is_read_only():
+    doc = document("Deployment")
+    assert doc.count("readOnlyRootFilesystem: true") == 2 and doc.count("allowPrivilegeEscalation: false") == 2
+    for mount in ("mountPath: /app/data", "mountPath: /app/backup", "mountPath: /tmp"):
+        assert mount in doc
+    assert doc.count("emptyDir: {}") == 3
+
+
+def test_rendered_manifest_seeds_backup_from_the_image():
+    doc = document("Deployment")
+    init = doc[doc.index("initContainers:"):doc.index("      containers:")]
+    assert "image: registry.example.com/gco:gco-alice-smith-abcdef123456" in init
+    assert 'command: ["sh", "-c", "cp -a /app/backup/. /seed/"]' in init
+    assert "name: gco-backup" in init and "mountPath: /seed" in init
+
+
 def test_rendered_manifest_service_is_load_balancer_on_port_80():
     doc = document("Service")
     for part in ("name: gco", "type: LoadBalancer", "port: 80", "targetPort: 8501"):
