@@ -21,7 +21,7 @@
 ## Phase 4: Up summary and secret audit
 
 - Files: `.github/workflows/gco-dev.yaml`, `tests/test_gco_dev_workflow.py`. PR #59.
-- Verify: `python -m pytest tests/test_gco_dev_workflow.py -v` → 31 passed; whole pytest suite 120 passed; full feature verification against `epic/gco-dev-instances` PASSED.
+- Verify: `python -m pytest tests/test_gco_dev_workflow.py -v` → 31 passed; whole pytest suite 139 passed; full feature verification against `epic/gco-dev-instances` PASSED.
 - Deviations:
   - The plan's one-line `run: echo "gco dev instance destroyed: ${NAMESPACE}" >> …` (phase 2) is not valid YAML (`: ` inside a plain scalar), so GitHub would have rejected the whole workflow. It is now a `run: |` block, and `test_workflow_is_valid_yaml` parses the file with PyYAML (skipped where PyYAML is missing).
   - `test_secrets_expressions_are_only_in_env_blocks` also pins the number of `secrets.` lines (7).
