@@ -166,3 +166,128 @@ def test_rendered_manifest_service_is_load_balancer_on_port_80():
 
 def test_rendered_manifest_contains_no_github_string():
     assert "GITHUB_" not in render_gco_manifest()
+
+
+# ---------------------------------------------------------------- up and down, with a fake kubectl
+
+FAKE_KUBECTL = r'''#!/usr/bin/env python3
+# Records each call. In `create ... | apply`, both run at once: stdin is read first and the
+# index taken under a lock, so a call is numbered when its input is complete.
+import fcntl, json, os, pathlib, sys
+record = pathlib.Path(os.environ["KUBECTL_RECORD_DIR"])
+record.mkdir(exist_ok=True)
+args = sys.argv[1:]
+data = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
+with (record / "lock").open("w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    calls = record / "calls.jsonl"
+    index = len(calls.read_text().splitlines()) if calls.exists() else 0
+    (record / f"stdin-{index}.txt").write_text(data)
+    with calls.open("a") as out:
+        out.write(json.dumps({"index": index, "args": args}) + "\n")
+if args[:3] == ["create", "secret", "generic"] and "--dry-run=client" in args:
+    body = "\n".join("    " + line for line in data.splitlines())
+    print("apiVersion: v1\nkind: Secret\nmetadata:\n  name: gco-secrets\nstringData:\n  secrets.toml: |\n" + body)
+'''
+
+UP_ENV = {"NAMESPACE": "gco-alice-smith", "OWNER": "alice-smith", "EXPIRES_AT": "1893456000",
+          "GCO_IMAGE": "registry.example.com/gco:gco-alice-smith-abcdef123456", "ADMIN_TOKEN": "admin-secret-1"}
+CLEARED = ("NAMESPACE", "OWNER", "EXPIRES_AT", "GCO_IMAGE", "ADMIN_TOKEN", "OLLAMA_API_KEY", "OLLAMA_MODEL",
+           "ECR_REPOSITORIES", "AWS_REGION", "EKS_CLUSTER_NAME")
+
+
+def run_script_with_fake_kubectl(tmp_path: Path, script: str, env: dict[str, str]) -> subprocess.CompletedProcess:
+    bin_dir = _fake(tmp_path, "kubectl", FAKE_KUBECTL)
+    full = {k: v for k, v in os.environ.items() if k not in CLEARED}
+    full.update(env, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                KUBECTL_RECORD_DIR=str(tmp_path / "kubectl-record"))
+    return subprocess.run(["bash", script], cwd=REPO_ROOT, env=full, text=True, capture_output=True,
+                          stdin=subprocess.DEVNULL)
+
+
+def read_kubectl_calls(tmp_path: Path) -> list[dict]:
+    calls = tmp_path / "kubectl-record" / "calls.jsonl"
+    return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
+
+
+def read_kubectl_stdin(tmp_path: Path, index: int) -> str:
+    return (tmp_path / "kubectl-record" / f"stdin-{index}.txt").read_text()
+
+
+@pytest.mark.parametrize("missing", ["NAMESPACE", "OWNER", "EXPIRES_AT", "GCO_IMAGE", "ADMIN_TOKEN"])
+def test_up_requires_all_required_env_before_kubectl(tmp_path, missing):
+    env = {k: v for k, v in UP_ENV.items() if k != missing}
+    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", env)
+    assert proc.returncode != 0 and missing in proc.stderr
+    assert read_kubectl_calls(tmp_path) == []
+
+
+@pytest.mark.parametrize("name", [*UP_ENV, "OLLAMA_API_KEY", "OLLAMA_MODEL"])
+@pytest.mark.parametrize("bad", ['quo"te', "back\\slash"])
+def test_up_rejects_quote_or_backslash_before_kubectl(tmp_path, name, bad):
+    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", {**UP_ENV, name: bad})
+    assert proc.returncode != 0 and name in proc.stderr
+    assert read_kubectl_calls(tmp_path) == []
+
+
+def test_up_applies_manifest_secret_and_rollout_in_order(tmp_path):
+    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", UP_ENV)
+    assert proc.returncode == 0, proc.stderr
+    calls = [call["args"] for call in read_kubectl_calls(tmp_path)]
+    assert len(calls) == 4
+    assert calls[0] == ["apply", "-f", "-"] and "kind: Deployment" in read_kubectl_stdin(tmp_path, 0)
+    assert calls[1][:3] == ["create", "secret", "generic"]
+    for part in ("--dry-run=client", "-o", "yaml", "--from-file=secrets.toml=/dev/stdin"):
+        assert part in calls[1]
+    assert calls[2] == ["apply", "-f", "-"]
+    assert "kind: Secret" in read_kubectl_stdin(tmp_path, 2) and "name: gco-secrets" in read_kubectl_stdin(tmp_path, 2)
+    assert calls[3] == ["rollout", "status", "deployment/gco", "-n", "gco-alice-smith", "--timeout=300s"]
+
+
+@pytest.mark.parametrize("ollama", [{}, {"OLLAMA_API_KEY": "key-1"}, {"OLLAMA_MODEL": "model-1"},
+                                    {"OLLAMA_API_KEY": "key-1", "OLLAMA_MODEL": "model-1"}])
+def test_up_secret_includes_only_set_ollama_keys(tmp_path, ollama):
+    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", {**UP_ENV, **ollama})
+    assert proc.returncode == 0, proc.stderr
+    create = next(c for c in read_kubectl_calls(tmp_path) if c["args"][:2] == ["create", "secret"])
+    secret = read_kubectl_stdin(tmp_path, create["index"])
+    assert 'ADMIN_TOKEN = "admin-secret-1"' in secret and "GITHUB_" not in secret
+    for key in ("OLLAMA_API_KEY", "OLLAMA_MODEL"):
+        assert (key in secret) == (key in ollama)
+
+
+def test_up_does_not_print_secret_values(tmp_path):
+    env = {**UP_ENV, "ADMIN_TOKEN": "admin-unique-7", "OLLAMA_API_KEY": "key-unique-8", "OLLAMA_MODEL": "model-unique-9"}
+    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", env)
+    assert proc.returncode == 0, proc.stderr
+    for value in ("admin-unique-7", "key-unique-8", "model-unique-9"):
+        assert value not in proc.stdout + proc.stderr
+
+
+def test_up_updates_manifest_image_and_expiry(tmp_path):
+    for run, (image, expiry) in enumerate([("registry/gco:one", "1893456000"), ("registry/gco:two", "1893459600")]):
+        workdir = tmp_path / f"run-{run}"
+        workdir.mkdir()
+        proc = run_script_with_fake_kubectl(workdir, "scripts/gco-dev-up.sh",
+                                            {**UP_ENV, "GCO_IMAGE": image, "EXPIRES_AT": expiry})
+        assert proc.returncode == 0, proc.stderr
+        manifest = read_kubectl_stdin(workdir, 0)
+        assert f"image: {image}" in manifest and f'gco-dev/expires-at: "{expiry}"' in manifest
+
+
+def test_down_requires_namespace_before_kubectl(tmp_path):
+    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-down.sh", {})
+    assert proc.returncode != 0 and "NAMESPACE" in proc.stderr
+    assert read_kubectl_calls(tmp_path) == []
+
+
+def test_down_deletes_namespace_idempotently(tmp_path):
+    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-down.sh", {"NAMESPACE": "gco-alice-smith"})
+    assert proc.returncode == 0, proc.stderr
+    assert [c["args"] for c in read_kubectl_calls(tmp_path)] == [
+        ["delete", "namespace", "gco-alice-smith", "--ignore-not-found", "--wait=true", "--timeout=300s"]]
+
+
+@pytest.mark.parametrize("script", ["scripts/gco-dev-namespace.sh", "scripts/gco-dev-up.sh", "scripts/gco-dev-down.sh"])
+def test_new_scripts_pass_bash_syntax_check(script):
+    assert subprocess.run(["bash", "-n", script], cwd=REPO_ROOT).returncode == 0
