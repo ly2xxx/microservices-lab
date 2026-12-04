@@ -91,3 +91,62 @@ def test_sweep_default_now_uses_date_plus_s(tmp_path):
 
 def test_sweep_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", "scripts/gco-dev-sweep.sh"], cwd=repo_root(), check=True)
+
+
+# ---------------------------------------------------------------- the hourly sweep workflow
+
+def workflow_text() -> str:
+    return read(".github/workflows/gco-dev-sweep.yaml")
+
+
+def run_blocks(text: str) -> list[str]:
+    """The body of every `run: |` block."""
+    blocks, lines = [], text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(r"^\s+run: \|\s*$", line):
+            indent = len(line) - len(line.lstrip())
+            body = []
+            for following in lines[i + 1:]:
+                if following.strip() and len(following) - len(following.lstrip()) <= indent:
+                    break
+                body.append(following)
+            blocks.append("\n".join(body))
+    return blocks
+
+
+def test_sweep_workflow_has_schedule_and_dispatch():
+    text = workflow_text()
+    for part in ("schedule:", "cron: '17 * * * *'", "workflow_dispatch:"):
+        assert part in text
+
+
+def test_sweep_workflow_uses_concurrency():
+    assert "concurrency: gco-dev-sweep" in workflow_text()
+
+
+def test_sweep_workflow_env_and_credentials():
+    text = workflow_text()
+    for part in ("AWS_REGION: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'eu-west-1' }}",
+                 "EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || secrets.EKS_CLUSTER_NAME || 'flixtube' }}",
+                 "uses: actions/checkout@v4", "uses: aws-actions/configure-aws-credentials@v4",
+                 "aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}",
+                 "aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}"):
+        assert part in text
+
+
+def test_sweep_workflow_missing_cluster_notice_and_success():
+    text = workflow_text()
+    for part in ('aws eks describe-cluster --name "$EKS_CLUSTER_NAME" --region "$AWS_REGION"', "::notice::", "exit 0"):
+        assert part in text
+
+
+def test_sweep_workflow_success_path_updates_kubeconfig_and_runs_sweep():
+    text = workflow_text()
+    assert 'aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"' in text
+    assert "bash ./scripts/gco-dev-sweep.sh" in text
+    assert text.count("if: steps.cluster.outputs.exists == 'true'") == 2
+
+
+def test_sweep_workflow_has_no_secret_expressions_in_run_blocks():
+    blocks = run_blocks(workflow_text())
+    assert blocks and not any("secrets." in block for block in blocks)
