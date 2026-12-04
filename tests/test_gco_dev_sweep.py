@@ -88,7 +88,8 @@ def test_sweep_no_namespaces_exits_zero(tmp_path):
 
 def test_sweep_default_now_uses_date_plus_s(tmp_path):
     proc = run_sweep(tmp_path, ["gco-past\t1999", "gco-future\t2001"], env={"FAKE_DATE_NOW": "2000"})
-    assert proc.returncode == 0 and proc.stdout.splitlines() == ["gco-past deleted: expired at 1999 (now 2000)",
+    assert proc.returncode == 0
+    assert proc.stdout.splitlines() == ["gco-past deleted: expired at 1999 (now 2000)",
                                         "gco-future kept: expires at 2001 (now 2000)"]
 
 
