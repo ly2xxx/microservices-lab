@@ -1,0 +1,88 @@
+#
+# One developer's gco dev instance. Rendered by scripts/gco-dev-up.sh with envsubst
+# restricted to NAMESPACE, OWNER, EXPIRES_AT and GCO_IMAGE. The Secret gco-secrets
+# (key secrets.toml) is applied by the same script; it never holds GitHub settings,
+# so the instance cannot write to the real league data.
+#
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: gco-dev
+    gco-dev/owner: ${OWNER}
+    gco-dev/expires-at: "${EXPIRES_AT}"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gco
+  namespace: ${NAMESPACE}
+  labels:
+    app: gco
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gco
+  template:
+    metadata:
+      labels:
+        app: gco
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      containers:
+        - name: gco
+          image: ${GCO_IMAGE}
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8501
+          resources:
+            requests:
+              cpu: 100m
+              memory: 320Mi
+            limits:
+              memory: 768Mi
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+          volumeMounts:
+            - name: gco-secrets
+              mountPath: /app/.streamlit/secrets.toml
+              subPath: secrets.toml
+              readOnly: true
+            - name: gco-data
+              mountPath: /app/data
+      volumes:
+        - name: gco-secrets
+          secret:
+            secretName: gco-secrets
+        - name: gco-data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gco
+  namespace: ${NAMESPACE}
+  labels:
+    app: gco
+spec:
+  type: LoadBalancer
+  selector:
+    app: gco
+  ports:
+    - port: 80
+      targetPort: 8501

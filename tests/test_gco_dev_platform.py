@@ -78,3 +78,91 @@ def test_verify_cluster_checks_ecr_repositories_env(tmp_path):
     assert proc.returncode == 0, proc.stderr
     checked = [line for line in calls if "ecr describe-repositories --repository-names" in line]
     assert [line.split("--repository-names ")[1].split()[0] for line in checked] == ["gco", "custom-repo"]
+
+
+# ---------------------------------------------------------------- namespace and manifest
+
+def namespace_for(user: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "scripts/gco-dev-namespace.sh", user], cwd=REPO_ROOT, text=True, capture_output=True)
+
+
+def manifest_documents(rendered: str) -> list[str]:
+    return [doc for doc in rendered.split("\n---") if doc.strip() and "kind:" in doc]
+
+
+def render_gco_manifest() -> str:
+    env = dict(os.environ, NAMESPACE="gco-alice-smith", OWNER="Alice_Smith", EXPIRES_AT="1893456000",
+               GCO_IMAGE="registry.example.com/gco:gco-alice-smith-abcdef123456")
+    return subprocess.run(["envsubst", "${NAMESPACE} ${OWNER} ${EXPIRES_AT} ${GCO_IMAGE}"],
+                          input=read("kubernetes/gco-dev.yaml"), text=True, capture_output=True, check=True,
+                          cwd=REPO_ROOT, env=env).stdout
+
+
+def document(kind: str) -> str:
+    return next(doc for doc in manifest_documents(render_gco_manifest()) if f"kind: {kind}\n" in doc)
+
+
+def test_namespace_script_normalizes_alice_smith():
+    proc = namespace_for("Alice_Smith")
+    assert (proc.returncode, proc.stdout) == (0, "gco-alice-smith\n")
+
+
+def test_namespace_script_caps_length_at_63():
+    proc = namespace_for("a" * 100)
+    assert proc.returncode == 0 and len(proc.stdout.strip()) == 63
+
+
+def test_namespace_script_removes_trailing_dash_after_truncation():
+    proc = namespace_for("a" * 58 + "_" + "b" * 10)  # "gco-" + 58 a's + "-" is 63 characters
+    assert proc.returncode == 0 and proc.stdout.strip() == "gco-" + "a" * 58
+
+
+def test_namespace_script_empty_argument_exits_2():
+    proc = namespace_for("")
+    assert (proc.returncode, proc.stdout) == (2, "") and proc.stderr
+
+
+def test_namespace_script_passes_bash_syntax_check():
+    assert subprocess.run(["bash", "-n", "scripts/gco-dev-namespace.sh"], cwd=REPO_ROOT).returncode == 0
+
+
+def test_rendered_manifest_namespace_labels():
+    doc = document("Namespace")
+    for part in ("name: gco-alice-smith", "app.kubernetes.io/part-of: gco-dev", "gco-dev/owner: Alice_Smith",
+                 'gco-dev/expires-at: "1893456000"'):
+        assert part in doc
+
+
+def test_rendered_manifest_deployment_strategy_and_pod_security_context():
+    doc = document("Deployment")
+    for part in ("name: gco", "replicas: 1", "type: Recreate", "runAsUser: 1000", "runAsGroup: 1000", "fsGroup: 1000"):
+        assert part in doc
+
+
+def test_rendered_manifest_container_image_port_and_resources():
+    doc = document("Deployment")
+    for part in ("image: registry.example.com/gco:gco-alice-smith-abcdef123456", "imagePullPolicy: Always",
+                 "containerPort: 8501", "cpu: 100m", "memory: 320Mi", "memory: 768Mi"):
+        assert part in doc
+
+
+def test_rendered_manifest_readiness_and_liveness_probes():
+    doc = document("Deployment")
+    assert "readinessProbe:" in doc and "livenessProbe:" in doc and doc.count("path: /_stcore/health") == 2
+
+
+def test_rendered_manifest_secret_and_empty_dir_mounts():
+    doc = document("Deployment")
+    for part in ("secretName: gco-secrets", "mountPath: /app/.streamlit/secrets.toml", "subPath: secrets.toml",
+                 "readOnly: true", "emptyDir: {}", "mountPath: /app/data"):
+        assert part in doc
+
+
+def test_rendered_manifest_service_is_load_balancer_on_port_80():
+    doc = document("Service")
+    for part in ("name: gco", "type: LoadBalancer", "port: 80", "targetPort: 8501"):
+        assert part in doc
+
+
+def test_rendered_manifest_contains_no_github_string():
+    assert "GITHUB_" not in render_gco_manifest()
