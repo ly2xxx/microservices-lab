@@ -23,7 +23,7 @@ for name in NAMESPACE OWNER EXPIRES_AT GCO_IMAGE ADMIN_TOKEN OLLAMA_API_KEY OLLA
   if [ -v "${name}" ]; then
     value="${!name}"
     case "${value}" in
-      *\"* | *\\*) echo "${name} must not contain a double quote or backslash" >&2; exit 2 ;;
+      *\"* | *\\* | *$'\n'* | *$'\r'*) echo "${name} must not contain a double quote, backslash or line break" >&2; exit 2 ;;
     esac
   fi
 done
