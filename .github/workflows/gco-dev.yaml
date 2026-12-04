@@ -129,7 +129,8 @@ jobs:
           TTL_HOURS: ${{ inputs.ttl_hours }}
         run: |
           owner="${NAMESPACE#gco-}"
-          expires_at="$(( $(date +%s) + TTL_HOURS * 3600 ))"
+          hours=$((10#${TTL_HOURS}))  # "08" is 8 hours, not invalid octal
+          expires_at="$(( $(date +%s) + hours * 3600 ))"
           expires_utc="$(date -u -d "@${expires_at}" +'%Y-%m-%d %H:%M:%S UTC')"
           {
             echo "OWNER=${owner}"
