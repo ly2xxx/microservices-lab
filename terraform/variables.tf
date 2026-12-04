@@ -21,5 +21,17 @@ variable "kubernetes_version" {
 variable "ecr_repositories" {
   description = "Names of the ECR repositories to create, one per custom microservice image."
   type        = list(string)
-  default     = ["video-streaming", "s3-storage"]
+  default     = ["video-streaming", "s3-storage", "gco"]
+}
+
+variable "node_instance_type" {
+  description = "EC2 instance type for the EKS default node group."
+  type        = string
+  default     = "t3.medium"
+}
+
+variable "node_count" {
+  description = "Desired/minimum/maximum node count for the EKS default node group."
+  type        = number
+  default     = 1
 }

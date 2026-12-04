@@ -10,3 +10,24 @@ resource "aws_ecr_repository" "app" {
     scan_on_push = true
   }
 }
+
+resource "aws_ecr_lifecycle_policy" "gco" {
+  repository = aws_ecr_repository.app["gco"].name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep only the newest 30 gco images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 30
+        }
+        action = {
+          type = "expire"
+        }
+      }
+    ]
+  })
+}
