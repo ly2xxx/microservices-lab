@@ -153,3 +153,88 @@ def test_down_runs_script_and_one_line_summary():
 
 def test_no_continue_on_error():
     assert "continue-on-error" not in workflow_text()
+
+
+UP_STEPS = ("Validate up inputs", "Checkout gco source", "Resolve gco commit", "Login to Amazon ECR",
+            "Build and push gco image", "Prepare instance settings", "Start or update gco dev instance",
+            "Wait for LoadBalancer endpoint", "Smoke test instance")
+
+
+def test_up_guards_run_before_gco_checkout_and_are_up_only():
+    text = workflow_text()
+    validate = steps(text)["Validate up inputs"]
+    assert "if: inputs.action == 'up'" in validate
+    for part in ("TTL_HOURS", "ADMIN_TOKEN", "1 to 72", "GCO_DEV_ADMIN_TOKEN"):
+        assert part in validate
+    order = [text.index(f"name: {name}") for name in
+             ("Validate up inputs", "Checkout gco source", "Login to Amazon ECR", "Build and push gco image")]
+    assert order == sorted(order)
+
+
+def test_preflight_runs_before_gco_build():
+    text = workflow_text()
+    preflight = text.index("name: Preflight cluster and gco ECR repository")
+    assert preflight < text.index("name: Login to Amazon ECR") < text.index("name: Build and push gco image")
+
+
+def test_up_checkout_uses_requested_ref_and_path():
+    block = steps(workflow_text())["Checkout gco source"]
+    for part in ("if: inputs.action == 'up'", "repository: ly2xxx/gco", "ref: ${{ inputs.gco_ref }}", "path: gco-src"):
+        assert part in block
+
+
+def test_resolve_gco_commit_uses_12_character_sha():
+    block = steps(workflow_text())["Resolve gco commit"]
+    for part in ("git -C gco-src rev-parse HEAD | cut -c1-12", "GCO_COMMIT=", '"$GITHUB_ENV"'):
+        assert part in block
+
+
+def test_ecr_login_and_image_tag_use_registry_namespace_and_commit():
+    all_steps = steps(workflow_text())
+    login, build = all_steps["Login to Amazon ECR"], all_steps["Build and push gco image"]
+    assert "id: login-ecr" in login and "uses: aws-actions/amazon-ecr-login@v2" in login
+    for part in ("REGISTRY: ${{ steps.login-ecr.outputs.registry }}", "NAMESPACE: ${{ env.NAMESPACE }}",
+                 "GCO_COMMIT: ${{ env.GCO_COMMIT }}", 'image="${REGISTRY}/gco:${NAMESPACE}-${GCO_COMMIT}"',
+                 'docker build -t "$image" gco-src', 'docker push "$image"', "GCO_IMAGE=${image}"):
+        assert part in build
+
+
+def test_prepare_instance_settings_computes_owner_and_expiry():
+    block = steps(workflow_text())["Prepare instance settings"]
+    for part in ('owner="${NAMESPACE#gco-}"', 'expires_at="$(( $(date +%s) + TTL_HOURS * 3600 ))"', "EXPIRES_UTC",
+                 "OWNER=", "EXPIRES_AT=", "EXPIRES_UTC=", '"$GITHUB_ENV"'):
+        assert part in block
+
+
+def test_up_script_env_contains_required_and_optional_values():
+    block = steps(workflow_text())["Start or update gco dev instance"]
+    for line in ("if: inputs.action == 'up'", "NAMESPACE: ${{ env.NAMESPACE }}", "OWNER: ${{ env.OWNER }}",
+                 "EXPIRES_AT: ${{ env.EXPIRES_AT }}", "GCO_IMAGE: ${{ env.GCO_IMAGE }}",
+                 "ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}", "OLLAMA_API_KEY: ${{ secrets.GCO_OLLAMA_API_KEY }}",
+                 "OLLAMA_MODEL: ${{ vars.GCO_OLLAMA_MODEL }}", "run: bash scripts/gco-dev-up.sh"):
+        assert line in block
+    assert "OLLAMA" not in block.split("env:")[0]  # the condition doesn't need the Ollama settings
+
+
+def test_wait_for_endpoint_before_smoke():
+    text = workflow_text()
+    wait, smoke = steps(text)["Wait for LoadBalancer endpoint"], steps(text)["Smoke test instance"]
+    for part in ("SERVICE: gco", "NAMESPACE: ${{ env.NAMESPACE }}", 'TIMEOUT_SECONDS: "600"',
+                 "bash scripts/wait-for-endpoint.sh", "INSTANCE_URL=", '"$GITHUB_ENV"'):
+        assert part in wait
+    assert 'run: bash scripts/gco-dev-smoke.sh "$INSTANCE_URL"' in smoke
+    assert text.index("name: Wait for LoadBalancer endpoint") < text.index("name: Smoke test instance")
+
+
+def test_up_only_steps_are_guarded_in_phase_3():
+    all_steps = steps(workflow_text())
+    for name in UP_STEPS:
+        assert "if: inputs.action == 'up'" in all_steps[name], name
+    for name in ("Destroy instance", "Summarise destroy"):
+        assert "if: inputs.action == 'down'" in all_steps[name]
+
+
+def test_up_steps_do_not_put_secrets_in_run_text():
+    all_steps = steps(workflow_text())
+    for name in UP_STEPS:
+        assert "secrets." not in run_text(all_steps[name]), name
