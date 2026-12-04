@@ -150,3 +150,46 @@ def test_sweep_workflow_success_path_updates_kubeconfig_and_runs_sweep():
 def test_sweep_workflow_has_no_secret_expressions_in_run_blocks():
     blocks = run_blocks(workflow_text())
     assert blocks and not any("secrets." in block for block in blocks)
+
+
+# ---------------------------------------------------------------- the destroy step and the README
+
+def step_names(text: str) -> list[str]:
+    return re.findall(r"^\s*- name: (.+)$", text, re.MULTILINE)
+
+
+def step_run_line(text: str, name: str) -> str:
+    lines = text.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == f"- name: {name}")
+    for line in lines[start + 1:]:
+        if line.strip() and len(line) - len(line.lstrip()) < 8:
+            break
+        if line.strip().startswith("run:"):
+            return line.strip()[len("run:"):].strip()
+    raise AssertionError(f"no run line in step {name}")
+
+
+def readme_section(text: str) -> str:
+    return text[text.index("## Personal gco instances"):].split("\n## ", 1)[0]
+
+
+def test_destroy_job_has_gco_dev_step_between_existing_steps():
+    names = step_names(read(".github/workflows/deploy.yaml"))
+    i = names.index("Update kubeconfig for EKS (tolerate a missing cluster)")
+    assert names[i + 1:i + 3] == ["Delete gco dev instances (releases their load balancers)",
+                                  "Delete application resources (releases the LoadBalancer)"]
+
+
+def test_destroy_gco_dev_step_has_exact_run_text():
+    run = step_run_line(read(".github/workflows/deploy.yaml"), "Delete gco dev instances (releases their load balancers)")
+    assert run == 'ALL=1 bash ./scripts/gco-dev-sweep.sh || echo "No gco dev instances to delete."'
+
+
+def test_readme_has_personal_gco_instances_section():
+    section = readme_section(read("README.md"))
+    for part in ("**gco dev**", "`action: up`", "`action: down`", "`gco_ref`", "`ttl_hours`", "`GCO_DEV_ADMIN_TOKEN`",
+                 "`GCO_OLLAMA_API_KEY`", "`GCO_OLLAMA_MODEL`", "The EKS cluster must be up", "hourly sweep",
+                 "own load balancer", "$0.03/hour"):
+        assert part in section
+    # The workflow's name in the Actions tab is the one in .github/workflows/gco-dev.yaml.
+    assert "name: gco dev\n" in read(".github/workflows/gco-dev.yaml")
