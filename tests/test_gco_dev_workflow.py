@@ -4,6 +4,8 @@ import os
 import re
 import subprocess
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMOKE = REPO_ROOT / "scripts" / "gco-dev-smoke.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "gco-dev.yaml"
@@ -238,3 +240,60 @@ def test_up_steps_do_not_put_secrets_in_run_text():
     all_steps = steps(workflow_text())
     for name in UP_STEPS:
         assert "secrets." not in run_text(all_steps[name]), name
+
+
+def test_workflow_is_valid_yaml():
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load(workflow_text())
+    assert [step["name"] for step in workflow["jobs"]["instance"]["steps"]][-1] == "Write job summary"
+
+
+def test_up_summary_contains_required_details_and_destroy_hint():
+    block = steps(workflow_text())["Write job summary"]
+    assert "if: inputs.action == 'up'" in block and "$GITHUB_STEP_SUMMARY" in block
+    for key in ("NAMESPACE", "INSTANCE_URL", "GCO_REF", "GCO_COMMIT", "EXPIRES_UTC"):
+        assert f"{key}: ${{{{" in block
+    assert "admin pages: add ?admin= and the GCO_DEV_ADMIN_TOKEN secret" in block and "action: down" in block
+    assert "secrets." not in block
+
+
+def _env_lines(text):
+    """Line numbers inside any `env:` block (top level, job or step)."""
+    lines, inside, indent = set(), False, 0
+    for number, line in enumerate(text.splitlines()):
+        stripped = line.lstrip()
+        if stripped == "env:":
+            inside, indent = True, len(line) - len(stripped)
+            continue
+        if inside and stripped and len(line) - len(stripped) <= indent:
+            inside = False
+        if inside:
+            lines.add(number)
+    return lines
+
+
+def test_secrets_expressions_are_only_in_env_blocks():
+    text = workflow_text()
+    in_env = _env_lines(text)
+    secret_lines = [n for n, line in enumerate(text.splitlines()) if "secrets." in line]
+    assert len(secret_lines) == 7  # region, cluster, two AWS keys, the admin token twice, the Ollama key
+    assert all(n in in_env for n in secret_lines)
+
+
+def test_no_secrets_in_any_run_text_or_summary():
+    for name, block in steps(workflow_text()).items():
+        assert "secrets." not in run_text(block), name
+
+
+def test_down_summary_is_one_line_and_has_no_secret():
+    block = steps(workflow_text())["Summarise destroy"]
+    assert block.count("echo ") == 1 and "$GITHUB_STEP_SUMMARY" in block
+    assert "gco dev instance destroyed: ${NAMESPACE}" in block and "secrets." not in block
+
+
+def test_all_up_only_steps_are_guarded_including_summary():
+    all_steps = steps(workflow_text())
+    for name in UP_STEPS + ("Write job summary",):
+        assert "if: inputs.action == 'up'" in all_steps[name], name
+    for name in ("Destroy instance", "Summarise destroy"):
+        assert "if: inputs.action == 'down'" in all_steps[name]
