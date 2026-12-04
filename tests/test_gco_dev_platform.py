@@ -239,7 +239,7 @@ def test_up_requires_all_required_env_before_kubectl(tmp_path, missing):
 
 
 @pytest.mark.parametrize("name", [*UP_ENV, "OLLAMA_API_KEY", "OLLAMA_MODEL"])
-@pytest.mark.parametrize("bad", ['quo"te', "back\\slash"])
+@pytest.mark.parametrize("bad", ['quo"te', "back\\slash", "line\nbreak", "carriage\rreturn"])
 def test_up_rejects_quote_or_backslash_before_kubectl(tmp_path, name, bad):
     proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", {**UP_ENV, name: bad})
     assert proc.returncode != 0 and name in proc.stderr
@@ -253,7 +253,7 @@ def test_up_applies_manifest_secret_and_rollout_in_order(tmp_path):
     assert len(calls) == 4
     assert calls[0] == ["apply", "-f", "-"] and "kind: Deployment" in read_kubectl_stdin(tmp_path, 0)
     assert calls[1][:3] == ["create", "secret", "generic"]
-    for part in ("--dry-run=client", "-o", "yaml", "--from-file=secrets.toml=/dev/stdin"):
+    for part in ("--dry-run=client", "-o", "yaml", "--from-file=secrets.toml=/dev/stdin", "--namespace", "gco-alice-smith"):
         assert part in calls[1]
     assert calls[2] == ["apply", "-f", "-"]
     assert "kind: Secret" in read_kubectl_stdin(tmp_path, 2) and "name: gco-secrets" in read_kubectl_stdin(tmp_path, 2)
