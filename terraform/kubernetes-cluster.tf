@@ -34,13 +34,13 @@ resource "aws_eks_node_group" "default" {
   node_role_arn   = aws_iam_role.nodes.arn
   subnet_ids      = data.aws_subnets.default_public.ids
 
-  instance_types = ["t3.small"]
+  instance_types = [var.node_instance_type]
   capacity_type  = "ON_DEMAND"
 
   scaling_config {
-    desired_size = 1
-    min_size     = 1
-    max_size     = 1
+    desired_size = var.node_count
+    min_size     = var.node_count
+    max_size     = var.node_count
   }
 
   update_config {
