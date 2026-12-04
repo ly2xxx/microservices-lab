@@ -1,10 +1,12 @@
 """gco dev instances, piece 3: the smoke script (with a fake curl) and the gco-dev workflow, read as text."""
 from pathlib import Path
+import os
 import re
 import subprocess
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SMOKE = REPO_ROOT / "scripts" / "gco-dev-smoke.sh"
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "gco-dev.yaml"
 FAKE_CURL = """#!/usr/bin/env bash
 url="${@: -1}"
 case "$url" in
@@ -21,7 +23,7 @@ def run_smoke(tmp_path, monkeypatch, health, root_status, args=None, timeout="0"
     curl = bin_dir / "curl"
     curl.write_text(FAKE_CURL)
     curl.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ['PATH']}")
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     for name, value in (("SMOKE_TIMEOUT_SECONDS", timeout), ("SMOKE_INTERVAL_SECONDS", "0"),
                         ("FAKE_HEALTH", health), ("FAKE_ROOT_STATUS", root_status)):
         monkeypatch.setenv(name, value)
@@ -53,3 +55,101 @@ def test_smoke_script_requires_base_url(tmp_path, monkeypatch):
 
 def test_smoke_script_passes_bash_syntax_check():
     assert subprocess.run(["bash", "-n", str(SMOKE)], capture_output=True).returncode == 0
+
+
+# ---------------------------------------------------------------- the workflow, read as text
+
+def workflow_text():
+    return WORKFLOW.read_text(encoding="utf-8")
+
+
+def steps(text):
+    """Map each step name to its YAML text (the name line plus its body), like tests/test_deploy_workflow.py."""
+    matches = list(re.finditer(r"^      - name: (.+)$", text, re.M))
+    return {m.group(1): text[m.start():(matches[i + 1].start() if i + 1 < len(matches) else len(text))]
+            for i, m in enumerate(matches)}
+
+
+def run_text(block):
+    """The step's `run:` line and everything after it."""
+    start = block.find("run:")
+    return block[start:] if start != -1 else ""
+
+
+def job_env(text):
+    return re.search(r"^    env:\n((?:      .+\n)+)", text, re.M).group(1)
+
+
+def test_workflow_dispatch_inputs_and_defaults():
+    text = workflow_text()
+    action = re.search(r"^      action:\n((?:        .+\n)+)", text, re.M).group(1)
+    gco_ref = re.search(r"^      gco_ref:\n((?:        .+\n)+)", text, re.M).group(1)
+    ttl = re.search(r"^      ttl_hours:\n((?:        .+\n)+)", text, re.M).group(1)
+    assert "type: choice" in action and "options: [up, down]" in action and "default: up" in action
+    assert "type: string" in gco_ref and "default: main" in gco_ref
+    assert "type: string" in ttl and 'default: "8"' in ttl
+
+
+def test_concurrency_is_per_actor_without_cancellation():
+    text = workflow_text()
+    assert "group: gco-dev-${{ github.actor }}" in text and "cancel-in-progress" not in text
+
+
+def test_permissions_single_job_and_timeout():
+    text = workflow_text()
+    assert "permissions:\n  contents: read" in text
+    jobs = text[text.index("\njobs:\n"):]
+    assert re.findall(r"^  ([A-Za-z0-9_-]+):$", jobs, re.M) == ["instance"]
+    assert "timeout-minutes: 30" in jobs
+
+
+def test_environment_matches_deploy():
+    text = workflow_text()
+    assert "AWS_REGION: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'eu-west-1' }}" in text
+    assert "EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || secrets.EKS_CLUSTER_NAME || 'flixtube' }}" in text
+
+
+def test_common_steps_run_in_order():
+    text = workflow_text()
+    names = ("Checkout repository", "Resolve namespace", "Configure AWS credentials",
+             "Preflight cluster and gco ECR repository", "Update kubeconfig")
+    positions = [text.index(f"name: {name}") for name in names]
+    assert positions == sorted(positions)
+
+
+def test_namespace_step_writes_github_env():
+    block = steps(workflow_text())["Resolve namespace"]
+    for part in ('scripts/gco-dev-namespace.sh "${{ github.actor }}"', "NAMESPACE=", '>> "$GITHUB_ENV"'):
+        assert part in block
+
+
+def test_aws_credentials_and_kubeconfig_steps():
+    text = workflow_text()
+    env = job_env(text)
+    assert "secrets.AWS_ACCESS_KEY_ID" in env and "secrets.AWS_SECRET_ACCESS_KEY" in env
+    creds = steps(text)["Configure AWS credentials"]
+    assert "uses: aws-actions/configure-aws-credentials@v4" in creds
+    for part in ("aws-access-key-id: ${{ env.AWS_ACCESS_KEY_ID }}",
+                 "aws-secret-access-key: ${{ env.AWS_SECRET_ACCESS_KEY }}", "aws-region: ${{ env.AWS_REGION }}"):
+        assert part in creds
+    assert 'run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"' in steps(text)[
+        "Update kubeconfig"]
+
+
+def test_preflight_uses_gco_ecr_repository():
+    block = steps(workflow_text())["Preflight cluster and gco ECR repository"]
+    assert "run: ECR_REPOSITORIES=gco bash scripts/verify-cluster.sh" in block
+
+
+def test_down_runs_script_and_one_line_summary():
+    all_steps = steps(workflow_text())
+    destroy, summary = all_steps["Destroy instance"], all_steps["Summarise destroy"]
+    assert "if: inputs.action == 'down'" in destroy and "NAMESPACE: ${{ env.NAMESPACE }}" in destroy
+    assert "run: bash scripts/gco-dev-down.sh" in destroy
+    assert "if: inputs.action == 'down'" in summary and summary.count("echo ") == 1
+    assert "gco dev instance destroyed: ${NAMESPACE}" in summary and "$GITHUB_STEP_SUMMARY" in summary
+    assert "secrets." not in summary
+
+
+def test_no_continue_on_error():
+    assert "continue-on-error" not in workflow_text()
