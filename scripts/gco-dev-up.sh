@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+#
+# Starts or updates one developer's gco dev instance on the cluster kubectl points at:
+# renders kubernetes/gco-dev.yaml, applies it, applies the gco-secrets Secret (its
+# secrets.toml holds ADMIN_TOKEN and only the Ollama settings that are set, never
+# GitHub settings), then waits for the rollout. Running it again updates the image
+# and the expiry. Secret values are never printed.
+#
+# Required env: NAMESPACE, OWNER, EXPIRES_AT, GCO_IMAGE, ADMIN_TOKEN
+# Optional env: OLLAMA_API_KEY, OLLAMA_MODEL
+#
+set -euo pipefail
+
+required=(NAMESPACE OWNER EXPIRES_AT GCO_IMAGE ADMIN_TOKEN)
+for name in "${required[@]}"; do
+  if [ -z "${!name:-}" ]; then
+    echo "set ${name}" >&2
+    exit 2
+  fi
+done
+
+for name in NAMESPACE OWNER EXPIRES_AT GCO_IMAGE ADMIN_TOKEN OLLAMA_API_KEY OLLAMA_MODEL; do
+  if [ -v "${name}" ]; then
+    value="${!name}"
+    case "${value}" in
+      *\"* | *\\*) echo "${name} must not contain a double quote or backslash" >&2; exit 2 ;;
+    esac
+  fi
+done
+
+secrets_toml="ADMIN_TOKEN = \"${ADMIN_TOKEN}\""
+if [ -n "${OLLAMA_API_KEY:-}" ]; then
+  secrets_toml="${secrets_toml}"$'\n'"OLLAMA_API_KEY = \"${OLLAMA_API_KEY}\""
+fi
+if [ -n "${OLLAMA_MODEL:-}" ]; then
+  secrets_toml="${secrets_toml}"$'\n'"OLLAMA_MODEL = \"${OLLAMA_MODEL}\""
+fi
+
+envsubst '${NAMESPACE} ${OWNER} ${EXPIRES_AT} ${GCO_IMAGE}' < kubernetes/gco-dev.yaml | kubectl apply -f -
+
+printf '%s\n' "${secrets_toml}" | kubectl create secret generic gco-secrets \
+  --namespace "${NAMESPACE}" \
+  --from-file=secrets.toml=/dev/stdin \
+  --dry-run=client -o yaml | kubectl apply -f -
+
+kubectl rollout status deployment/gco -n "${NAMESPACE}" --timeout=300s
