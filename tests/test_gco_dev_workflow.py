@@ -203,7 +203,8 @@ def test_ecr_login_and_image_tag_use_registry_namespace_and_commit():
 
 def test_prepare_instance_settings_computes_owner_and_expiry():
     block = steps(workflow_text())["Prepare instance settings"]
-    for part in ('owner="${NAMESPACE#gco-}"', 'expires_at="$(( $(date +%s) + TTL_HOURS * 3600 ))"', "EXPIRES_UTC",
+    for part in ('owner="${NAMESPACE#gco-}"', 'hours=$((10#${TTL_HOURS}))', 'expires_at="$(( $(date +%s) + hours * 3600 ))"',
+                 "EXPIRES_UTC",
                  "OWNER=", "EXPIRES_AT=", "EXPIRES_UTC=", '"$GITHUB_ENV"'):
         assert part in block
 
@@ -297,3 +298,11 @@ def test_all_up_only_steps_are_guarded_including_summary():
         assert "if: inputs.action == 'up'" in all_steps[name], name
     for name in ("Destroy instance", "Summarise destroy"):
         assert "if: inputs.action == 'down'" in all_steps[name]
+
+
+def test_ttl_with_leading_zero_is_decimal():
+    """The expiry arithmetic from "Prepare instance settings", run with bash for 08 and 010."""
+    for ttl, hours in (("08", 8), ("010", 10), ("72", 72)):
+        out = subprocess.run(["bash", "-c", 'TTL_HOURS="$1"; hours=$((10#${TTL_HOURS})); echo "$hours"', "_", ttl],
+                             text=True, capture_output=True, check=True).stdout
+        assert int(out) == hours
