@@ -247,6 +247,9 @@ jobs:
           aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME" \
             || echo "Cluster not reachable; continuing with Terraform destroy."
 
+      - name: Delete gco dev instances (releases their load balancers)
+        run: ALL=1 bash ./scripts/gco-dev-sweep.sh || echo "No gco dev instances to delete."
+
       - name: Delete application resources (releases the LoadBalancer)
         run: bash ./scripts/delete.sh || echo "Nothing to delete in the cluster."
 

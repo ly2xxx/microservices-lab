@@ -295,3 +295,21 @@ terraform destroy
 | `kubectl` auth via base64 `KUBE_CONFIG` secret | `kubectl` auth via `aws eks update-kubeconfig` (static IAM keys) |
 | One manifest | One envsubst-templated manifest with all three services |
 | — | Added `s3-storage-secrets` Kubernetes Secret and a `seed-db.sh` fixture import |
+
+## Personal gco instances
+
+Run the **gco dev** workflow from the Actions tab to start or stop a
+personal gco instance. Use `action: up` with a `gco_ref` (the gco commit or
+branch to run) and `ttl_hours` (1-72, default 8) to create it, and
+`action: down` to delete it. The run summary shows the instance's URL.
+
+The workflow requires the repository secret `GCO_DEV_ADMIN_TOKEN`. It can
+optionally use the repository secret `GCO_OLLAMA_API_KEY` and the repository
+variable `GCO_OLLAMA_MODEL`.
+
+The EKS cluster must be up before you start an instance. An hourly sweep
+deletes expired instances (and instances whose expiry label is missing or
+invalid), so a forgotten instance does not keep its load balancer.
+
+Each personal instance gets its own load balancer, so it costs roughly
+$0.03/hour while it exists.
