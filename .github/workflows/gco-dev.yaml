@@ -72,7 +72,8 @@ jobs:
 
       - name: Summarise destroy
         if: inputs.action == 'down'
-        run: echo "gco dev instance destroyed: ${NAMESPACE}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          echo "gco dev instance destroyed: ${NAMESPACE}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate up inputs
         if: inputs.action == 'up'
@@ -163,3 +164,26 @@ jobs:
         env:
           INSTANCE_URL: ${{ env.INSTANCE_URL }}
         run: bash scripts/gco-dev-smoke.sh "$INSTANCE_URL"
+
+      - name: Write job summary
+        if: inputs.action == 'up'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+          INSTANCE_URL: ${{ env.INSTANCE_URL }}
+          GCO_REF: ${{ inputs.gco_ref }}
+          GCO_COMMIT: ${{ env.GCO_COMMIT }}
+          EXPIRES_UTC: ${{ env.EXPIRES_UTC }}
+        run: |
+          {
+            echo "## gco dev instance"
+            echo ""
+            echo "- URL: ${INSTANCE_URL}"
+            echo "- Namespace: ${NAMESPACE}"
+            echo "- gco ref: ${GCO_REF}"
+            echo "- gco commit: ${GCO_COMMIT}"
+            echo "- Expires (UTC): ${EXPIRES_UTC}"
+            echo ""
+            echo "admin pages: add ?admin= and the GCO_DEV_ADMIN_TOKEN secret"
+            echo ""
+            echo "Destroy this instance by dispatching this workflow with action: down."
+          } >> "$GITHUB_STEP_SUMMARY"
