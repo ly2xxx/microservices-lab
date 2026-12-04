@@ -73,3 +73,93 @@ jobs:
       - name: Summarise destroy
         if: inputs.action == 'down'
         run: echo "gco dev instance destroyed: ${NAMESPACE}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate up inputs
+        if: inputs.action == 'up'
+        env:
+          TTL_HOURS: ${{ inputs.ttl_hours }}
+          ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
+        run: |
+          case "${TTL_HOURS:-}" in
+            ''|*[!0-9]*) echo "::error::ttl_hours must be a whole number from 1 to 72."; exit 1 ;;
+          esac
+          if [ "${TTL_HOURS}" -lt 1 ] || [ "${TTL_HOURS}" -gt 72 ]; then
+            echo "::error::ttl_hours must be a whole number from 1 to 72."; exit 1
+          fi
+          if [ -z "${ADMIN_TOKEN:-}" ]; then
+            echo "::error::Add the GCO_DEV_ADMIN_TOKEN repository secret first (admin token for dev instances)."; exit 1
+          fi
+
+      - name: Checkout gco source
+        if: inputs.action == 'up'
+        uses: actions/checkout@v4
+        with:
+          repository: ly2xxx/gco
+          ref: ${{ inputs.gco_ref }}
+          path: gco-src
+
+      - name: Resolve gco commit
+        if: inputs.action == 'up'
+        run: |
+          commit="$(git -C gco-src rev-parse HEAD | cut -c1-12)"
+          echo "GCO_COMMIT=${commit}" >> "$GITHUB_ENV"
+
+      - name: Login to Amazon ECR
+        if: inputs.action == 'up'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push gco image
+        if: inputs.action == 'up'
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          NAMESPACE: ${{ env.NAMESPACE }}
+          GCO_COMMIT: ${{ env.GCO_COMMIT }}
+        run: |
+          image="${REGISTRY}/gco:${NAMESPACE}-${GCO_COMMIT}"
+          docker build -t "$image" gco-src
+          docker push "$image"
+          echo "GCO_IMAGE=${image}" >> "$GITHUB_ENV"
+
+      - name: Prepare instance settings
+        if: inputs.action == 'up'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+          TTL_HOURS: ${{ inputs.ttl_hours }}
+        run: |
+          owner="${NAMESPACE#gco-}"
+          expires_at="$(( $(date +%s) + TTL_HOURS * 3600 ))"
+          expires_utc="$(date -u -d "@${expires_at}" +'%Y-%m-%d %H:%M:%S UTC')"
+          {
+            echo "OWNER=${owner}"
+            echo "EXPIRES_AT=${expires_at}"
+            echo "EXPIRES_UTC=${expires_utc}"
+          } >> "$GITHUB_ENV"
+
+      - name: Start or update gco dev instance
+        if: inputs.action == 'up'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+          OWNER: ${{ env.OWNER }}
+          EXPIRES_AT: ${{ env.EXPIRES_AT }}
+          GCO_IMAGE: ${{ env.GCO_IMAGE }}
+          ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
+          OLLAMA_API_KEY: ${{ secrets.GCO_OLLAMA_API_KEY }}
+          OLLAMA_MODEL: ${{ vars.GCO_OLLAMA_MODEL }}
+        run: bash scripts/gco-dev-up.sh
+
+      - name: Wait for LoadBalancer endpoint
+        if: inputs.action == 'up'
+        env:
+          SERVICE: gco
+          NAMESPACE: ${{ env.NAMESPACE }}
+          TIMEOUT_SECONDS: "600"
+        run: |
+          url="$(bash scripts/wait-for-endpoint.sh)"
+          echo "INSTANCE_URL=${url}" >> "$GITHUB_ENV"
+
+      - name: Smoke test instance
+        if: inputs.action == 'up'
+        env:
+          INSTANCE_URL: ${{ env.INSTANCE_URL }}
+        run: bash scripts/gco-dev-smoke.sh "$INSTANCE_URL"
