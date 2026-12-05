@@ -82,3 +82,111 @@ def test_up_does_not_print_litellm_secret(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert UNIQUE_VALUE not in proc.stdout + proc.stderr
     assert f'LITELLM_API_KEY = "{UNIQUE_VALUE}"' in secrets_toml(record)
+
+
+# ---------------------------------------------------------------- the gco dev workflow, read as text
+
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "gco-dev.yaml"
+LITELLM_ROUTE = "if: inputs.action == 'up' && inputs.llm != 'direct'"
+DIRECT_ROUTE = "if: inputs.action == 'up' && inputs.llm == 'direct'"
+
+
+def _workflow_text() -> str:
+    return WORKFLOW.read_text(encoding="utf-8")
+
+
+def _step_block(text: str, name: str) -> str:
+    match = re.compile(rf"(?ms)^\s*- name: {re.escape(name)}\n(.*?)(?=^\s*- name: |\Z)").search(text)
+    assert match, name
+    return match.group(1)
+
+
+def _input_block(text: str, name: str) -> str:
+    """The lines indented under `<name>:` in workflow_dispatch inputs."""
+    return re.search(rf"^      {name}:\n((?:        .+\n)+)", text, re.M).group(1)
+
+
+def _run_block(block: str) -> str:
+    """The body of a step's `run: |`, dedented."""
+    body = block[block.index("run: |") + len("run: |"):].splitlines()[1:]
+    lines = [line for line in body if line.strip()]
+    indent = min(len(line) - len(line.lstrip()) for line in lines)
+    return "\n".join(line[indent:] for line in body) + "\n"
+
+
+def test_workflow_exposes_llm_choice_input():
+    block = _input_block(_workflow_text(), "llm")
+    for part in ("type: choice", "options: [litellm, direct]", "default: litellm"):
+        assert part in block
+
+
+def test_litellm_preflight_checks_deployment_and_has_failure_message():
+    block = _step_block(_workflow_text(), "Preflight LiteLLM gateway")
+    assert LITELLM_ROUTE in block
+    for part in ("kubectl get deployment litellm -n llm", "deploy the gateway or use", "llm: direct", "exit 1"):
+        assert part in block
+
+
+@pytest.mark.parametrize("deployed", [True, False])
+def test_litellm_preflight_fails_only_without_the_deployment(tmp_path, deployed):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "kubectl").write_text(f"#!/usr/bin/env bash\nexit {0 if deployed else 1}\n")
+    (bin_dir / "kubectl").chmod(0o755)
+    run = _run_block(_step_block(_workflow_text(), "Preflight LiteLLM gateway"))
+    proc = subprocess.run(["bash", "-e", "-c", run], env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+                          text=True, capture_output=True)
+    assert (proc.returncode == 0) is deployed
+    assert ("deploy the gateway or use llm: direct" in proc.stdout) is not deployed
+
+
+def test_direct_skips_litellm_preflight():
+    text = _workflow_text()
+    assert LITELLM_ROUTE in _step_block(text, "Preflight LiteLLM gateway")
+    assert DIRECT_ROUTE in _step_block(text, "Start or update gco dev instance")
+
+
+def test_litellm_start_step_env():
+    block = _step_block(_workflow_text(), "Start or update gco dev instance with LiteLLM")
+    assert LITELLM_ROUTE in block
+    for part in ("NAMESPACE: ${{ env.NAMESPACE }}", "OWNER: ${{ env.OWNER }}", "EXPIRES_AT: ${{ env.EXPIRES_AT }}",
+                 "GCO_IMAGE: ${{ env.GCO_IMAGE }}", "ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}",
+                 "LITELLM_API_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
+                 f"LITELLM_BASE_URL: {GATEWAY_URL}", "run: bash scripts/gco-dev-up.sh"):
+        assert part in block
+    assert "OLLAMA_API_KEY" not in block and "OLLAMA_MODEL" not in block
+
+
+def test_direct_start_step_env():
+    block = _step_block(_workflow_text(), "Start or update gco dev instance")
+    assert "OLLAMA_API_KEY: ${{ secrets.GCO_OLLAMA_API_KEY }}" in block
+    assert "LITELLM_API_KEY" not in block and "LITELLM_BASE_URL" not in block
+
+
+def test_exactly_one_start_step_runs_per_route():
+    text = _workflow_text()
+    conditions = [_step_block(text, name).splitlines()[0].strip() for name in
+                  ("Start or update gco dev instance", "Start or update gco dev instance with LiteLLM")]
+    assert conditions == [DIRECT_ROUTE, LITELLM_ROUTE]
+
+
+@pytest.mark.parametrize("route, expected, absent", [
+    ("litellm", "the instance uses LiteLLM and not direct Ollama", "the instance uses direct Ollama"),
+    ("direct", "the instance uses direct Ollama and not LiteLLM", "the instance uses LiteLLM"),
+])
+def test_summary_reports_llm_route(tmp_path, route, expected, absent):
+    block = _step_block(_workflow_text(), "Write job summary")
+    assert "LLM_ROUTE: ${{ inputs.llm }}" in block
+    summary = tmp_path / "summary.md"
+    proc = subprocess.run(["bash", "-e", "-c", _run_block(block)], text=True, capture_output=True,
+                          env={**os.environ, "LLM_ROUTE": route, "GITHUB_STEP_SUMMARY": str(summary)})
+    assert proc.returncode == 0, proc.stderr
+    assert expected in summary.read_text() and absent not in summary.read_text()
+
+
+def test_litellm_preflight_runs_after_kubeconfig_before_litellm_start():
+    text = _workflow_text()
+    order = [text.index(f"- name: {name}\n") for name in
+             ("Update kubeconfig", "Preflight LiteLLM gateway", "Build and push gco image",
+              "Start or update gco dev instance with LiteLLM")]
+    assert order == sorted(order)
