@@ -1,6 +1,8 @@
 """LiteLLM gateway, piece 2: the elastic node group, Cluster Autoscaler and autoscaler-friendly workloads."""
 from pathlib import Path
+import os
 import re
+import subprocess
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,3 +56,76 @@ def test_terraform_cluster_autoscaler_pod_identity_association():
     for part in ('namespace       = "kube-system"', 'service_account = "cluster-autoscaler"',
                  "role_arn        = aws_iam_role.cluster_autoscaler.arn", "aws_eks_addon.pod_identity"):
         assert part in association
+
+
+# ---------------------------------------------------------------- the manifest and its apply script
+
+MANIFEST = "kubernetes/cluster-autoscaler.yaml"
+FAKE_KUBECTL = """#!/usr/bin/env bash
+echo "$*" >> "$KUBECTL_CALLS/calls"
+if [ "$1" = "apply" ]; then cat > "$KUBECTL_CALLS/stdin"; fi
+if [ -n "${FAKE_FAIL_ON:-}" ] && [ "$1" = "$FAKE_FAIL_ON" ]; then exit 1; fi
+"""
+
+
+def _run_script(tmp_path: Path, env_overrides: dict[str, str]) -> subprocess.CompletedProcess:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "kubectl").write_text(FAKE_KUBECTL)
+    (bin_dir / "kubectl").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("EKS_CLUSTER_NAME", "FAKE_FAIL_ON")}
+    env.update(env_overrides, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", KUBECTL_CALLS=str(tmp_path))
+    return subprocess.run(["bash", "scripts/cluster-autoscaler-up.sh"], cwd=REPO_ROOT, env=env, text=True,
+                          capture_output=True)
+
+
+def test_cluster_autoscaler_manifest_upstream_objects_and_image():
+    text = read(MANIFEST)
+    assert re.findall(r"^kind: (\w+)$", text, re.M) == [
+        "ServiceAccount", "ClusterRole", "Role", "ClusterRoleBinding", "RoleBinding", "Deployment"]
+    for part in ("name: cluster-autoscaler", "namespace: kube-system",
+                 "image: registry.k8s.io/autoscaling/cluster-autoscaler:v1.37.0", "--cloud-provider=aws",
+                 "--skip-nodes-with-local-storage=false", "--expander=least-waste",
+                 "--node-group-auto-discovery=asg:tag=k8s.io/cluster-autoscaler/enabled,"
+                 "k8s.io/cluster-autoscaler/${EKS_CLUSTER_NAME}"):
+        assert part in text
+    assert re.findall(r"image: (\S+)", text) == ["registry.k8s.io/autoscaling/cluster-autoscaler:v1.37.0"]
+    assert "<YOUR CLUSTER NAME>" not in text
+
+
+def test_cluster_autoscaler_manifest_keeps_upstream_hardening():
+    text = read(MANIFEST)
+    for part in ("runAsNonRoot: true", "allowPrivilegeEscalation: false", "readOnlyRootFilesystem: true",
+                 "type: RuntimeDefault", "- ALL"):
+        assert part in text
+
+
+def test_cluster_autoscaler_manifest_has_no_irsa_annotation():
+    assert "eks.amazonaws.com/role-arn" not in read(MANIFEST)
+
+
+def test_cluster_autoscaler_script_requires_cluster_name(tmp_path):
+    proc = _run_script(tmp_path, {})
+    assert proc.returncode != 0 and "EKS_CLUSTER_NAME" in proc.stderr
+    assert not (tmp_path / "calls").exists()
+
+
+def test_cluster_autoscaler_script_applies_substituted_manifest_and_waits(tmp_path):
+    proc = _run_script(tmp_path, {"EKS_CLUSTER_NAME": "test-cluster"})
+    assert proc.returncode == 0, proc.stderr
+    assert (tmp_path / "calls").read_text().splitlines() == [
+        "apply -f -", "rollout status deployment/cluster-autoscaler -n kube-system --timeout=300s"]
+    applied = (tmp_path / "stdin").read_text()
+    assert "k8s.io/cluster-autoscaler/test-cluster" in applied and "${EKS_CLUSTER_NAME}" not in applied
+
+
+def test_cluster_autoscaler_script_fails_when_apply_fails(tmp_path):
+    assert _run_script(tmp_path, {"EKS_CLUSTER_NAME": "c", "FAKE_FAIL_ON": "apply"}).returncode != 0
+
+
+def test_cluster_autoscaler_script_fails_when_rollout_fails(tmp_path):
+    assert _run_script(tmp_path, {"EKS_CLUSTER_NAME": "c", "FAKE_FAIL_ON": "rollout"}).returncode != 0
+
+
+def test_cluster_autoscaler_script_passes_bash_syntax_check():
+    assert subprocess.run(["bash", "-n", "scripts/cluster-autoscaler-up.sh"], cwd=REPO_ROOT).returncode == 0
