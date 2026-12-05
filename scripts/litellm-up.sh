@@ -30,6 +30,8 @@ kubectl create secret generic litellm-secrets \
 
 kubectl rollout status deployment/litellm -n llm --timeout=300s
 
+# A pod left by an aborted run would make 'kubectl run' fail with AlreadyExists.
+kubectl delete pod litellm-healthcheck --namespace llm --ignore-not-found --wait=true
 kubectl run litellm-healthcheck \
   --namespace llm \
   --image=curlimages/curl:8.11.1 \
