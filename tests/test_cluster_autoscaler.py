@@ -129,3 +129,44 @@ def test_cluster_autoscaler_script_fails_when_rollout_fails(tmp_path):
 
 def test_cluster_autoscaler_script_passes_bash_syntax_check():
     assert subprocess.run(["bash", "-n", "scripts/cluster-autoscaler-up.sh"], cwd=REPO_ROOT).returncode == 0
+
+
+# ---------------------------------------------------------------- deploy step and workload requests
+
+def _workflow_steps(text: str) -> dict[str, str]:
+    matches = list(re.finditer(r"^      - name: (.+)$", text, re.M))
+    return {m.group(1): text[m.start():(matches[i + 1].start() if i + 1 < len(matches) else len(text))]
+            for i, m in enumerate(matches)}
+
+
+def _container_block(manifest: str, name: str) -> str:
+    match = re.search(rf"(?ms)^        - name: {re.escape(name)}\s*$.*?(?=^        - name: |^---|\Z)", manifest)
+    assert match, name
+    return match.group(0)
+
+
+def test_deploy_workflow_has_cluster_autoscaler_step_after_kubeconfig():
+    text = read(".github/workflows/deploy.yaml")
+    deploy = text[text.index("\n  deploy:\n"):text.index("\n  destroy:\n")]
+    steps = _workflow_steps(deploy)
+    names = list(steps)
+    assert names.index("Deploy cluster autoscaler") == names.index("Update kubeconfig for EKS") + 1
+    assert names.index("Deploy to EKS") == names.index("Deploy cluster autoscaler") + 1
+    block = steps["Deploy cluster autoscaler"]
+    assert "run: bash ./scripts/cluster-autoscaler-up.sh" in block
+    assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in block
+
+
+def test_deploy_manifest_container_requests():
+    manifest = read("kubernetes/deploy.yaml")
+    for name, cpu, memory in (("db", "100m", "256Mi"), ("s3-storage", "50m", "128Mi"),
+                              ("video-streaming", "50m", "128Mi")):
+        container = _container_block(manifest, name)
+        assert re.search(rf"resources:\n\s+requests:\n\s+cpu: {cpu}\n\s+memory: {memory}\n", container), name
+        assert "limits:" not in container
+
+
+def test_gco_dev_pod_template_has_safe_to_evict_annotation():
+    manifest = read("kubernetes/gco-dev.yaml")
+    template = manifest[manifest.index("  template:\n"):manifest.index("    spec:\n")]
+    assert 'cluster-autoscaler.kubernetes.io/safe-to-evict: "true"' in template
