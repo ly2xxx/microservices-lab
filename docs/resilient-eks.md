@@ -66,7 +66,8 @@ Read from the code on 2026-12-05. Use these exactly.
   describe-instance-type-offerings --location-type availability-zone --filters
   Name=instance-type,Values=T --query 'InstanceTypeOfferings[].Location' --output text`;
   `aws ec2 describe-subnets --filters Name=default-for-az,Values=true --query
-  'Subnets[].AvailabilityZone' --output text`; `aws eks list-nodegroups --cluster-name C
+  'Subnets[].AvailabilityZone' --output text`; `FreeTierEligible` needs `--output text` to print
+  `True`/`False` (JSON prints `true`/`false`); `aws eks list-nodegroups --cluster-name C
   --query nodegroups --output text`; `aws eks describe-nodegroup ... --query
   'nodegroup.status'` (`CREATING`, `ACTIVE`, `CREATE_FAILED`, `DEGRADED`, `DELETING`,
   `DELETE_FAILED`, `UPDATING`) and `nodegroup.health.issues` (list of `code`, `message`);
