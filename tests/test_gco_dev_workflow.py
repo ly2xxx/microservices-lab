@@ -279,8 +279,12 @@ def test_secrets_expressions_are_only_in_env_blocks():
     text = workflow_text()
     in_env = _env_lines(text)
     secret_lines = [n for n, line in enumerate(text.splitlines()) if "secrets." in line]
-    assert len(secret_lines) == 7  # region, cluster, two AWS keys, the admin token twice, the Ollama key
-    assert all(n in in_env for n in secret_lines)
+    assert secret_lines and all(n in in_env for n in secret_lines)
+    # Which secrets the workflow may read, by name, rather than how many lines mention them.
+    assert set(re.findall(r"secrets\.([A-Z0-9_]+)", text)) <= {
+        "AWS_REGION", "EKS_CLUSTER_NAME", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+        "GCO_DEV_ADMIN_TOKEN", "GCO_OLLAMA_API_KEY", "LITELLM_MASTER_KEY",
+    }
 
 
 def test_no_secrets_in_any_run_text_or_summary():
