@@ -85,6 +85,17 @@ Read from the code on 2026-12-05. Use these exactly.
   `Terraform apply`, `Summary`. Destroy job `timeout-minutes: 60`. Tests:
   `tests/test_eks_preflight.py` (helpers `read`, `job_block`, `step_block`, fake `aws`).
   Checked with Terraform 1.9.8: `fmt`, `validate`, and `terraform console` printing the quoted type.
+- Piece 2 (#84, hardened in the record PR): `scripts/reconcile-nodegroups.sh`, `scripts/delete-nodegroups.sh`,
+  `scripts/eks-diagnostics.sh`. All three treat only `ResourceNotFoundException` as "no cluster"
+  (other `describe-cluster` errors fail reconcile/delete with `::error::`), read every line of
+  `list-nodegroups --output text` and skip `None`; a failed delete request continues only when the
+  group is `DELETING`. Diagnostics prints `- could not list node groups` (and no cost warning) when
+  listing fails. Setup steps: … `Preflight node instance type`, `Reconcile node groups outside state`
+  (`STATE_NODEGROUPS` from `terraform show -json | jq`), `Terraform plan`, `Terraform apply`,
+  `Summary`, `Diagnostics` (`if: failure() || cancelled()`). Destroy: `Delete node groups (EKS
+  refuses to delete a cluster that has them)` right before `Set up Terraform`, `Diagnostics` last.
+  Tests: `tests/test_eks_cleanup.py` (fake `aws` with `FAKE_*` variables, `job_block`, `step_names`,
+  `step_block`).
 
 ## Piece 1: Fail fast before apply
 

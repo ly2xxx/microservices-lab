@@ -13,6 +13,9 @@ echo "$*" >> "$FAKE_AWS_LOG"
 if [[ -n "${FAKE_FAIL_COMMAND:-}" && "$*" == *"$FAKE_FAIL_COMMAND"* ]]; then
   exit 1
 fi
+if [[ -n "${FAKE_CLUSTER_ERROR:-}" && "$*" == *"eks describe-cluster"* ]]; then
+  echo "$FAKE_CLUSTER_ERROR" >&2; exit 254
+fi
 nodegroup=""
 prev=""
 for arg in "$@"; do
@@ -23,11 +26,16 @@ status="${FAKE_DEFAULT_STATUS:-ACTIVE}"
 for entry in ${FAKE_STATUSES:-}; do
   [[ "${entry%%=*}" == "$nodegroup" ]] && status="${entry#*=}"
 done
+# After a delete request for this group, report FAKE_STATUS_AFTER_DELETE when set.
+if [[ -n "${FAKE_STATUS_AFTER_DELETE:-}" && "$*" != *"delete-nodegroup"* ]] \
+   && grep -q "eks delete-nodegroup .*--nodegroup-name $nodegroup " "$FAKE_AWS_LOG"; then
+  status="$FAKE_STATUS_AFTER_DELETE"
+fi
 case "$*" in
   *"eks describe-cluster"*)
     if [[ "${FAKE_CLUSTER_EXISTS:-0}" != "1" ]]; then echo "ResourceNotFoundException" >&2; exit 1; fi
     echo "${FAKE_CLUSTER_STATUS:-ACTIVE}" ;;
-  *"eks list-nodegroups"*) printf '%s\n' "${FAKE_NODEGROUPS:-}" ;;
+  *"eks list-nodegroups"*) printf '%b\n' "${FAKE_NODEGROUPS:-}" ;;
   *"eks describe-nodegroup"*)
     if [[ "$*" == *"nodegroup.health.issues"* ]]; then printf '%b' "${FAKE_ISSUES:-}"; else echo "$status"; fi ;;
   *"eks delete-nodegroup"* | *"eks wait nodegroup-deleted"*) exit 0 ;;
@@ -35,7 +43,8 @@ case "$*" in
 esac
 '''
 CLEARED = ("AWS_REGION", "EKS_CLUSTER_NAME", "STATE_NODEGROUPS", "FAKE_CLUSTER_EXISTS", "FAKE_CLUSTER_STATUS",
-           "FAKE_NODEGROUPS", "FAKE_STATUSES", "FAKE_DEFAULT_STATUS", "FAKE_ISSUES", "FAKE_FAIL_COMMAND")
+           "FAKE_NODEGROUPS", "FAKE_STATUSES", "FAKE_DEFAULT_STATUS", "FAKE_ISSUES", "FAKE_FAIL_COMMAND",
+           "FAKE_CLUSTER_ERROR", "FAKE_STATUS_AFTER_DELETE")
 BASE_ENV = {"AWS_REGION": "eu-west-1", "EKS_CLUSTER_NAME": "flixtube"}
 
 
@@ -106,11 +115,36 @@ def test_reconcile_rejects_active_orphan_with_import_hint(tmp_path):
     assert deletes(calls) == []
 
 
-def test_reconcile_waits_even_when_the_delete_request_fails(tmp_path):
+def test_reconcile_waits_when_the_group_is_already_deleting(tmp_path):
+    proc, calls = run_script(tmp_path, RECONCILE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "orphan",
+                                                   "FAKE_STATUSES": "orphan=DELETE_FAILED",
+                                                   "FAKE_FAIL_COMMAND": "eks delete-nodegroup",
+                                                   "FAKE_STATUS_AFTER_DELETE": "DELETING"})
+    assert proc.returncode == 0 and "already being deleted" in proc.stdout
+    assert "wait nodegroup-deleted" in deletes(calls)[-1]
+
+
+def test_reconcile_fails_when_the_delete_request_fails_otherwise(tmp_path):
     proc, calls = run_script(tmp_path, RECONCILE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "orphan",
                                                    "FAKE_STATUSES": "orphan=DELETE_FAILED",
                                                    "FAKE_FAIL_COMMAND": "eks delete-nodegroup"})
-    assert proc.returncode == 0 and "wait nodegroup-deleted" in deletes(calls)[-1]
+    assert proc.returncode == 1 and "::error::Could not delete node group orphan (status DELETE_FAILED)" in proc.stdout
+    assert not any("wait nodegroup-deleted" in c for c in calls)
+
+
+@pytest.mark.parametrize("script", ["scripts/reconcile-nodegroups.sh", "scripts/delete-nodegroups.sh"])
+def test_cluster_lookup_error_other_than_not_found_fails(tmp_path, script):
+    error = "AccessDeniedException: no eks:DescribeCluster"
+    proc, calls = run_script(tmp_path, script, {**BASE_ENV, "FAKE_CLUSTER_ERROR": error})
+    assert proc.returncode == 1 and "::error::Could not describe cluster flixtube: AccessDeniedException" in proc.stdout
+    assert deletes(calls) == []
+
+
+def test_reconcile_reads_node_groups_from_every_output_line(tmp_path):
+    proc, calls = run_script(tmp_path, RECONCILE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "a\\tb\\nc",
+                                                   "FAKE_DEFAULT_STATUS": "CREATE_FAILED"})
+    assert proc.returncode == 0
+    assert proc.stdout.splitlines() == ["deleted a (CREATE_FAILED)", "deleted b (CREATE_FAILED)", "deleted c (CREATE_FAILED)"]
 
 
 def test_reconcile_script_passes_bash_syntax_check():
@@ -148,10 +182,25 @@ def test_delete_nodegroups_no_nodegroups_makes_no_delete_or_wait_calls(tmp_path)
     assert proc.returncode == 0 and deletes(calls) == []
 
 
-def test_delete_nodegroups_waits_even_when_the_delete_request_fails(tmp_path):
+def test_delete_nodegroups_waits_when_the_group_is_already_deleting(tmp_path):
+    proc, calls = run_script(tmp_path, DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "busy",
+                                                "FAKE_FAIL_COMMAND": "eks delete-nodegroup",
+                                                "FAKE_STATUS_AFTER_DELETE": "DELETING"})
+    assert proc.returncode == 0 and "wait nodegroup-deleted" in deletes(calls)[-1]
+
+
+def test_delete_nodegroups_fails_when_the_delete_request_fails_otherwise(tmp_path):
     proc, calls = run_script(tmp_path, DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "busy",
                                                 "FAKE_FAIL_COMMAND": "eks delete-nodegroup"})
-    assert proc.returncode == 0 and "wait nodegroup-deleted" in deletes(calls)[-1]
+    assert proc.returncode == 1 and "::error::Could not delete node group busy" in proc.stdout
+
+
+def test_delete_nodegroups_reads_every_output_line_and_skips_none(tmp_path):
+    proc, _ = run_script(tmp_path, DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "one\\ntwo"})
+    assert proc.stdout.splitlines() == ["deleted one", "deleted two"]
+    (tmp_path / "none").mkdir()
+    proc, calls = run_script(tmp_path / "none", DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "None"})
+    assert proc.returncode == 0 and deletes(calls) == []
 
 
 def test_delete_nodegroups_script_passes_bash_syntax_check():
@@ -195,10 +244,27 @@ def test_diagnostics_does_not_warn_with_active_nodegroup(tmp_path):
     assert proc.returncode == 0 and "$0.10/hour" not in proc.stdout
 
 
-def test_diagnostics_never_fails_when_aws_lookup_fails(tmp_path):
+def test_diagnostics_list_failure_is_reported_without_a_cost_warning(tmp_path):
     proc, _ = run_script(tmp_path, DIAGNOSTICS, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1",
                                                  "FAKE_FAIL_COMMAND": "eks list-nodegroups"})
+    assert proc.returncode == 0 and "- could not list node groups" in proc.stdout and "$0.10/hour" not in proc.stdout
+
+
+def test_diagnostics_warns_when_there_are_no_node_groups(tmp_path):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**ACTIVE_CLUSTER, "FAKE_NODEGROUPS": ""})
     assert proc.returncode == 0 and "- none" in proc.stdout and "$0.10/hour" in proc.stdout
+
+
+@pytest.mark.parametrize("failing", ["nodegroup.status", "nodegroup.health.issues"])
+def test_diagnostics_never_fails_when_a_node_group_lookup_fails(tmp_path, failing):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**ACTIVE_CLUSTER, "FAKE_STATUSES": "default=ACTIVE",
+                                                 "FAKE_FAIL_COMMAND": failing})
+    assert proc.returncode == 0 and "- default:" in proc.stdout
+
+
+def test_diagnostics_reports_a_cluster_lookup_error(tmp_path):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**BASE_ENV, "FAKE_CLUSTER_ERROR": "AccessDeniedException: denied"})
+    assert proc.returncode == 0 and "Could not describe the cluster: AccessDeniedException: denied" in proc.stdout
 
 
 def test_diagnostics_script_passes_bash_syntax_check():
