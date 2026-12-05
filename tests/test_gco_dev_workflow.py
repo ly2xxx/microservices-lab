@@ -254,7 +254,9 @@ def test_up_summary_contains_required_details_and_destroy_hint():
     assert "if: inputs.action == 'up'" in block and "$GITHUB_STEP_SUMMARY" in block
     for key in ("NAMESPACE", "INSTANCE_URL", "GCO_REF", "GCO_COMMIT", "EXPIRES_UTC"):
         assert f"{key}: ${{{{" in block
-    assert "admin pages: add ?admin= and the GCO_DEV_ADMIN_TOKEN secret" in block and "action: down" in block
+    for part in ("${INSTANCE_URL}/?admin=TOKEN", "${INSTANCE_URL}/Scorecard_Lab?admin=TOKEN",
+                 "Replace TOKEN with the GCO_DEV_ADMIN_TOKEN repository secret", "action: down"):
+        assert part in block
     assert "secrets." not in block
 
 

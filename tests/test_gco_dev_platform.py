@@ -170,7 +170,8 @@ def test_rendered_manifest_seeds_backup_from_the_image():
     doc = document("Deployment")
     init = doc[doc.index("initContainers:"):doc.index("      containers:")]
     assert "image: registry.example.com/gco:gco-alice-smith-abcdef123456" in init
-    assert 'command: ["sh", "-c", "cp -a /app/backup/. /seed/"]' in init
+    # -r, not -a: uid 1000 can't preserve ownership on the root-owned emptyDir (found on EKS).
+    assert 'command: ["sh", "-c", "cp -r /app/backup/. /seed/"]' in init
     assert "name: gco-backup" in init and "mountPath: /seed" in init
 
 
