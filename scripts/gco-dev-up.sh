@@ -2,12 +2,12 @@
 #
 # Starts or updates one developer's gco dev instance on the cluster kubectl points at:
 # renders kubernetes/gco-dev.yaml, applies it, applies the gco-secrets Secret (its
-# secrets.toml holds ADMIN_TOKEN and only the Ollama settings that are set, never
+# secrets.toml holds ADMIN_TOKEN and only the Ollama and LiteLLM settings that are set, never
 # GitHub settings), then waits for the rollout. Running it again updates the image
 # and the expiry. Secret values are never printed.
 #
 # Required env: NAMESPACE, OWNER, EXPIRES_AT, GCO_IMAGE, ADMIN_TOKEN
-# Optional env: OLLAMA_API_KEY, OLLAMA_MODEL
+# Optional env: OLLAMA_API_KEY, OLLAMA_MODEL, LITELLM_API_KEY, LITELLM_BASE_URL
 #
 set -euo pipefail
 
@@ -19,7 +19,7 @@ for name in "${required[@]}"; do
   fi
 done
 
-for name in NAMESPACE OWNER EXPIRES_AT GCO_IMAGE ADMIN_TOKEN OLLAMA_API_KEY OLLAMA_MODEL; do
+for name in NAMESPACE OWNER EXPIRES_AT GCO_IMAGE ADMIN_TOKEN OLLAMA_API_KEY OLLAMA_MODEL LITELLM_API_KEY LITELLM_BASE_URL; do
   if [ -v "${name}" ]; then
     value="${!name}"
     case "${value}" in
@@ -34,6 +34,12 @@ if [ -n "${OLLAMA_API_KEY:-}" ]; then
 fi
 if [ -n "${OLLAMA_MODEL:-}" ]; then
   secrets_toml="${secrets_toml}"$'\n'"OLLAMA_MODEL = \"${OLLAMA_MODEL}\""
+fi
+if [ -n "${LITELLM_API_KEY:-}" ]; then
+  secrets_toml="${secrets_toml}"$'\n'"LITELLM_API_KEY = \"${LITELLM_API_KEY}\""
+fi
+if [ -n "${LITELLM_BASE_URL:-}" ]; then
+  secrets_toml="${secrets_toml}"$'\n'"LITELLM_BASE_URL = \"${LITELLM_BASE_URL}\""
 fi
 
 envsubst '${NAMESPACE} ${OWNER} ${EXPIRES_AT} ${GCO_IMAGE}' < kubernetes/gco-dev.yaml | kubectl apply -f -
