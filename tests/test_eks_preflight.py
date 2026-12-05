@@ -1,0 +1,80 @@
+"""Resilient EKS, piece 1: the node instance type preflight (fake aws), Terraform guards, workflow wiring."""
+from pathlib import Path
+import os
+import re
+import subprocess
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FAKE_AWS = """#!/usr/bin/env bash
+echo "$*" >> "$FAKE_AWS_LOG"
+case "$*" in
+  *"ec2 describe-subnets"*) printf '%b\\n' "$FAKE_SUBNETS" ;;
+  *"ec2 describe-instance-type-offerings"*) printf '%b\\n' "$FAKE_OFFERINGS" ;;
+  *"ec2 describe-instance-types"*) printf '%s\\n' "$FAKE_FREE_TIER" ;;
+  *) exit 1 ;;
+esac
+"""
+
+
+def read(path: str) -> str:
+    return (REPO_ROOT / path).read_text(encoding="utf-8")
+
+
+def run_preflight(tmp_path: Path, *, subnets: str = "A\\tB", offerings: str = "A\\tB", free_tier: str = "True",
+                  env: dict[str, str] | None = None) -> tuple[subprocess.CompletedProcess, list[str]]:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "aws").write_text(FAKE_AWS)
+    (bin_dir / "aws").chmod(0o755)
+    log = tmp_path / "aws.log"
+    full = {k: v for k, v in os.environ.items() if k not in ("AWS_REGION", "NODE_INSTANCE_TYPE", "FREE_TIER_ONLY")}
+    full.update(env or {}, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_AWS_LOG=str(log),
+                FAKE_SUBNETS=subnets, FAKE_OFFERINGS=offerings, FAKE_FREE_TIER=free_tier)
+    proc = subprocess.run(["bash", "scripts/preflight-node-type.sh"], cwd=REPO_ROOT, env=full, text=True,
+                          capture_output=True)
+    return proc, (log.read_text().splitlines() if log.exists() else [])
+
+
+TYPE = {"AWS_REGION": "eu-west-1", "NODE_INSTANCE_TYPE": "t3.medium"}
+
+
+def test_preflight_requires_aws_region(tmp_path):
+    proc, calls = run_preflight(tmp_path, env={"NODE_INSTANCE_TYPE": "t3.medium"})
+    assert proc.returncode == 2 and "set AWS_REGION" in proc.stderr and calls == []
+
+
+def test_preflight_requires_node_instance_type(tmp_path):
+    proc, calls = run_preflight(tmp_path, env={"AWS_REGION": "eu-west-1"})
+    assert proc.returncode == 2 and "set NODE_INSTANCE_TYPE" in proc.stderr and calls == []
+
+
+def test_preflight_success_offered_and_free_tier_eligible(tmp_path):
+    proc, calls = run_preflight(tmp_path, env=TYPE)
+    assert (proc.returncode, proc.stderr) == (0, "")
+    assert proc.stdout == "Instance type t3.medium is offered in every default-subnet availability zone and is free-tier eligible\n"
+    check = next(call for call in calls if "describe-instance-types" in call)
+    assert "--output text" in check  # True/False, not JSON true/false
+
+
+def test_preflight_skips_free_tier_check_when_disabled(tmp_path):
+    proc, calls = run_preflight(tmp_path, free_tier="False", env={**TYPE, "FREE_TIER_ONLY": "false"})
+    assert proc.returncode == 0
+    assert proc.stdout == "Instance type t3.medium is offered in every default-subnet availability zone\n"
+    assert not any("describe-instance-types" in call for call in calls)
+
+
+def test_preflight_rejects_not_free_tier_eligible(tmp_path):
+    proc, _ = run_preflight(tmp_path, free_tier="False", env={**TYPE, "FREE_TIER_ONLY": "true"})
+    assert proc.returncode == 1
+    assert proc.stdout == "::error::Instance type t3.medium is not free-tier eligible (FreeTierEligible: False)\n"
+
+
+def test_preflight_rejects_type_missing_in_one_zone(tmp_path):
+    proc, calls = run_preflight(tmp_path, subnets="A\\tB", offerings="A", env=TYPE)
+    assert proc.returncode == 1
+    assert proc.stdout == "::error::Instance type t3.medium is not offered in availability zone(s): B\n"
+    assert not any("describe-instance-types" in call for call in calls)
+
+
+def test_preflight_script_passes_bash_syntax_check():
+    subprocess.run(["bash", "-n", "scripts/preflight-node-type.sh"], cwd=REPO_ROOT, check=True)
