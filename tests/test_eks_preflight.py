@@ -77,6 +77,22 @@ def test_preflight_rejects_type_missing_in_one_zone(tmp_path):
     assert not any("describe-instance-types" in call for call in calls)
 
 
+def test_preflight_names_every_missing_zone(tmp_path):
+    proc, _ = run_preflight(tmp_path, subnets="A\\tB\\tC", offerings="B", env=TYPE)
+    assert proc.returncode == 1
+    assert proc.stdout == "::error::Instance type t3.medium is not offered in availability zone(s): A, C\n"
+
+
+def test_preflight_fails_without_default_subnets(tmp_path):
+    proc, _ = run_preflight(tmp_path, subnets="", env=TYPE)
+    assert proc.returncode == 1 and "No default subnets found in eu-west-1" in proc.stdout
+
+
+def test_preflight_accepts_lowercase_true(tmp_path):
+    proc, _ = run_preflight(tmp_path, free_tier="true", env=TYPE)
+    assert proc.returncode == 0 and proc.stdout.endswith("and is free-tier eligible\n")
+
+
 def test_preflight_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", "scripts/preflight-node-type.sh"], cwd=REPO_ROOT, check=True)
 
