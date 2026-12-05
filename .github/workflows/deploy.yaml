@@ -110,6 +110,12 @@ jobs:
         env:
           FREE_TIER_ONLY: ${{ vars.FREE_TIER_ONLY || 'true' }}
 
+      - name: Reconcile node groups outside state
+        run: |
+          STATE_NODEGROUPS="$(terraform show -json | jq -r '[.values.root_module.resources[]? | select(.type == "aws_eks_node_group") | .values.node_group_name] | join(" ")')"
+          export STATE_NODEGROUPS
+          bash ../scripts/reconcile-nodegroups.sh
+
       - name: Terraform plan
         run: terraform plan -out=tfplan
 
@@ -125,6 +131,12 @@ jobs:
             terraform output
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+
+      - name: Diagnostics
+        if: failure() || cancelled()
+        run: |
+          bash ../scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # 2) deploy — hard dependency on setup (no `always()`): it cannot start
@@ -307,6 +319,9 @@ jobs:
               || echo "Security group ${sg} is still in use; leaving it for a later run."
           done
 
+      - name: Delete node groups (EKS refuses to delete a cluster that has them)
+        run: bash ./scripts/delete-nodegroups.sh
+
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
@@ -320,3 +335,8 @@ jobs:
       - name: Terraform destroy
         working-directory: terraform
         run: terraform destroy -auto-approve
+
+      - name: Diagnostics
+        if: failure() || cancelled()
+        run: |
+          bash ./scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
