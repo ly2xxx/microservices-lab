@@ -305,8 +305,22 @@ def test_plan_reconcile_step_runs_before_terraform_plan():
     assert names.index("Preflight node instance type") < names.index("Reconcile node groups outside state") \
         < names.index("Terraform plan")
     step = step_block(block, "Reconcile node groups outside state")
-    for part in ("terraform show -json | jq -r", JQ_STATE_NODEGROUPS, "bash ../scripts/reconcile-nodegroups.sh"):
+    for part in ("terraform show -json | grep -m1 '^{'", JQ_STATE_NODEGROUPS,
+                 "bash ../scripts/reconcile-nodegroups.sh"):
         assert part in step
+
+
+def test_reconcile_state_json_extraction_ignores_state_lock_notices():
+    """`terraform show -json` can surround its JSON with lock notices; only the JSON must be parsed."""
+    noisy = ('Acquiring state lock. This may take a few moments...\n'
+             '{"values": {"root_module": {"resources": [{"type": "aws_eks_node_group", '
+             '"values": {"node_group_name": "default"}}]}}}\n'
+             'Releasing state lock. This may take a few moments...')
+    script = 'STATE_IN="$1"; tf_show() { printf \'%s\\n\' "$STATE_IN"; }; ' \
+             'STATE_JSON="$(tf_show | grep -m1 \'^{{\')"; ' \
+             f'printf \'%s\\n\' "$STATE_JSON" | jq -er \'{JQ_STATE_NODEGROUPS}\''
+    out = subprocess.run(["bash", "-c", script, "_", noisy], text=True, capture_output=True, check=True)
+    assert out.stdout == "default\n"
 
 
 @pytest.mark.parametrize("state, names", [

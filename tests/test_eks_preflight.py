@@ -159,17 +159,17 @@ def test_plan_preflight_steps_run_before_terraform_plan():
 
 def test_resolve_node_instance_type_step_writes_github_env():
     block = step_block(workflow_text(), "Resolve node instance type")
-    for part in ("echo 'var.node_instance_type' | terraform console", 'NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE%\\"}"',
-                 'NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE#\\"}"',
+    for part in ("echo 'var.node_instance_type' | terraform console | head -n1 | tr -d '\"'",
+                 'if [ -z "$NODE_INSTANCE_TYPE" ]',
                  'echo "NODE_INSTANCE_TYPE=$NODE_INSTANCE_TYPE" >> "$GITHUB_ENV"'):
         assert part in block
 
 
-def test_resolve_node_instance_type_strips_console_quotes():
-    """The step's quote stripping, run with bash on what `terraform console` prints."""
-    script = 'NODE_INSTANCE_TYPE="$1"; NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE%\\"}"; ' \
-             'NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE#\\"}"; echo "$NODE_INSTANCE_TYPE"'
-    out = subprocess.run(["bash", "-c", script, "_", '"c7i-flex.large"'], text=True, capture_output=True, check=True)
+def test_resolve_node_instance_type_ignores_console_state_lock_notice():
+    """`terraform console` appends a lock-release notice to stdout; only the value must survive."""
+    console_output = '"c7i-flex.large"\nReleasing state lock. This may take a few moments...'
+    script = 'printf \'%s\\n\' "$1" | head -n1 | tr -d \'"\''
+    out = subprocess.run(["bash", "-c", script, "_", console_output], text=True, capture_output=True, check=True)
     assert out.stdout == "c7i-flex.large\n"
 
 

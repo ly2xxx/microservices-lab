@@ -100,9 +100,13 @@ jobs:
 
       - name: Resolve node instance type
         run: |
-          NODE_INSTANCE_TYPE=$(echo 'var.node_instance_type' | terraform console)
-          NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE%\"}"
-          NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE#\"}"
+          # `terraform console` prints "Releasing state lock..." to stdout on exit, so keep
+          # only the value line: a multi-line value would corrupt "$GITHUB_ENV".
+          NODE_INSTANCE_TYPE="$(echo 'var.node_instance_type' | terraform console | head -n1 | tr -d '"')"
+          if [ -z "$NODE_INSTANCE_TYPE" ]; then
+            echo "::error::Could not resolve var.node_instance_type"
+            exit 1
+          fi
           echo "NODE_INSTANCE_TYPE=$NODE_INSTANCE_TYPE" >> "$GITHUB_ENV"
 
       - name: Preflight node instance type
@@ -112,7 +116,17 @@ jobs:
 
       - name: Reconcile node groups outside state
         run: |
-          STATE_NODEGROUPS="$(terraform show -json | jq -r '[.values.root_module.resources[]? | select(.type == "aws_eks_node_group") | .values.node_group_name] | join(" ")')"
+          # `terraform show` can print state-lock notices around its JSON, so keep the JSON
+          # line only and fail clearly if it is missing or malformed.
+          STATE_JSON="$(terraform show -json | grep -m1 '^{')"
+          if [ -z "$STATE_JSON" ]; then
+            echo "::error::terraform show -json produced no JSON object"
+            exit 1
+          fi
+          if ! STATE_NODEGROUPS="$(printf '%s\n' "$STATE_JSON" | jq -er '[.values.root_module.resources[]? | select(.type == "aws_eks_node_group") | .values.node_group_name] | join(" ")')"; then
+            echo "::error::terraform show -json produced invalid JSON"
+            exit 1
+          fi
           export STATE_NODEGROUPS
           bash ../scripts/reconcile-nodegroups.sh
 
