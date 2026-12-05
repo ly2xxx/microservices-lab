@@ -98,7 +98,9 @@ def test_deploy_job_runs_playwright_e2e_checks_after_seed():
 
     check_block = all_steps["Run end-to-end deployment checks"]
     assert "working-directory: e2e" in check_block
-    assert re.search(r"^\s+run: npx playwright test$", check_block, re.M)
+    # The step runs Playwright inside a `run: |` block that keeps its exit status (bc2eb8d).
+    assert re.search(r"^\s+run: (\|\n(?:\s+.*\n)*?\s+)?npx playwright test$", check_block, re.M)
+    assert 'exit "$status"' in check_block
     assert "BASE_URL: ${{ env.BASE_URL }}" in check_block
     assert "VIDEO_ID: 5d9e690ad76fe06a3d7ae416" in check_block
     assert "continue-on-error" not in check_block

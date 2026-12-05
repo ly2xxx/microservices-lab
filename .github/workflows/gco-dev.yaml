@@ -1,0 +1,190 @@
+name: gco dev
+
+#
+# Start (up) or destroy (down) your own throwaway gco instance on the EKS cluster,
+# built from any gco branch. One instance per GitHub user, in namespace gco-<user>.
+# The cluster must already exist (Deploy microservices workflow, setup job).
+#
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "up starts or updates your instance; down destroys it"
+        type: choice
+        options: [up, down]
+        default: up
+        required: true
+      gco_ref:
+        description: "gco branch, tag or commit to build"
+        type: string
+        default: main
+        required: true
+      ttl_hours:
+        description: "Hours until the hourly sweep deletes it (1-72)"
+        type: string
+        default: "8"
+        required: false
+
+concurrency:
+  group: gco-dev-${{ github.actor }}
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION || secrets.AWS_REGION || 'eu-west-1' }}
+  EKS_CLUSTER_NAME: ${{ vars.EKS_CLUSTER_NAME || secrets.EKS_CLUSTER_NAME || 'flixtube' }}
+
+jobs:
+  instance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve namespace
+        run: echo "NAMESPACE=$(bash scripts/gco-dev-namespace.sh "${{ github.actor }}")" >> "$GITHUB_ENV"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ env.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ env.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Preflight cluster and gco ECR repository
+        run: ECR_REPOSITORIES=gco bash scripts/verify-cluster.sh
+
+      - name: Update kubeconfig
+        run: aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+
+      - name: Destroy instance
+        if: inputs.action == 'down'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+        run: bash scripts/gco-dev-down.sh
+
+      - name: Summarise destroy
+        if: inputs.action == 'down'
+        run: |
+          echo "gco dev instance destroyed: ${NAMESPACE}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validate up inputs
+        if: inputs.action == 'up'
+        env:
+          TTL_HOURS: ${{ inputs.ttl_hours }}
+          ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
+        run: |
+          case "${TTL_HOURS:-}" in
+            ''|*[!0-9]*) echo "::error::ttl_hours must be a whole number from 1 to 72."; exit 1 ;;
+          esac
+          if [ "${TTL_HOURS}" -lt 1 ] || [ "${TTL_HOURS}" -gt 72 ]; then
+            echo "::error::ttl_hours must be a whole number from 1 to 72."; exit 1
+          fi
+          if [ -z "${ADMIN_TOKEN:-}" ]; then
+            echo "::error::Add the GCO_DEV_ADMIN_TOKEN repository secret first (admin token for dev instances)."; exit 1
+          fi
+
+      - name: Checkout gco source
+        if: inputs.action == 'up'
+        uses: actions/checkout@v4
+        with:
+          repository: ly2xxx/gco
+          ref: ${{ inputs.gco_ref }}
+          path: gco-src
+
+      - name: Resolve gco commit
+        if: inputs.action == 'up'
+        run: |
+          commit="$(git -C gco-src rev-parse HEAD | cut -c1-12)"
+          echo "GCO_COMMIT=${commit}" >> "$GITHUB_ENV"
+
+      - name: Login to Amazon ECR
+        if: inputs.action == 'up'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push gco image
+        if: inputs.action == 'up'
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          NAMESPACE: ${{ env.NAMESPACE }}
+          GCO_COMMIT: ${{ env.GCO_COMMIT }}
+        run: |
+          image="${REGISTRY}/gco:${NAMESPACE}-${GCO_COMMIT}"
+          docker build -t "$image" gco-src
+          docker push "$image"
+          echo "GCO_IMAGE=${image}" >> "$GITHUB_ENV"
+
+      - name: Prepare instance settings
+        if: inputs.action == 'up'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+          TTL_HOURS: ${{ inputs.ttl_hours }}
+        run: |
+          owner="${NAMESPACE#gco-}"
+          hours=$((10#${TTL_HOURS}))  # "08" is 8 hours, not invalid octal
+          expires_at="$(( $(date +%s) + hours * 3600 ))"
+          expires_utc="$(date -u -d "@${expires_at}" +'%Y-%m-%d %H:%M:%S UTC')"
+          {
+            echo "OWNER=${owner}"
+            echo "EXPIRES_AT=${expires_at}"
+            echo "EXPIRES_UTC=${expires_utc}"
+          } >> "$GITHUB_ENV"
+
+      - name: Start or update gco dev instance
+        if: inputs.action == 'up'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+          OWNER: ${{ env.OWNER }}
+          EXPIRES_AT: ${{ env.EXPIRES_AT }}
+          GCO_IMAGE: ${{ env.GCO_IMAGE }}
+          ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
+          OLLAMA_API_KEY: ${{ secrets.GCO_OLLAMA_API_KEY }}
+          OLLAMA_MODEL: ${{ vars.GCO_OLLAMA_MODEL }}
+        run: bash scripts/gco-dev-up.sh
+
+      - name: Wait for LoadBalancer endpoint
+        if: inputs.action == 'up'
+        env:
+          SERVICE: gco
+          NAMESPACE: ${{ env.NAMESPACE }}
+          TIMEOUT_SECONDS: "600"
+        run: |
+          url="$(bash scripts/wait-for-endpoint.sh)"
+          echo "INSTANCE_URL=${url}" >> "$GITHUB_ENV"
+
+      - name: Smoke test instance
+        if: inputs.action == 'up'
+        env:
+          INSTANCE_URL: ${{ env.INSTANCE_URL }}
+        run: bash scripts/gco-dev-smoke.sh "$INSTANCE_URL"
+
+      - name: Write job summary
+        if: inputs.action == 'up'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+          INSTANCE_URL: ${{ env.INSTANCE_URL }}
+          GCO_REF: ${{ inputs.gco_ref }}
+          GCO_COMMIT: ${{ env.GCO_COMMIT }}
+          EXPIRES_UTC: ${{ env.EXPIRES_UTC }}
+        run: |
+          {
+            echo "## gco dev instance"
+            echo ""
+            echo "- URL: ${INSTANCE_URL}"
+            echo "- Namespace: ${NAMESPACE}"
+            echo "- gco ref: ${GCO_REF}"
+            echo "- gco commit: ${GCO_COMMIT}"
+            echo "- Expires (UTC): ${EXPIRES_UTC}"
+            echo ""
+            echo "admin pages: add ?admin= and the GCO_DEV_ADMIN_TOKEN secret"
+            echo ""
+            echo "Destroy this instance by dispatching this workflow with action: down."
+          } >> "$GITHUB_STEP_SUMMARY"
