@@ -115,3 +115,44 @@ def test_reconcile_waits_even_when_the_delete_request_fails(tmp_path):
 
 def test_reconcile_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", RECONCILE], cwd=REPO_ROOT, check=True)
+
+
+DELETE = "scripts/delete-nodegroups.sh"
+
+
+def test_delete_nodegroups_requires_aws_region(tmp_path):
+    proc, calls = run_script(tmp_path, DELETE, {"EKS_CLUSTER_NAME": "flixtube"})
+    assert proc.returncode == 2 and "set AWS_REGION" in proc.stderr and calls == []
+
+
+def test_delete_nodegroups_requires_cluster_name(tmp_path):
+    proc, calls = run_script(tmp_path, DELETE, {"AWS_REGION": "eu-west-1"})
+    assert proc.returncode == 2 and "set EKS_CLUSTER_NAME" in proc.stderr and calls == []
+
+
+def test_delete_nodegroups_missing_cluster_makes_no_delete_or_wait_calls(tmp_path):
+    proc, calls = run_script(tmp_path, DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "0"})
+    assert proc.returncode == 0 and "does not exist" in proc.stdout and deletes(calls) == []
+
+
+def test_delete_nodegroups_deletes_every_nodegroup_and_waits(tmp_path):
+    proc, calls = run_script(tmp_path, DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "one two"})
+    assert proc.returncode == 0 and proc.stdout.splitlines() == ["deleted one", "deleted two"]
+    acts = [("delete" if "delete-nodegroup" in c else "wait") + " " + c.split("--nodegroup-name ")[1].split()[0]
+            for c in deletes(calls)]
+    assert acts == ["delete one", "wait one", "delete two", "wait two"]
+
+
+def test_delete_nodegroups_no_nodegroups_makes_no_delete_or_wait_calls(tmp_path):
+    proc, calls = run_script(tmp_path, DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": ""})
+    assert proc.returncode == 0 and deletes(calls) == []
+
+
+def test_delete_nodegroups_waits_even_when_the_delete_request_fails(tmp_path):
+    proc, calls = run_script(tmp_path, DELETE, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_NODEGROUPS": "busy",
+                                                "FAKE_FAIL_COMMAND": "eks delete-nodegroup"})
+    assert proc.returncode == 0 and "wait nodegroup-deleted" in deletes(calls)[-1]
+
+
+def test_delete_nodegroups_script_passes_bash_syntax_check():
+    subprocess.run(["bash", "-n", DELETE], cwd=REPO_ROOT, check=True)
