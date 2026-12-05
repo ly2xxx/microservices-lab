@@ -156,3 +156,50 @@ def test_delete_nodegroups_waits_even_when_the_delete_request_fails(tmp_path):
 
 def test_delete_nodegroups_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", DELETE], cwd=REPO_ROOT, check=True)
+
+
+DIAGNOSTICS = "scripts/eks-diagnostics.sh"
+ACTIVE_CLUSTER = {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_CLUSTER_STATUS": "ACTIVE", "FAKE_NODEGROUPS": "default"}
+
+
+def test_diagnostics_requires_aws_region(tmp_path):
+    proc, calls = run_script(tmp_path, DIAGNOSTICS, {"EKS_CLUSTER_NAME": "flixtube"})
+    assert proc.returncode == 2 and "set AWS_REGION" in proc.stderr and calls == []
+
+
+def test_diagnostics_requires_cluster_name(tmp_path):
+    proc, calls = run_script(tmp_path, DIAGNOSTICS, {"AWS_REGION": "eu-west-1"})
+    assert proc.returncode == 2 and "set EKS_CLUSTER_NAME" in proc.stderr and calls == []
+
+
+def test_diagnostics_missing_cluster_prints_markdown(tmp_path):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "0"})
+    assert proc.returncode == 0 and proc.stdout.startswith("## EKS cluster flixtube") and "does not exist" in proc.stdout
+
+
+def test_diagnostics_reports_cluster_nodegroup_and_issues(tmp_path):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**ACTIVE_CLUSTER, "FAKE_STATUSES": "default=CREATE_FAILED",
+                                                 "FAKE_ISSUES": "AsgInstanceLaunchFailures\\tnot eligible for Free Tier\\n"})
+    assert proc.returncode == 0
+    for part in ("Cluster status: ACTIVE", "default: CREATE_FAILED", "AsgInstanceLaunchFailures: not eligible for Free Tier"):
+        assert part in proc.stdout
+
+
+def test_diagnostics_warns_on_active_cluster_without_active_nodegroup(tmp_path):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**ACTIVE_CLUSTER, "FAKE_STATUSES": "default=DEGRADED"})
+    assert proc.returncode == 0 and "$0.10/hour" in proc.stdout and "destroy" in proc.stdout.lower()
+
+
+def test_diagnostics_does_not_warn_with_active_nodegroup(tmp_path):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**ACTIVE_CLUSTER, "FAKE_STATUSES": "default=ACTIVE"})
+    assert proc.returncode == 0 and "$0.10/hour" not in proc.stdout
+
+
+def test_diagnostics_never_fails_when_aws_lookup_fails(tmp_path):
+    proc, _ = run_script(tmp_path, DIAGNOSTICS, {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1",
+                                                 "FAKE_FAIL_COMMAND": "eks list-nodegroups"})
+    assert proc.returncode == 0 and "- none" in proc.stdout and "$0.10/hour" in proc.stdout
+
+
+def test_diagnostics_script_passes_bash_syntax_check():
+    subprocess.run(["bash", "-n", DIAGNOSTICS], cwd=REPO_ROOT, check=True)
