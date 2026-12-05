@@ -47,6 +47,14 @@ resource "aws_eks_node_group" "default" {
     max_unavailable = 1
   }
 
+  # Shorter than the workflow job's timeout, so a node group that can't launch makes
+  # Terraform fail (and record it in state) instead of being killed mid-create.
+  timeouts {
+    create = "15m"
+    update = "20m"
+    delete = "15m"
+  }
+
   depends_on = [
     aws_iam_role_policy_attachment.worker_policy,
     aws_iam_role_policy_attachment.cni_policy,

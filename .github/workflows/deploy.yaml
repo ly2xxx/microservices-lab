@@ -69,7 +69,7 @@ jobs:
     name: Setup cluster (Terraform)
     if: inputs.action != 'destroy'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     environment: aws-setup
     defaults:
       run:
@@ -97,6 +97,18 @@ jobs:
 
       - name: Terraform validate
         run: terraform validate
+
+      - name: Resolve node instance type
+        run: |
+          NODE_INSTANCE_TYPE=$(echo 'var.node_instance_type' | terraform console)
+          NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE%\"}"
+          NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE#\"}"
+          echo "NODE_INSTANCE_TYPE=$NODE_INSTANCE_TYPE" >> "$GITHUB_ENV"
+
+      - name: Preflight node instance type
+        run: bash ../scripts/preflight-node-type.sh
+        env:
+          FREE_TIER_ONLY: ${{ vars.FREE_TIER_ONLY || 'true' }}
 
       - name: Terraform plan
         run: terraform plan -out=tfplan
@@ -223,7 +235,7 @@ jobs:
     needs: [deploy]
     if: always() && inputs.action == 'destroy' && inputs.confirm == 'destroy'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     environment: aws-destroy
 
     steps:
