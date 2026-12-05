@@ -51,7 +51,8 @@ def test_preflight_requires_node_instance_type(tmp_path):
 def test_preflight_success_offered_and_free_tier_eligible(tmp_path):
     proc, calls = run_preflight(tmp_path, env=TYPE)
     assert (proc.returncode, proc.stderr) == (0, "")
-    assert proc.stdout == "Instance type t3.medium is offered in every default-subnet availability zone and is free-tier eligible\n"
+    assert proc.stdout == ("Instance type t3.medium is offered in every default-subnet availability zone"
+                           " and is free-tier eligible\n")
     check = next(call for call in calls if "describe-instance-types" in call)
     assert "--output text" in check  # True/False, not JSON true/false
 
@@ -78,3 +79,27 @@ def test_preflight_rejects_type_missing_in_one_zone(tmp_path):
 
 def test_preflight_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", "scripts/preflight-node-type.sh"], cwd=REPO_ROOT, check=True)
+
+
+# ---------------------------------------------------------------- Terraform guards
+
+def terraform_node_instance_type_block() -> str:
+    return re.search(r'variable "node_instance_type" \{(.*?)\n\}', read("terraform/variables.tf"), re.S).group(1)
+
+
+def test_terraform_node_instance_type_validation_regex():
+    block = terraform_node_instance_type_block()
+    assert "validation {" in block and "error_message" in block
+    pattern = re.search(r'regex\("([^"]+)"', block).group(1).replace("\\\\", "\\")
+    for good in ("t3.medium", "c7i-flex.large", "m7g.xlarge"):
+        assert re.fullmatch(pattern, good), good
+    for bad in ("C7i-flex.large", "t3", "t3.medium.extra", "t3_medium"):
+        assert not re.fullmatch(pattern, bad), bad
+
+
+def test_eks_node_group_default_has_bounded_timeouts():
+    text = read("terraform/kubernetes-cluster.tf")
+    block = re.search(r'resource "aws_eks_node_group" "default" \{(.*?)\n\}', text, re.S).group(1)
+    assert re.search(r"timeouts\s*\{", block)
+    for limit in ('create = "15m"', 'update = "20m"', 'delete = "15m"'):
+        assert limit in block
