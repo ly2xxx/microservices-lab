@@ -185,32 +185,15 @@ jobs:
           terraform_version: 1.10.5
           terraform_wrapper: false
 
+      # The plan and the lock file it was made with (see the plan job), before init.
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: terraform/
+
       - name: Terraform init
         run: terraform init -backend-config=backend.hcl
-
-      - name: Terraform validate
-        run: terraform validate
-
-      - name: Resolve node instance type
-        run: |
-          NODE_INSTANCE_TYPE=$(echo 'var.node_instance_type' | terraform console)
-          NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE%\"}"
-          NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE#\"}"
-          echo "NODE_INSTANCE_TYPE=$NODE_INSTANCE_TYPE" >> "$GITHUB_ENV"
-
-      - name: Preflight node instance type
-        run: bash ../scripts/preflight-node-type.sh
-        env:
-          FREE_TIER_ONLY: ${{ vars.FREE_TIER_ONLY || 'true' }}
-
-      - name: Reconcile node groups outside state
-        run: |
-          STATE_NODEGROUPS="$(terraform show -json | jq -r '[.values.root_module.resources[]? | select(.type == "aws_eks_node_group") | .values.node_group_name] | join(" ")')"
-          export STATE_NODEGROUPS
-          bash ../scripts/reconcile-nodegroups.sh
-
-      - name: Terraform plan
-        run: terraform plan -out=tfplan
 
       - name: Terraform apply
         run: terraform apply -auto-approve tfplan

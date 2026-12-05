@@ -151,3 +151,26 @@ def test_plan_summary_replacement_filter_ignores_non_replacements(tmp_path):
 @pytest.mark.parametrize("plan_json", [{}, {"resource_changes": []}])
 def test_plan_summary_handles_empty_resource_changes(tmp_path, plan_json):
     assert replacement_lines(run_plan_summary_step(tmp_path, "No changes.", plan_json)) == []
+
+
+# ---------------------------------------------------------------- setup applies the saved plan
+
+def test_setup_job_keeps_id_name_environment_and_needs_plan():
+    setup = job_block(workflow_text(), "setup")
+    for part in ("name: Setup cluster (Terraform)", "environment: aws-setup", "needs: [plan]", "timeout-minutes: 60"):
+        assert part in setup
+
+
+def test_setup_job_steps_in_order_and_no_plan():
+    setup = job_block(workflow_text(), "setup")
+    assert step_names(setup) == ["Checkout", "Configure AWS credentials", "Set up Terraform", "Download plan artifact",
+                                 "Terraform init", "Terraform apply", "Summary", "Diagnostics"]
+    assert "terraform plan" not in setup.lower()
+
+
+def test_setup_downloads_and_applies_only_tfplan():
+    setup = job_block(workflow_text(), "setup")
+    download = find_step_with(setup, "actions/download-artifact@v4")
+    assert "name: tfplan" in download and "path: terraform/" in download
+    assert run_script(step_block(setup, "Terraform apply")).strip() == "terraform apply -auto-approve tfplan"
+    assert "Terraform plan" not in step_names(setup)
