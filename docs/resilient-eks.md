@@ -96,6 +96,14 @@ Read from the code on 2026-12-05. Use these exactly.
   refuses to delete a cluster that has them)` right before `Set up Terraform`, `Diagnostics` last.
   Tests: `tests/test_eks_cleanup.py` (fake `aws` with `FAKE_*` variables, `job_block`, `step_names`,
   `step_block`).
+- Piece 3 (#92): job `plan` (`Plan cluster (Terraform)`, no environment, `runs-on: ubuntu-latest`,
+  `timeout-minutes: 30`): checkout, credentials, Terraform 1.10.5, init, validate, resolve node type,
+  preflight, reconcile, `terraform plan -out=tfplan`, `Publish plan summary` (`### Terraform plan`
+  plus `**Will be replaced (disruptive):** <address>` lines), `Upload plan artifact` (`tfplan` with
+  `terraform/tfplan` and `terraform/.terraform.lock.hcl`), Diagnostics. `setup` (`needs: [plan]`,
+  `aws-setup`): checkout, credentials, Terraform, `Download plan artifact` (before init, for the lock
+  file), init, `terraform apply -auto-approve tfplan`, Summary, Diagnostics. `backend.hcl` has
+  `use_lockfile = true`. Tests: `tests/test_eks_plan_apply.py`. Checked with Terraform 1.10.5.
 
 ## Piece 1: Fail fast before apply
 

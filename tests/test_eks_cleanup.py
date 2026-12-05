@@ -299,7 +299,7 @@ def step_block(block: str, name: str) -> str:
     raise AssertionError(f"no step {name}")
 
 
-def test_setup_reconcile_step_runs_before_terraform_plan():
+def test_plan_reconcile_step_runs_before_terraform_plan():
     block = job_block(workflow_text(), "plan")  # piece 3 moved planning into the plan job
     names = step_names(block)
     assert names.index("Preflight node instance type") < names.index("Reconcile node groups outside state") \

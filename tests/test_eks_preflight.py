@@ -148,7 +148,7 @@ def test_destroy_job_timeout_is_60():
     assert re.search(r"^    timeout-minutes: 60$", job_block(workflow_text(), "destroy"), re.M)
 
 
-def test_setup_preflight_steps_run_before_terraform_plan():
+def test_plan_preflight_steps_run_before_terraform_plan():
     text = workflow_text()
     order = ["Terraform validate", "Resolve node instance type", "Preflight node instance type", "Terraform plan"]
     positions = [text.index(f"- name: {name}\n") for name in order]
