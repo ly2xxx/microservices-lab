@@ -36,7 +36,24 @@ variable "node_instance_type" {
 }
 
 variable "node_count" {
-  description = "Desired/minimum/maximum node count for the EKS default node group."
+  description = "Desired node count of the EKS default node group when it is created; the Cluster Autoscaler changes it afterwards."
   type        = number
   default     = 1
+}
+
+variable "node_min_count" {
+  description = "Minimum number of nodes in the EKS default node group."
+  type        = number
+  default     = 1
+}
+
+variable "node_max_count" {
+  description = "Maximum number of nodes in the EKS default node group (the Cluster Autoscaler's ceiling, and the cost cap)."
+  type        = number
+  default     = 3
+
+  validation {
+    condition     = var.node_max_count >= 1
+    error_message = "node_max_count must be greater than or equal to 1."
+  }
 }

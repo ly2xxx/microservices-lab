@@ -317,7 +317,7 @@ def test_reconcile_state_json_extraction_ignores_state_lock_notices():
              '"values": {"node_group_name": "default"}}]}}}\n'
              'Releasing state lock. This may take a few moments...')
     script = 'STATE_IN="$1"; tf_show() { printf \'%s\\n\' "$STATE_IN"; }; ' \
-             'STATE_JSON="$(tf_show | grep -m1 \'^{{\')"; ' \
+             'STATE_JSON="$(tf_show | grep -m1 \'^{\')"; ' \
              f'printf \'%s\\n\' "$STATE_JSON" | jq -er \'{JQ_STATE_NODEGROUPS}\''
     out = subprocess.run(["bash", "-c", script, "_", noisy], text=True, capture_output=True, check=True)
     assert out.stdout == "default\n"

@@ -32,6 +32,11 @@ spec:
           image: mongo:7.0.0
           ports:
             - containerPort: 27017
+          # Requests let the Cluster Autoscaler see when pods no longer fit.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
 ---
 apiVersion: v1
 kind: Service
@@ -70,6 +75,10 @@ spec:
           imagePullPolicy: Always
           ports:
             - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
           env:
             - name: PORT
               value: "80"
@@ -137,6 +146,10 @@ spec:
           imagePullPolicy: Always
           ports:
             - containerPort: 80
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
           env:
             - name: PORT
               value: "80"
