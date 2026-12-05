@@ -159,6 +159,9 @@ jobs:
         run: |
           url="$(bash scripts/wait-for-endpoint.sh)"
           echo "INSTANCE_URL=${url}" >> "$GITHUB_ENV"
+          echo "Instance URL:  ${url}/"
+          echo "Admin URL:     ${url}/?admin=TOKEN"
+          echo "Scorecard Lab: ${url}/Scorecard_Lab?admin=TOKEN"
 
       - name: Smoke test instance
         if: inputs.action == 'up'
@@ -184,7 +187,13 @@ jobs:
             echo "- gco commit: ${GCO_COMMIT}"
             echo "- Expires (UTC): ${EXPIRES_UTC}"
             echo ""
-            echo "admin pages: add ?admin= and the GCO_DEV_ADMIN_TOKEN secret"
+            echo "### Access it"
+            echo ""
+            echo "- Public: ${INSTANCE_URL}/"
+            echo "- Admin home: ${INSTANCE_URL}/?admin=TOKEN"
+            echo "- Scorecard Lab: ${INSTANCE_URL}/Scorecard_Lab?admin=TOKEN"
+            echo ""
+            echo "Replace TOKEN with the GCO_DEV_ADMIN_TOKEN repository secret; the token itself is never printed."
             echo ""
             echo "Destroy this instance by dispatching this workflow with action: down."
           } >> "$GITHUB_STEP_SUMMARY"
