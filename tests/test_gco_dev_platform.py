@@ -55,7 +55,7 @@ def test_terraform_node_instance_type_and_count_variables():
     text = read("terraform/variables.tf")
     instance = re.search(r'variable "node_instance_type" \{(.*?)\n\}', text, re.S).group(1)
     count = re.search(r'variable "node_count" \{(.*?)\n\}', text, re.S).group(1)
-    assert re.search(r"type\s*=\s*string", instance) and re.search(r'default\s*=\s*"t3\.medium"', instance)
+    assert re.search(r"type\s*=\s*string", instance) and re.search(r'default\s*=\s*"c7i-flex\.large"', instance)
     assert re.search(r"type\s*=\s*number", count) and re.search(r"default\s*=\s*1\b", count)
 
 
