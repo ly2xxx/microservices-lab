@@ -28,6 +28,11 @@ variable "node_instance_type" {
   description = "EC2 instance type for the EKS default node group."
   type        = string
   default     = "c7i-flex.large"
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9-]*\\.[a-z0-9]+$", var.node_instance_type))
+    error_message = "node_instance_type must be a valid EC2 instance type name, for example c7i-flex.large."
+  }
 }
 
 variable "node_count" {

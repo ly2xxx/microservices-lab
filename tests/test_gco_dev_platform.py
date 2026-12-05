@@ -55,7 +55,7 @@ def test_terraform_node_instance_type_and_count_variables():
     text = read("terraform/variables.tf")
     instance = re.search(r'variable "node_instance_type" \{(.*?)\n\}', text, re.S).group(1)
     count = re.search(r'variable "node_count" \{(.*?)\n\}', text, re.S).group(1)
-    assert re.search(r"type\s*=\s*string", instance) and re.search(r'default\s*=\s*"t3\.medium"', instance)
+    assert re.search(r"type\s*=\s*string", instance) and re.search(r'default\s*=\s*"c7i-flex\.large"', instance)
     assert re.search(r"type\s*=\s*number", count) and re.search(r"default\s*=\s*1\b", count)
 
 
@@ -170,7 +170,8 @@ def test_rendered_manifest_seeds_backup_from_the_image():
     doc = document("Deployment")
     init = doc[doc.index("initContainers:"):doc.index("      containers:")]
     assert "image: registry.example.com/gco:gco-alice-smith-abcdef123456" in init
-    assert 'command: ["sh", "-c", "cp -a /app/backup/. /seed/"]' in init
+    # -r, not -a: uid 1000 can't preserve ownership on the root-owned emptyDir (found on EKS).
+    assert 'command: ["sh", "-c", "cp -r /app/backup/. /seed/"]' in init
     assert "name: gco-backup" in init and "mountPath: /seed" in init
 
 
