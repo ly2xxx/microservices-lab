@@ -43,7 +43,9 @@ spec:
         - name: seed-backup
           image: ${GCO_IMAGE}
           imagePullPolicy: Always
-          command: ["sh", "-c", "cp -a /app/backup/. /seed/"]
+          # `-a` would also preserve ownership/timestamps of /seed itself, which the
+          # non-root user (uid 1000) cannot do on the root-owned emptyDir.
+          command: ["sh", "-c", "cp -r /app/backup/. /seed/"]
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
