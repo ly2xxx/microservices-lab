@@ -103,3 +103,61 @@ def test_eks_node_group_default_has_bounded_timeouts():
     assert re.search(r"timeouts\s*\{", block)
     for limit in ('create = "15m"', 'update = "20m"', 'delete = "15m"'):
         assert limit in block
+
+
+# ---------------------------------------------------------------- workflow wiring
+
+def workflow_text() -> str:
+    return read(".github/workflows/deploy.yaml")
+
+
+def job_block(text: str, job: str) -> str:
+    match = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [A-Za-z0-9_-]+:|\Z)", text, re.M | re.S)
+    assert match is not None
+    return match.group(0)
+
+
+def step_block(text: str, name: str) -> str:
+    match = re.search(rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - name: |^  [A-Za-z0-9_-]+:|\Z)", text,
+                      re.M | re.S)
+    assert match is not None
+    return match.group(0)
+
+
+def test_setup_job_timeout_is_60():
+    assert re.search(r"^    timeout-minutes: 60$", job_block(workflow_text(), "setup"), re.M)
+
+
+def test_destroy_job_timeout_is_60():
+    assert re.search(r"^    timeout-minutes: 60$", job_block(workflow_text(), "destroy"), re.M)
+
+
+def test_setup_preflight_steps_run_before_terraform_plan():
+    text = workflow_text()
+    order = ["Terraform validate", "Resolve node instance type", "Preflight node instance type", "Terraform plan"]
+    positions = [text.index(f"- name: {name}\n") for name in order]
+    assert positions == sorted(positions) and len(set(positions)) == 4
+    setup = job_block(text, "setup")
+    assert all(f"- name: {name}\n" in setup for name in order)
+
+
+def test_resolve_node_instance_type_step_writes_github_env():
+    block = step_block(workflow_text(), "Resolve node instance type")
+    for part in ("echo 'var.node_instance_type' | terraform console", 'NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE%\\"}"',
+                 'NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE#\\"}"',
+                 'echo "NODE_INSTANCE_TYPE=$NODE_INSTANCE_TYPE" >> "$GITHUB_ENV"'):
+        assert part in block
+
+
+def test_resolve_node_instance_type_strips_console_quotes():
+    """The step's quote stripping, run with bash on what `terraform console` prints."""
+    script = 'NODE_INSTANCE_TYPE="$1"; NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE%\\"}"; ' \
+             'NODE_INSTANCE_TYPE="${NODE_INSTANCE_TYPE#\\"}"; echo "$NODE_INSTANCE_TYPE"'
+    out = subprocess.run(["bash", "-c", script, "_", '"c7i-flex.large"'], text=True, capture_output=True, check=True)
+    assert out.stdout == "c7i-flex.large\n"
+
+
+def test_preflight_step_run_and_free_tier_env():
+    block = step_block(workflow_text(), "Preflight node instance type")
+    assert "run: bash ../scripts/preflight-node-type.sh" in block
+    assert "FREE_TIER_ONLY: ${{ vars.FREE_TIER_ONLY || 'true' }}" in block
