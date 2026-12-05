@@ -65,6 +65,9 @@ jobs:
       feature: ${{ inputs.feature }}
       design: ${{ inputs.design }}
       start: ${{ inputs.start }}
+      # Epic litellm-gateway: features start from and go into the epic branch.
+      # The epic's pull request into main removes this line.
+      base: epic/litellm-gateway
       builder: ${{ inputs.builder }}
       model: ${{ vars.OLLAMA_MODEL }}
       think: ${{ vars.OLLAMA_THINK }}
