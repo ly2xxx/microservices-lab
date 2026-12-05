@@ -4,8 +4,8 @@ Design: [`docs/resilient-eks.md`](../../docs/resilient-eks.md) · Base branch: `
 
 | Piece | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- |
-| 1: Fail fast before apply | | | | planned |
-| 2: Setup and destroy clean up after themselves | | | | planned |
+| 1: Fail fast before apply | 011-resilient-eks-piece-1-fail-fast | #72 | #76 | merged |
+| 2: Setup and destroy clean up after themselves | | #78 | | building |
 | 3: Plan before approval | | | | planned |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
@@ -13,8 +13,12 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Start piece 1.
+Piece 2 is running (#78).
 
 ## Deviations and follow-ups
 
-None yet.
+- Piece 1: the free-tier query adds `--output text` (JSON output prints `true`, which the plan's
+  `True` check would reject). After the review (#77): the comparison is case-insensitive, no
+  default subnets is an error, and several missing zones print as `A, C`. Not testable here: the
+  preflight against real AWS (needs `ec2:DescribeSubnets`, `ec2:DescribeInstanceTypeOfferings`,
+  `ec2:DescribeInstanceTypes`).
