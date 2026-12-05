@@ -176,7 +176,8 @@ def test_script_model_overrides(tmp_path, override, model):
 
 
 def test_script_does_not_print_secret_values(tmp_path):
-    proc, _ = _run_litellm_up(tmp_path, {"LITELLM_MASTER_KEY": "master-unique-123", "LITELLM_OLLAMA_API_KEY": "ollama-unique-456"})
+    proc, _ = _run_litellm_up(tmp_path, {"LITELLM_MASTER_KEY": "master-unique-123",
+                                         "LITELLM_OLLAMA_API_KEY": "ollama-unique-456"})
     assert proc.returncode == 0
     assert "master-unique-123" not in proc.stdout + proc.stderr and "ollama-unique-456" not in proc.stdout + proc.stderr
 
@@ -189,3 +190,63 @@ def test_script_fails_when_rollout_or_smoke_test_fails(tmp_path, fail_on):
 
 def test_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
+
+
+# ---------------------------------------------------------------- the deploy job step
+
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "deploy.yaml"
+
+
+def _workflow_steps(text: str) -> dict[str, str]:
+    matches = list(re.finditer(r"^      - name: (.+)$", text, re.M))
+    return {m.group(1): text[m.start():(matches[i + 1].start() if i + 1 < len(matches) else len(text))]
+            for i, m in enumerate(matches)}
+
+
+def _run_block(step: str) -> str:
+    lines = step.splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "run: |")
+    body = [line for line in lines[start + 1:]]
+    indent = min(len(line) - len(line.lstrip()) for line in body if line.strip())
+    out = []
+    for line in body:
+        if line.strip() and len(line) - len(line.lstrip()) < indent:
+            break
+        out.append(line[indent:])
+    return "\n".join(out)
+
+
+def _deploy_job_steps() -> dict[str, str]:
+    text = read(WORKFLOW)
+    return _workflow_steps(text[text.index("\n  deploy:\n"):text.index("\n  destroy:\n")])
+
+
+def test_deploy_workflow_has_litellm_step_after_eks():
+    steps = _deploy_job_steps()
+    names = list(steps)
+    assert names.index("Deploy LiteLLM gateway") == names.index("Deploy to EKS") + 1
+    block = steps["Deploy LiteLLM gateway"]
+    for part in ("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
+                 "LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}", "bash ./scripts/litellm-up.sh"):
+        assert part in block
+    assert "secrets." not in _run_block(block)
+
+
+def _run_step(tmp_path: Path, master_key: str):
+    (tmp_path / "scripts").mkdir()
+    marker = tmp_path / "invoked"
+    (tmp_path / "scripts" / "litellm-up.sh").write_text('echo once >> "$MARKER"\n')
+    proc = subprocess.run(["bash", "-e", "-c", _run_block(_deploy_job_steps()["Deploy LiteLLM gateway"])],
+                          cwd=tmp_path, env={**os.environ, "LITELLM_MASTER_KEY": master_key, "MARKER": str(marker)},
+                          text=True, capture_output=True)
+    return proc, marker
+
+
+def test_deploy_workflow_litellm_step_skips_when_master_key_empty(tmp_path):
+    proc, marker = _run_step(tmp_path, "")
+    assert proc.returncode == 0 and "skipping LiteLLM gateway" in proc.stdout and not marker.exists()
+
+
+def test_deploy_workflow_litellm_step_invokes_script_when_master_key_set(tmp_path):
+    proc, marker = _run_step(tmp_path, "fake-master")
+    assert proc.returncode == 0 and marker.read_text() == "once\n"
