@@ -20,6 +20,10 @@ fi
 
 default_azs_raw="$(aws ec2 describe-subnets --filters Name=default-for-az,Values=true --query 'Subnets[].AvailabilityZone' --output text)"
 read -r -a default_azs <<< "$default_azs_raw"
+if (( ${#default_azs[@]} == 0 )); then
+  echo "::error::No default subnets found in $AWS_REGION, so instance type $NODE_INSTANCE_TYPE can't be checked (the cluster needs them)"
+  exit 1
+fi
 
 offered_azs_raw="$(aws ec2 describe-instance-type-offerings --location-type availability-zone --filters "Name=instance-type,Values=$NODE_INSTANCE_TYPE" --query 'InstanceTypeOfferings[].Location' --output text)"
 read -r -a offered_azs <<< "$offered_azs_raw"
@@ -39,7 +43,8 @@ for az in "${default_azs[@]}"; do
 done
 
 if (( ${#missing_azs[@]} > 0 )); then
-  joined_missing="$(IFS=', '; echo "${missing_azs[*]}")"
+  joined_missing="$(printf '%s, ' "${missing_azs[@]}")"
+  joined_missing="${joined_missing%, }"
   echo "::error::Instance type $NODE_INSTANCE_TYPE is not offered in availability zone(s): $joined_missing"
   exit 1
 fi
@@ -47,7 +52,7 @@ fi
 if [[ "${FREE_TIER_ONLY:-true}" != "false" ]]; then
   # --output text prints the boolean as True/False (JSON output would print true/false).
   eligibility="$(aws ec2 describe-instance-types --instance-types "$NODE_INSTANCE_TYPE" --query 'InstanceTypes[0].FreeTierEligible' --output text)"
-  if [[ "$eligibility" != "True" ]]; then
+  if [[ "${eligibility,,}" != "true" ]]; then
     echo "::error::Instance type $NODE_INSTANCE_TYPE is not free-tier eligible (FreeTierEligible: $eligibility)"
     exit 1
   fi

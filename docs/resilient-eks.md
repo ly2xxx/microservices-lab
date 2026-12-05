@@ -75,7 +75,15 @@ Read from the code on 2026-12-05. Use these exactly.
 
 ## Done
 
-Nothing yet.
+- Piece 1 (#76): `scripts/preflight-node-type.sh` (env `AWS_REGION`, `NODE_INSTANCE_TYPE`,
+  `FREE_TIER_ONLY`; uses `--output text` for `FreeTierEligible`, compared case-insensitively; fails
+  when there are no default subnets). `node_instance_type` has a `validation` block; the node group
+  has `timeouts` 15m/20m/15m. Setup job (`timeout-minutes: 60`) steps now: `Checkout`, `Configure
+  AWS credentials`, `Set up Terraform`, `Terraform init`, `Terraform validate`, `Resolve node
+  instance type`, `Preflight node instance type` (`env: FREE_TIER_ONLY`), `Terraform plan`,
+  `Terraform apply`, `Summary`. Destroy job `timeout-minutes: 60`. Tests:
+  `tests/test_eks_preflight.py` (helpers `read`, `job_block`, `step_block`, fake `aws`).
+  Checked with Terraform 1.9.8: `fmt`, `validate`, and `terraform console` printing the quoted type.
 
 ## Piece 1: Fail fast before apply
 
