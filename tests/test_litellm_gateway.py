@@ -95,3 +95,97 @@ def test_manifest_networkpolicy_ingress_rules():
 def test_manifest_has_no_public_service():
     text = read(MANIFEST)
     assert "LoadBalancer" not in text and "NodePort" not in text and "kind: Ingress" not in text
+
+
+# ---------------------------------------------------------------- scripts/litellm-up.sh with a fake kubectl
+
+SCRIPT = REPO_ROOT / "scripts" / "litellm-up.sh"
+FAKE_KUBECTL = r'''#!/usr/bin/env bash
+# Records each call; in `create ... | apply`, stdin is read first and the number taken under a lock.
+data=""
+if [ "$1" = "apply" ]; then data="$(cat)"; fi
+exec 9>"$RECORD_DIR/lock"; flock 9
+n=$(( $(cat "$RECORD_DIR/count" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$RECORD_DIR/count"
+printf '%s\n' "$*" > "$RECORD_DIR/args-$n.txt"
+printf '%s' "$data" > "$RECORD_DIR/stdin-$n.yaml"
+flock -u 9
+if [ -n "${FAIL_ON:-}" ] && printf '%s' "$*" | grep -qF -- "$FAIL_ON"; then exit 1; fi
+if [ "$1 $2" = "create secret" ]; then
+  printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: litellm-secrets\n'
+fi
+'''
+CLEARED = ("LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "LITELLM_SCORECARD_MODEL", "LITELLM_SUMMARY_MODEL",
+           "FAIL_ON")
+KEYS = {"LITELLM_MASTER_KEY": "master-secret", "LITELLM_OLLAMA_API_KEY": "ollama-secret"}
+
+
+def _run_litellm_up(tmp_path: Path, env: dict[str, str], fail_on: str | None = None):
+    bin_dir, record_dir = tmp_path / "bin", tmp_path / "record"
+    bin_dir.mkdir(exist_ok=True)
+    record_dir.mkdir(exist_ok=True)
+    (bin_dir / "kubectl").write_text(FAKE_KUBECTL)
+    (bin_dir / "kubectl").chmod(0o755)
+    full = {k: v for k, v in os.environ.items() if k not in CLEARED}
+    full.update(env, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD_DIR=str(record_dir))
+    if fail_on:
+        full["FAIL_ON"] = fail_on
+    proc = subprocess.run(["bash", str(SCRIPT)], cwd=REPO_ROOT, env=full, text=True, capture_output=True)
+    return proc, record_dir
+
+
+def _recorded_calls(record_dir: Path) -> list[dict[str, str]]:
+    count = int((record_dir / "count").read_text()) if (record_dir / "count").exists() else 0
+    return [{"args": (record_dir / f"args-{n}.txt").read_text().strip(),
+             "stdin": (record_dir / f"stdin-{n}.yaml").read_text()} for n in range(1, count + 1)]
+
+
+@pytest.mark.parametrize("missing", ["LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY"])
+def test_script_requires_keys_before_kubectl(tmp_path, missing):
+    proc, record_dir = _run_litellm_up(tmp_path, {k: v for k, v in KEYS.items() if k != missing})
+    assert proc.returncode != 0 and missing in proc.stderr
+    assert not (record_dir / "count").exists()
+
+
+def test_script_defaults_models_and_applies_manifest_then_secret(tmp_path):
+    proc, record_dir = _run_litellm_up(tmp_path, KEYS)
+    assert proc.returncode == 0, proc.stderr
+    calls = _recorded_calls(record_dir)
+    assert len(calls) == 5
+    manifest, create, secret, rollout, smoke = calls
+    assert manifest["args"] == "apply -f -" and "kind: Namespace" in manifest["stdin"]
+    assert manifest["stdin"].count("model: ollama_chat/gemma4:31b-cloud") == 2 and "${LITELLM_" not in manifest["stdin"]
+    for part in ("create secret generic litellm-secrets", "--namespace llm", "--from-literal=LITELLM_MASTER_KEY=master-secret",
+                 "--from-literal=OLLAMA_API_KEY=ollama-secret", "--dry-run=client", "-o yaml"):
+        assert part in create["args"]
+    assert secret["args"] == "apply -f -" and "kind: Secret" in secret["stdin"] and "name: litellm-secrets" in secret["stdin"]
+    assert rollout["args"] == "rollout status deployment/litellm -n llm --timeout=300s"
+    for part in ("run litellm-healthcheck", "--namespace llm", "--image=curlimages/curl:8.11.1", "--restart=Never", "--rm",
+                 "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/liveliness"):
+        assert part in smoke["args"]
+
+
+@pytest.mark.parametrize("override, model", [({"LITELLM_SCORECARD_MODEL": "score-only"}, "score-only"),
+                                             ({"LITELLM_SUMMARY_MODEL": "summary-only"}, "summary-only")])
+def test_script_model_overrides(tmp_path, override, model):
+    proc, record_dir = _run_litellm_up(tmp_path, {**KEYS, **override})
+    assert proc.returncode == 0, proc.stderr
+    manifest = _recorded_calls(record_dir)[0]["stdin"]
+    assert f"ollama_chat/{model}" in manifest and "ollama_chat/gemma4:31b-cloud" in manifest
+    assert "${LITELLM_" not in manifest
+
+
+def test_script_does_not_print_secret_values(tmp_path):
+    proc, _ = _run_litellm_up(tmp_path, {"LITELLM_MASTER_KEY": "master-unique-123", "LITELLM_OLLAMA_API_KEY": "ollama-unique-456"})
+    assert proc.returncode == 0
+    assert "master-unique-123" not in proc.stdout + proc.stderr and "ollama-unique-456" not in proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("fail_on", ["rollout status", "litellm-healthcheck"])
+def test_script_fails_when_rollout_or_smoke_test_fails(tmp_path, fail_on):
+    proc, _ = _run_litellm_up(tmp_path, KEYS, fail_on=fail_on)
+    assert proc.returncode != 0
+
+
+def test_script_passes_bash_syntax_check():
+    subprocess.run(["bash", "-n", str(SCRIPT)], check=True)
