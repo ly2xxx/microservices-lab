@@ -100,6 +100,13 @@ def test_cluster_autoscaler_manifest_keeps_upstream_hardening():
         assert part in text
 
 
+def test_cluster_autoscaler_cannot_write_endpoints():
+    """Trivy KSV-0056: no create/update/patch on Endpoints; v1.37 elects its leader with Leases."""
+    text = read(MANIFEST)
+    assert '"endpoints"' not in text
+    assert 'resources: ["leases"]' in text and 'resourceNames: ["cluster-autoscaler"]' in text
+
+
 def test_cluster_autoscaler_manifest_has_no_irsa_annotation():
     assert "eks.amazonaws.com/role-arn" not in read(MANIFEST)
 

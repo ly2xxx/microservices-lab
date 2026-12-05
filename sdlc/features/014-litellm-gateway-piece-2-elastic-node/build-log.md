@@ -20,3 +20,7 @@
 - Deviations: short comments on the requests and the annotation; the order test also checks `Deploy to EKS` follows the new step, within the deploy job only.
 - Outside this plan: `tests/test_eks_cleanup.py::test_reconcile_state_json_extraction_ignores_state_lock_notices` (from 16bf43b on main) failed because its `grep -m1 '^{{'` line is not an f-string; fixed on the epic branch (#102) and merged into this feature.
 - Not testable here: the autoscaler on a real cluster (Pod Identity credentials, scale-up when LiteLLM doesn't fit, scale-down).
+
+## After the pipeline's security scan
+
+- The scan failed on Trivy KSV-0056 (HIGH): upstream's ClusterRole lets the autoscaler create/patch Endpoints and get/update the `cluster-autoscaler` Endpoints object (the old leader-election lock). Cluster Autoscaler v1.37 elects its leader with Leases (already granted), so both Endpoints permissions are removed and `events` keeps create/patch. Added `test_cluster_autoscaler_cannot_write_endpoints`; whole suite 249 passed.

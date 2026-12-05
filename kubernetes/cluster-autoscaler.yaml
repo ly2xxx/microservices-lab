@@ -1,9 +1,11 @@
 #
 # Cluster Autoscaler for the EKS default node group, from the upstream example
 # kubernetes/autoscaler cluster-autoscaler/cloudprovider/aws/examples/cluster-autoscaler-autodiscover.yaml
-# (tag cluster-autoscaler-1.37.0), with three changes: image v1.37.0 (the example still says v1.32.1),
-# the cluster name as ${EKS_CLUSTER_NAME} (rendered by scripts/cluster-autoscaler-up.sh), and no IRSA
-# role annotation (AWS credentials come from EKS Pod Identity, see terraform/iam.tf).
+# (tag cluster-autoscaler-1.37.0), with these changes: image v1.37.0 (the example still says v1.32.1);
+# the cluster name as ${EKS_CLUSTER_NAME} (rendered by scripts/cluster-autoscaler-up.sh); and no
+# write access to Endpoints (Trivy KSV-0056): the old Endpoints leader-election lock is gone, v1.37
+# elects its leader with the Leases granted below. AWS credentials come from EKS Pod Identity
+# (terraform/iam.tf), so the ServiceAccount has no IRSA annotation.
 #
 ---
 apiVersion: v1
@@ -24,7 +26,7 @@ metadata:
     k8s-app: cluster-autoscaler
 rules:
   - apiGroups: [""]
-    resources: ["events", "endpoints"]
+    resources: ["events"]
     verbs: ["create", "patch"]
   - apiGroups: [""]
     resources: ["pods/eviction"]
@@ -32,10 +34,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/status"]
     verbs: ["update"]
-  - apiGroups: [""]
-    resources: ["endpoints"]
-    resourceNames: ["cluster-autoscaler"]
-    verbs: ["get", "update"]
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["watch", "list", "get", "update"]
