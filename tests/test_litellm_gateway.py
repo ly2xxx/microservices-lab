@@ -79,8 +79,11 @@ def test_manifest_deployment_probes():
 
 def test_manifest_service_cluster_ip_and_selector():
     doc = document(read(MANIFEST), "Service", "litellm")
-    for part in ("type: ClusterIP", "app: litellm", "port: 4000", "targetPort: 4000"):
+    for part in ("type: ClusterIP", "port: 4000", "targetPort: 4000"):
         assert part in doc
+    # The selector itself, not just the metadata label, must pick the Deployment's pods.
+    assert re.search(r"selector:\n\s+app: litellm", doc)
+    assert re.search(r"template:\n\s+metadata:\n\s+labels:\n\s+app: litellm", document(read(MANIFEST), "Deployment", "litellm"))
 
 
 def test_manifest_networkpolicy_ingress_rules():
@@ -151,15 +154,16 @@ def test_script_defaults_models_and_applies_manifest_then_secret(tmp_path):
     proc, record_dir = _run_litellm_up(tmp_path, KEYS)
     assert proc.returncode == 0, proc.stderr
     calls = _recorded_calls(record_dir)
-    assert len(calls) == 5
-    manifest, create, secret, rollout, smoke = calls
-    assert manifest["args"] == "apply -f -" and "kind: Namespace" in manifest["stdin"]
+    assert len(calls) == 6
+    manifest, create, secret, rollout, cleanup, smoke = calls
+    assert manifest["args"] == "apply -f -" and re.search(r"kind: Namespace\nmetadata:\n\s+name: llm", manifest["stdin"])
     assert manifest["stdin"].count("model: ollama_chat/gemma4:31b-cloud") == 2 and "${LITELLM_" not in manifest["stdin"]
     for part in ("create secret generic litellm-secrets", "--namespace llm", "--from-literal=LITELLM_MASTER_KEY=master-secret",
                  "--from-literal=OLLAMA_API_KEY=ollama-secret", "--dry-run=client", "-o yaml"):
         assert part in create["args"]
     assert secret["args"] == "apply -f -" and "kind: Secret" in secret["stdin"] and "name: litellm-secrets" in secret["stdin"]
     assert rollout["args"] == "rollout status deployment/litellm -n llm --timeout=300s"
+    assert cleanup["args"] == "delete pod litellm-healthcheck --namespace llm --ignore-not-found --wait=true"
     for part in ("run litellm-healthcheck", "--namespace llm", "--image=curlimages/curl:8.11.1", "--restart=Never", "--rm",
                  "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/liveliness"):
         assert part in smoke["args"]
@@ -182,7 +186,7 @@ def test_script_does_not_print_secret_values(tmp_path):
     assert "master-unique-123" not in proc.stdout + proc.stderr and "ollama-unique-456" not in proc.stdout + proc.stderr
 
 
-@pytest.mark.parametrize("fail_on", ["rollout status", "litellm-healthcheck"])
+@pytest.mark.parametrize("fail_on", ["rollout status", "run litellm-healthcheck"])
 def test_script_fails_when_rollout_or_smoke_test_fails(tmp_path, fail_on):
     proc, _ = _run_litellm_up(tmp_path, KEYS, fail_on=fail_on)
     assert proc.returncode != 0
