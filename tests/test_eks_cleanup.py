@@ -203,3 +203,88 @@ def test_diagnostics_never_fails_when_aws_lookup_fails(tmp_path):
 
 def test_diagnostics_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", DIAGNOSTICS], cwd=REPO_ROOT, check=True)
+
+
+# ---------------------------------------------------------------- workflow wiring
+
+JQ_STATE_NODEGROUPS = ('[.values.root_module.resources[]? | select(.type == "aws_eks_node_group") | '
+                       '.values.node_group_name] | join(" ")')
+
+
+def workflow_text() -> str:
+    return read(".github/workflows/deploy.yaml")
+
+
+def job_block(text: str, job: str) -> str:
+    match = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [a-zA-Z0-9_-]+:\n|\Z)", text, re.M | re.S)
+    assert match is not None
+    return match.group(0)
+
+
+def step_names(block: str) -> list[str]:
+    return re.findall(r"^      - name: (.+)$", block, re.M)
+
+
+def step_block(block: str, name: str) -> str:
+    matches = list(re.finditer(r"^      - name: (.+)$", block, re.M))
+    for i, m in enumerate(matches):
+        if m.group(1) == name:
+            return block[m.start():(matches[i + 1].start() if i + 1 < len(matches) else len(block))]
+    raise AssertionError(f"no step {name}")
+
+
+def test_setup_reconcile_step_runs_before_terraform_plan():
+    block = job_block(workflow_text(), "setup")
+    names = step_names(block)
+    assert names.index("Preflight node instance type") < names.index("Reconcile node groups outside state") \
+        < names.index("Terraform plan")
+    step = step_block(block, "Reconcile node groups outside state")
+    for part in ("terraform show -json | jq -r", JQ_STATE_NODEGROUPS, "bash ../scripts/reconcile-nodegroups.sh"):
+        assert part in step
+
+
+@pytest.mark.parametrize("state, names", [
+    ('{"format_version": "1.0"}', ""),  # no state yet: `terraform show -json` has no values
+    ('{"values": {"root_module": {"resources": [{"type": "aws_eks_node_group", "values": {"node_group_name": "default"}},'
+     ' {"type": "aws_eks_cluster", "values": {"name": "flixtube"}}]}}}', "default"),
+])
+def test_state_nodegroups_jq_expression(state, names):
+    out = subprocess.run(["jq", "-r", JQ_STATE_NODEGROUPS], input=state, text=True, capture_output=True, check=True)
+    assert out.stdout == names + "\n"
+
+
+def test_setup_diagnostics_is_last_and_conditional():
+    block = job_block(workflow_text(), "setup")
+    assert step_names(block)[-1] == "Diagnostics"
+    step = step_block(block, "Diagnostics")
+    for part in ("if: failure() || cancelled()", "bash ../scripts/eks-diagnostics.sh", "$GITHUB_STEP_SUMMARY"):
+        assert part in step
+
+
+def test_destroy_delete_nodegroups_step_is_immediately_before_set_up_terraform():
+    block = job_block(workflow_text(), "destroy")
+    names = step_names(block)
+    index = names.index("Delete node groups (EKS refuses to delete a cluster that has them)")
+    assert names[index + 1] == "Set up Terraform"
+    assert "bash ./scripts/delete-nodegroups.sh" in step_block(block, names[index])
+
+
+def test_destroy_diagnostics_is_last_and_conditional():
+    block = job_block(workflow_text(), "destroy")
+    assert step_names(block)[-1] == "Diagnostics"
+    step = step_block(block, "Diagnostics")
+    for part in ("if: failure() || cancelled()", "bash ./scripts/eks-diagnostics.sh", "$GITHUB_STEP_SUMMARY"):
+        assert part in step
+
+
+def test_destroy_existing_three_steps_remain_in_order():
+    names = step_names(job_block(workflow_text(), "destroy"))
+    order = ["Update kubeconfig for EKS (tolerate a missing cluster)",
+             "Delete gco dev instances (releases their load balancers)",
+             "Delete application resources (releases the LoadBalancer)"]
+    assert [names.index(n) for n in order] == sorted(names.index(n) for n in order)
+
+
+def test_all_new_scripts_pass_bash_syntax_check():
+    for script in (RECONCILE, DELETE, DIAGNOSTICS):
+        subprocess.run(["bash", "-n", script], cwd=REPO_ROOT, check=True)
