@@ -153,8 +153,8 @@ def test_setup_preflight_steps_run_before_terraform_plan():
     order = ["Terraform validate", "Resolve node instance type", "Preflight node instance type", "Terraform plan"]
     positions = [text.index(f"- name: {name}\n") for name in order]
     assert positions == sorted(positions) and len(set(positions)) == 4
-    setup = job_block(text, "setup")
-    assert all(f"- name: {name}\n" in setup for name in order)
+    plan = job_block(text, "plan")  # piece 3 moved these steps from setup into the plan job
+    assert all(f"- name: {name}\n" in plan for name in order)
 
 
 def test_resolve_node_instance_type_step_writes_github_env():

@@ -62,15 +62,15 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1) setup — Terraform only. Pauses on the `aws-setup` environment until a
-  #    human approves (configure required reviewers there).
+  # 0) plan — no approval needed: preflight, reconcile, `terraform plan`, and the
+  #    plan in the run summary (replacements called out), so whoever approves
+  #    `aws-setup` sees exactly what `setup` will apply.
   # ---------------------------------------------------------------------------
-  setup:
-    name: Setup cluster (Terraform)
+  plan:
+    name: Plan cluster (Terraform)
     if: inputs.action != 'destroy'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    environment: aws-setup
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: terraform
@@ -89,7 +89,7 @@ jobs:
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.9.8
+          terraform_version: 1.10.5
           terraform_wrapper: false
 
       - name: Terraform init
@@ -118,6 +118,82 @@ jobs:
 
       - name: Terraform plan
         run: terraform plan -out=tfplan
+
+      - name: Publish plan summary
+        run: |
+          set -euo pipefail
+          {
+            echo "### Terraform plan"
+            echo ""
+            echo '```'
+            terraform show -no-color tfplan
+            echo '```'
+            echo ""
+            terraform show -json tfplan | jq -r '
+              [(.resource_changes // [])[]
+                | select(((.change.actions // []) | index("delete")) != null and ((.change.actions // []) | index("create")) != null)
+                | "**Will be replaced (disruptive):** \(.address)"
+              ][]'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The lock file travels with the plan: it isn't committed, and a saved plan only
+      # applies with the provider versions it was made with.
+      - name: Upload plan artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan
+          path: |
+            terraform/tfplan
+            terraform/.terraform.lock.hcl
+          include-hidden-files: true
+          if-no-files-found: error
+
+      - name: Diagnostics
+        if: failure() || cancelled()
+        run: |
+          bash ../scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------
+  # 1) setup — Terraform only. Pauses on the `aws-setup` environment until a
+  #    human approves (configure required reviewers there).
+  # ---------------------------------------------------------------------------
+  setup:
+    name: Setup cluster (Terraform)
+    if: inputs.action != 'destroy'
+    runs-on: ubuntu-latest
+    needs: [plan]
+    timeout-minutes: 60
+    environment: aws-setup
+    defaults:
+      run:
+        working-directory: terraform
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      # The plan and the lock file it was made with (see the plan job), before init.
+      - name: Download plan artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan
+          path: terraform/
+
+      - name: Terraform init
+        run: terraform init -backend-config=backend.hcl
 
       - name: Terraform apply
         run: terraform apply -auto-approve tfplan
@@ -324,7 +400,7 @@ jobs:
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
         with:
-          terraform_version: 1.9.8
+          terraform_version: 1.10.5
           terraform_wrapper: false
 
       - name: Terraform init
