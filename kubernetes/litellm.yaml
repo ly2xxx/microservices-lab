@@ -1,0 +1,147 @@
+#
+# A private LiteLLM gateway for gco dev instances (docs/litellm-gateway.md). It speaks OpenAI format
+# to callers and uses Ollama Cloud upstream through the `ollama_chat/` provider (which keeps the
+# names a scorecard read finds; `openai/` lost them in the spike). Rendered by scripts/litellm-up.sh
+# with envsubst restricted to ${LITELLM_SCORECARD_MODEL} and ${LITELLM_SUMMARY_MODEL}; the keys come
+# from the Secret litellm-secrets that the same script applies. Only gco dev namespaces (and `llm`
+# itself, for the smoke test) may reach it.
+#
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: llm
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  namespace: llm
+data:
+  config.yaml: |
+    model_list:
+      - model_name: scorecard-vision
+        litellm_params:
+          model: ollama_chat/${LITELLM_SCORECARD_MODEL}
+          api_base: https://ollama.com
+          api_key: os.environ/OLLAMA_API_KEY
+      - model_name: summary
+        litellm_params:
+          model: ollama_chat/${LITELLM_SUMMARY_MODEL}
+          api_base: https://ollama.com
+          api_key: os.environ/OLLAMA_API_KEY
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: llm
+  labels:
+    app: litellm
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: litellm
+  template:
+    metadata:
+      labels:
+        app: litellm
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: litellm
+          # ghcr.io/berriai/litellm main-stable, v1.112.2 (verified in the spike: non-root uid 65532,
+          # read-only root filesystem with a writable /tmp, about 1.05 GiB idle).
+          image: ghcr.io/berriai/litellm@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f
+          args:
+            - --config
+            - /app/config.yaml
+            - --port
+            - "4000"
+          ports:
+            - name: http
+              containerPort: 4000
+          envFrom:
+            - secretRef:
+                name: litellm-secrets
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 1Gi
+            limits:
+              memory: 1536Mi
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: 4000
+          livenessProbe:
+            httpGet:
+              path: /health/liveliness
+              port: 4000
+          volumeMounts:
+            - name: litellm-config
+              mountPath: /app/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            - name: litellm-tmp
+              mountPath: /tmp
+      volumes:
+        - name: litellm-config
+          configMap:
+            name: litellm-config
+            items:
+              - key: config.yaml
+                path: config.yaml
+        - name: litellm-tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: llm
+  labels:
+    app: litellm
+spec:
+  type: ClusterIP
+  selector:
+    app: litellm
+  ports:
+    - name: http
+      port: 4000
+      targetPort: 4000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: litellm
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: gco-dev
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: llm
+      ports:
+        - protocol: TCP
+          port: 4000

@@ -296,6 +296,19 @@ jobs:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: bash ./scripts/deploy.sh
 
+      # Optional: without the LITELLM_MASTER_KEY repo secret there is no gateway, and gco dev
+      # instances use Ollama directly.
+      - name: Deploy LiteLLM gateway
+        env:
+          LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
+          LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
+        run: |
+          if [ -z "${LITELLM_MASTER_KEY:-}" ]; then
+            echo "::notice::LITELLM_MASTER_KEY is empty; skipping LiteLLM gateway deployment."
+            exit 0
+          fi
+          bash ./scripts/litellm-up.sh
+
       - name: Seed database fixture (idempotent)
         run: bash ./scripts/seed-db.sh
 
