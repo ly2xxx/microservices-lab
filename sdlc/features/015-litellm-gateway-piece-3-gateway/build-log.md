@@ -18,3 +18,7 @@
 - Verify: `python -m pytest tests/test_litellm_gateway.py -v` → passed; whole pytest suite 271 passed; full feature verification against `epic/litellm-gateway` PASSED. The workflow parses as YAML.
 - Deviations: the skip message is a `::notice::` annotation; a comment above the step; the order test is scoped to the deploy job and checks the step is immediately after `Deploy to EKS`; the run block is executed with `bash -e` against a fake script; also checks no `secrets.` in the run text.
 - Not testable here: the gateway on EKS — whether the VPC CNI NetworkPolicy lets the kubelet's health probes through, the pod's real memory under load, and calls from a gco dev namespace (piece 4).
+
+## After the pipeline's security scan
+
+- gitleaks flagged the made-up test values `master-unique-123` / `ollama-unique-456` (`tests/test_litellm_gateway.py:179-180`, the no-secrets-printed test) as generic API keys. False positives: their fingerprints are in `.gitleaksignore`, added on the epic branch (outside this plan's targets) and merged into this feature.
