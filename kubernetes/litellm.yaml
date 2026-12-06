@@ -33,6 +33,7 @@ data:
           api_key: os.environ/OLLAMA_API_KEY
     general_settings:
       master_key: os.environ/LITELLM_MASTER_KEY
+      database_url: os.environ/DATABASE_URL
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -73,6 +74,15 @@ spec:
           envFrom:
             - secretRef:
                 name: litellm-secrets
+          # Postgres (kubernetes/litellm-db.yaml) keeps spend logs and models edited in the admin UI.
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: litellm-db
+                  key: DATABASE_URL
+            - name: STORE_MODEL_IN_DB
+              value: "True"
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false

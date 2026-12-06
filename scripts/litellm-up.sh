@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
 # Applies the LiteLLM namespace, the gp3 StorageClass, the Secrets, Postgres (waits for it), then
-# LiteLLM (waits for rollout), then smoke-tests it from a short-lived pod. Never prints secrets.
+# LiteLLM (waits for rollout), then checks /health/readiness reports the database connected from
+# a short-lived pod. Never prints secrets.
 #
 # Required env: LITELLM_MASTER_KEY, LITELLM_OLLAMA_API_KEY, EKS_CLUSTER_NAME
 # Optional env: LITELLM_SCORECARD_MODEL, LITELLM_SUMMARY_MODEL
@@ -63,12 +64,20 @@ envsubst '${LITELLM_SCORECARD_MODEL} ${LITELLM_SUMMARY_MODEL} ${LITELLM_CONFIG_C
 
 kubectl rollout status deployment/litellm -n llm --timeout=300s
 
-# A name per run, so two runs at once (deploy and gco dev) never collide.
+# A name per run, so two runs at once (deploy and gco dev) never collide. Readiness reports the
+# database connection; the body is checked, never printed.
 healthcheck_pod="litellm-healthcheck-$(date +%s)-${RANDOM}"
-kubectl run "${healthcheck_pod}" \
-  --namespace llm \
-  --image=curlimages/curl:8.11.1 \
-  --restart=Never \
-  --rm \
-  -i \
-  --command -- curl -fsS http://litellm.llm.svc.cluster.local:4000/health/liveliness
+readiness_body="$(
+  kubectl run "${healthcheck_pod}" \
+    --namespace llm \
+    --image=curlimages/curl:8.11.1 \
+    --restart=Never \
+    --rm \
+    -i \
+    --command -- \
+    curl -fsS http://litellm.llm.svc.cluster.local:4000/health/readiness
+)"
+if [[ "${readiness_body}" != *'"db":"connected"'* ]]; then
+  echo "LiteLLM readiness did not report db connected" >&2
+  exit 1
+fi

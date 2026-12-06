@@ -198,3 +198,37 @@ def test_deploy_workflow_litellm_step_passes_eks_cluster_name():
 def test_gco_dev_workflow_litellm_step_passes_eks_cluster_name():
     step = _deploy_step("gco-dev.yaml")
     assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in step and "scripts/litellm-up.sh" in step
+
+
+# ---------------------------------------------------------------- LiteLLM uses the database
+
+LITELLM_MANIFEST = REPO_ROOT / "kubernetes" / "litellm.yaml"
+
+
+def test_litellm_manifest_connects_to_database_and_stores_models():
+    text = _read(LITELLM_MANIFEST)
+    config = _document(text, "ConfigMap", "litellm-config")
+    settings = config[config.index("general_settings:"):]
+    assert "master_key: os.environ/LITELLM_MASTER_KEY" in settings
+    assert "database_url: os.environ/DATABASE_URL" in settings
+    deployment = _document(text, "Deployment", "litellm")
+    assert re.search(r"- name: DATABASE_URL\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: litellm-db\n\s+key: DATABASE_URL",
+                     deployment)
+    assert re.search(r'- name: STORE_MODEL_IN_DB\n\s+value: "True"', deployment)
+    assert re.search(r"envFrom:\n\s+- secretRef:\n\s+name: litellm-secrets", deployment)
+
+
+def test_script_smoke_requires_db_connected(tmp_path):
+    proc, calls = _run_up(tmp_path, DB_CONNECTED="1", DB_SECRET_EXISTS="0")
+    assert proc.returncode == 0, proc.stderr
+    assert calls[-1]["args"].startswith("run litellm-healthcheck-")
+    assert "http://litellm.llm.svc.cluster.local:4000/health/readiness" in calls[-1]["args"]
+    assert not any("health/liveliness" in call["args"] for call in calls)
+    assert "health/liveliness" not in proc.stdout + proc.stderr
+    assert '"db":"connected"' not in proc.stdout  # the body is checked, not printed
+
+
+def test_script_smoke_fails_without_db_connected(tmp_path):
+    proc, _ = _run_up(tmp_path, DB_CONNECTED="0", DB_SECRET_EXISTS="0")
+    assert proc.returncode != 0
+    assert "LiteLLM readiness did not report db connected" in proc.stderr
