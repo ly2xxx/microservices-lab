@@ -232,7 +232,7 @@ def test_destroy_job_deletes_litellm_immediately_after_application_resources():
     index = names.index("Delete application resources (releases the LoadBalancer)")
     assert names[index + 1] == "Delete LiteLLM (releases its volume and load balancer)"
     step = _step_block(block, "Delete LiteLLM (releases its volume and load balancer)")
-    assert 'run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."' in step.splitlines()[0].strip() + step
+    assert 'run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."' in [line.strip() for line in step.splitlines()]
 
 
 def test_destroy_job_deletes_litellm_before_node_groups():
