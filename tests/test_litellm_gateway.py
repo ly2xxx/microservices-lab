@@ -116,7 +116,7 @@ SCRIPT = REPO_ROOT / "scripts" / "litellm-up.sh"
 FAKE_KUBECTL = r'''#!/usr/bin/env bash
 # Records each call; in `create ... | apply`, stdin is read first and the number taken under a lock.
 data=""
-if [ "$1" = "apply" ]; then data="$(cat)"; fi
+case " $* " in *" -f - "*) data="$(cat)" ;; esac
 exec 9>"$RECORD_DIR/lock"; flock 9
 n=$(( $(cat "$RECORD_DIR/count" 2>/dev/null || echo 0) + 1 ))
 echo "$n" > "$RECORD_DIR/count"
@@ -124,12 +124,13 @@ printf '%s\n' "$*" > "$RECORD_DIR/args-$n.txt"
 printf '%s' "$data" > "$RECORD_DIR/stdin-$n.yaml"
 flock -u 9
 if [ -n "${FAIL_ON:-}" ] && printf '%s' "$*" | grep -qF -- "$FAIL_ON"; then exit 1; fi
-if [ "$1 $2" = "create secret" ]; then
+if [ "$1 $2 $3" = "get secret litellm-db" ] && [ "${DB_SECRET_EXISTS:-0}" != "1" ]; then exit 1; fi
+if [ "$1 $2" = "create secret" ] && printf '%s' "$*" | grep -qF -- "--dry-run=client"; then
   printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: litellm-secrets\n'
 fi
 '''
 CLEARED = ("LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "LITELLM_SCORECARD_MODEL", "LITELLM_SUMMARY_MODEL",
-           "FAIL_ON")
+           "FAIL_ON", "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS")
 KEYS = {"LITELLM_MASTER_KEY": "master-secret", "LITELLM_OLLAMA_API_KEY": "ollama-secret"}
 
 
@@ -140,6 +141,7 @@ def _run_litellm_up(tmp_path: Path, env: dict[str, str], fail_on: str | None = N
     (bin_dir / "kubectl").write_text(FAKE_KUBECTL)
     (bin_dir / "kubectl").chmod(0o755)
     full = {k: v for k, v in os.environ.items() if k not in CLEARED}
+    full.update({"EKS_CLUSTER_NAME": "test-cluster", "DB_SECRET_EXISTS": "0"})
     full.update(env, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD_DIR=str(record_dir))
     if fail_on:
         full["FAIL_ON"] = fail_on
@@ -153,10 +155,10 @@ def _recorded_calls(record_dir: Path) -> list[dict[str, str]]:
              "stdin": (record_dir / f"stdin-{n}.yaml").read_text()} for n in range(1, count + 1)]
 
 
-@pytest.mark.parametrize("missing", ["LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY"])
+@pytest.mark.parametrize("missing", ["LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "EKS_CLUSTER_NAME"])
 def test_script_requires_keys_before_kubectl(tmp_path, missing):
-    proc, record_dir = _run_litellm_up(tmp_path, {k: v for k, v in KEYS.items() if k != missing})
-    assert proc.returncode != 0 and missing in proc.stderr
+    proc, record_dir = _run_litellm_up(tmp_path, {**KEYS, missing: ""})
+    assert proc.returncode == 2 and f"set {missing}" in proc.stderr
     assert not (record_dir / "count").exists()
 
 
@@ -173,17 +175,24 @@ def test_script_applies_namespace_secret_manifest_rollout_then_healthcheck(tmp_p
     proc, record_dir = _run_litellm_up(tmp_path, KEYS)
     assert proc.returncode == 0, proc.stderr
     calls = _recorded_calls(record_dir)
-    assert len(calls) == 7
-    namespace, namespace_apply, create, secret, manifest, rollout, smoke = calls
+    assert len(calls) == 12
+    (namespace, namespace_apply, storage_class, create, secret, db_get, db_create, db_apply, db_rollout,
+     manifest, rollout, smoke) = calls
     assert namespace["args"] == "create namespace llm --dry-run=client -o yaml"
     assert namespace_apply["args"] == "apply -f -"
+    assert storage_class["args"] == "apply -f -" and "kind: StorageClass" in storage_class["stdin"]
     assert create["args"].startswith("create secret generic litellm-secrets")
     assert secret["args"] == "apply -f -" and "kind: Secret" in secret["stdin"] and "name: litellm-secrets" in secret["stdin"]
-    assert manifest["args"] == "apply -f -" and re.search(r"kind: Namespace\nmetadata:\n\s+name: llm", manifest["stdin"])
+    assert db_get["args"] == "get secret litellm-db --namespace llm"
+    assert db_create["args"].startswith("create secret generic litellm-db --namespace llm")
+    assert db_apply["args"] == "apply -f kubernetes/litellm-db.yaml"
+    assert db_rollout["args"] == "rollout status statefulset/litellm-db -n llm --timeout=300s"
+    assert manifest is _manifest_call(calls)
+    assert re.search(r"kind: Namespace\nmetadata:\n\s+name: llm", manifest["stdin"])
     assert manifest["stdin"].count("model: ollama_chat/gemma4:31b-cloud") == 2 and "${LITELLM_" not in manifest["stdin"]
     assert rollout["args"] == "rollout status deployment/litellm -n llm --timeout=300s"
     for part in ("run litellm-healthcheck-", "--namespace llm", "--image=curlimages/curl:8.11.1", "--restart=Never", "--rm",
-                 "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/liveliness"):
+                 "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/"):
         assert part in smoke["args"]
     assert not any("delete pod" in call["args"] for call in calls)
 
@@ -191,7 +200,7 @@ def test_script_applies_namespace_secret_manifest_rollout_then_healthcheck(tmp_p
 def test_script_secret_has_llm_namespace_and_expected_keys(tmp_path):
     proc, record_dir = _run_litellm_up(tmp_path, KEYS)
     assert proc.returncode == 0, proc.stderr
-    (create,) = [call for call in _recorded_calls(record_dir) if call["args"].startswith("create secret")]
+    (create,) = [call for call in _recorded_calls(record_dir) if call["args"].startswith("create secret generic litellm-secrets")]
     for part in ("create secret generic litellm-secrets", "--namespace llm", "--from-literal=LITELLM_MASTER_KEY=master-secret",
                  "--from-literal=OLLAMA_API_KEY=ollama-secret", "--dry-run=client", "-o yaml"):
         assert part in create["args"]

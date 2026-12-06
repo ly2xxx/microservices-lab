@@ -125,6 +125,7 @@ jobs:
         env:
           LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
           LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
+          EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
         run: bash ./scripts/litellm-up.sh
 
       - name: Resolve gco commit
