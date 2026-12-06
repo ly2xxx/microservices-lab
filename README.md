@@ -307,6 +307,13 @@ The workflow requires the repository secret `GCO_DEV_ADMIN_TOKEN`. It can
 optionally use the repository secret `GCO_OLLAMA_API_KEY` and the repository
 variable `GCO_OLLAMA_MODEL`.
 
+Choose how the instance reaches the LLM with the `llm` input:
+
+- `llm`: set to `litellm` (default) or `direct`. With `litellm`, the run deploys the LiteLLM gateway before starting the instance; with `direct`, gco calls Ollama itself with `GCO_OLLAMA_API_KEY`.
+- A `litellm` run deploys or updates the gateway with `scripts/litellm-up.sh` after checking out the `gco` source, then checks the instance can reach `http://litellm.llm.svc.cluster.local:4000/health/liveliness`.
+- Gateway runs require the repository secrets `LITELLM_MASTER_KEY` and `LITELLM_OLLAMA_API_KEY`; a missing secret fails the run with actionable guidance.
+- The `gco_ref` must include gco's `llm_route.py` (gco's LiteLLM support); an older ref fails with a message to build a newer one or use `llm: direct`.
+
 The EKS cluster must be up before you start an instance. An hourly sweep
 deletes expired instances (and instances whose expiry label is missing or
 invalid), so a forgotten instance does not keep its load balancer.
