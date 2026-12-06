@@ -14,6 +14,10 @@ def read(path: str) -> str:
 
 
 FAKE_KUBECTL = """#!/usr/bin/env bash
+# The checkpoint-database drop's probes (scripts/gco-dev-db.sh) find no Postgres and aren't logged.
+case "$*" in
+  "get namespace llm"*|"get statefulset litellm-db"*) exit 1 ;;
+esac
 echo "$*" >> "$FAKE_KUBECTL_LOG"
 case "$1" in
   get) cat "$FAKE_KUBECTL_NAMESPACES" ;;
