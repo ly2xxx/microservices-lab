@@ -41,14 +41,15 @@ parse_ui_cidrs() {
       echo "LITELLM_UI_ALLOWED_CIDRS must be comma-separated IPv4 CIDRs: $item" >&2
       exit 2
     fi
-    if [ "$item" = "0.0.0.0/0" ]; then
-      echo "LITELLM_UI_ALLOWED_CIDRS must not contain 0.0.0.0/0" >&2
+    # Any /0 is the whole internet, whatever the address (0.0.0.0/0, 1.2.3.4/0, 00.0.0.0/0).
+    if [ "${item#*/}" = "0" ]; then
+      echo "LITELLM_UI_ALLOWED_CIDRS must not contain 0.0.0.0/0 or any other /0 range" >&2
       exit 2
     fi
     ip="${item%/*}"
     IFS='.' read -r -a octets <<< "$ip"
     for octet in "${octets[@]}"; do
-      if ((10#$octet > 255)); then
+      if [[ "$octet" =~ ^0[0-9] ]] || ((10#$octet > 255)); then
         echo "LITELLM_UI_ALLOWED_CIDRS has an invalid IPv4 address: $item" >&2
         exit 2
       fi
