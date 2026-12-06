@@ -120,32 +120,6 @@ def test_workflow_exposes_llm_choice_input():
         assert part in block
 
 
-def test_litellm_preflight_checks_deployment_and_has_failure_message():
-    block = _step_block(_workflow_text(), "Preflight LiteLLM gateway")
-    assert LITELLM_ROUTE in block
-    for part in ("kubectl get deployment litellm -n llm", "deploy the gateway or use", "llm: direct", "exit 1"):
-        assert part in block
-
-
-@pytest.mark.parametrize("deployed", [True, False])
-def test_litellm_preflight_fails_only_without_the_deployment(tmp_path, deployed):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "kubectl").write_text(f"#!/usr/bin/env bash\nexit {0 if deployed else 1}\n")
-    (bin_dir / "kubectl").chmod(0o755)
-    run = _run_block(_step_block(_workflow_text(), "Preflight LiteLLM gateway"))
-    proc = subprocess.run(["bash", "-e", "-c", run], env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
-                          text=True, capture_output=True)
-    assert (proc.returncode == 0) is deployed
-    assert ("deploy the gateway or use llm: direct" in proc.stdout) is not deployed
-
-
-def test_direct_skips_litellm_preflight():
-    text = _workflow_text()
-    assert LITELLM_ROUTE in _step_block(text, "Preflight LiteLLM gateway")
-    assert DIRECT_ROUTE in _step_block(text, "Start or update gco dev instance")
-
-
 def test_litellm_start_step_env():
     block = _step_block(_workflow_text(), "Start or update gco dev instance with LiteLLM")
     assert LITELLM_ROUTE in block
@@ -184,9 +158,96 @@ def test_summary_reports_llm_route(tmp_path, route, expected, absent):
     assert expected in summary.read_text() and absent not in summary.read_text()
 
 
-def test_litellm_preflight_runs_after_kubeconfig_before_litellm_start():
+# ---------------------------------------------------------------- gco dev deploys and checks the gateway
+
+SECRETS_ERROR = "::error::Add the LITELLM_MASTER_KEY and LITELLM_OLLAMA_API_KEY repository secrets, or use llm: direct."
+GATEWAY_STEPS = ("Check gco supports LiteLLM", "Deploy LiteLLM gateway", "Check instance reaches LiteLLM")
+
+
+def _step_names(text: str) -> list[str]:
+    return re.findall(r"(?m)^      - name: (.+)$", text)
+
+
+def _fake_kubectl(tmp_path: Path, exit_code: int = 0) -> tuple[Path, Path]:
+    bin_dir, record_file = tmp_path / "bin", tmp_path / "kubectl-args.txt"
+    bin_dir.mkdir()
+    (bin_dir / "kubectl").write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$RECORD_FILE"\nexit {exit_code}\n')
+    (bin_dir / "kubectl").chmod(0o755)
+    return bin_dir, record_file
+
+
+def _run(script: str, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", "-e", "-c", script], cwd=cwd, env={**os.environ, **env}, text=True, capture_output=True)
+
+
+@pytest.mark.parametrize("route, master, ollama, fails", [
+    ("litellm", "", "set", True),
+    ("litellm", "set", "", True),
+    ("", "", "", True),            # a dispatch without the input takes the gateway route
+    ("litellm", "set", "set", False),
+    ("direct", "", "", False),
+])
+def test_validate_up_inputs_litellm_secret_guard(tmp_path, route, master, ollama, fails):
+    block = _step_block(_workflow_text(), "Validate up inputs")
+    for part in ("LLM_ROUTE: ${{ inputs.llm }}", "LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
+                 "LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}"):
+        assert part in block
+    (guard,) = [line.strip() for line in _run_block(block).splitlines() if "LLM_ROUTE" in line]
+    proc = _run(guard, tmp_path, {"LLM_ROUTE": route, "LITELLM_MASTER_KEY": master, "LITELLM_OLLAMA_API_KEY": ollama})
+    assert (proc.returncode != 0) is fails
+    assert (SECRETS_ERROR in proc.stdout) is fails
+
+
+def test_check_gco_supports_litellm_requires_file(tmp_path):
+    run = _run_block(_step_block(_workflow_text(), "Check gco supports LiteLLM"))
+    proc = _run(run, tmp_path, {"GCO_REF": "feature/test"})
+    assert proc.returncode != 0
+    assert ("::error::gco ref feature/test has no llm_route.py, so it cannot use LiteLLM; "
+            "build a newer ref or use llm: direct.") in proc.stdout
+    (tmp_path / "gco-src").mkdir()
+    (tmp_path / "gco-src" / "llm_route.py").write_text("")
+    proc = _run(run, tmp_path, {"GCO_REF": "feature/test"})
+    assert proc.returncode == 0 and "::error::" not in proc.stdout
+
+
+def test_gateway_steps_are_in_required_order():
+    names = _step_names(_workflow_text())
+    assert names[names.index("Checkout gco source") + 1:names.index("Checkout gco source") + 3] == list(GATEWAY_STEPS[:2])
+    assert names.index("Deploy LiteLLM gateway") < names.index("Build and push gco image")
+    assert names.index("Deploy LiteLLM gateway") < names.index("Start or update gco dev instance with LiteLLM")
+    assert names[names.index("Smoke test instance") + 1] == "Check instance reaches LiteLLM"
+    assert "Preflight LiteLLM gateway" not in names
+    assert names[-1] == "Write job summary"
+
+
+def test_deploy_litellm_gateway_step_env_and_run():
+    block = _step_block(_workflow_text(), "Deploy LiteLLM gateway")
+    for part in ("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
+                 "LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}"):
+        assert part in block
+    assert re.search(r"(?m)^\s+run: bash \./scripts/litellm-up\.sh$", block)
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_check_instance_reaches_litellm_succeeds_and_fails(tmp_path, exit_code):
+    bin_dir, record_file = _fake_kubectl(tmp_path, exit_code)
+    run = _run_block(_step_block(_workflow_text(), "Check instance reaches LiteLLM"))
+    proc = _run(run, tmp_path, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "NAMESPACE": "test-ns",
+                                "RECORD_FILE": str(record_file)})
+    assert proc.returncode == exit_code
+    assert ("::error::The instance cannot reach the LiteLLM gateway." in proc.stdout) is bool(exit_code)
+    args = record_file.read_text()
+    for part in ("exec -n test-ns deploy/gco -- python -c", f"{GATEWAY_URL}/health/liveliness", "timeout=10"):
+        assert part in args
+
+
+def test_reach_check_python_is_valid():
+    run = _run_block(_step_block(_workflow_text(), "Check instance reaches LiteLLM"))
+    code = re.search(r"python -c '([^']+)'", run).group(1)
+    compile(code, "<reach-check>", "exec")
+
+
+def test_new_gateway_steps_are_up_and_litellm_only():
     text = _workflow_text()
-    order = [text.index(f"- name: {name}\n") for name in
-             ("Update kubeconfig", "Preflight LiteLLM gateway", "Build and push gco image",
-              "Start or update gco dev instance with LiteLLM")]
-    assert order == sorted(order)
+    for name in GATEWAY_STEPS:
+        assert LITELLM_ROUTE in _step_block(text, name), name
