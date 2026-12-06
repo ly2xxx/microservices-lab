@@ -94,7 +94,7 @@ esac
 exit 0
 """
 CLEARED = ("LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "LITELLM_SCORECARD_MODEL", "LITELLM_SUMMARY_MODEL",
-           "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS", "DB_CONNECTED")
+           "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS", "DB_CONNECTED", "LITELLM_UI_ALLOWED_CIDRS")
 PASSWORD = "a" * 48
 
 
@@ -163,7 +163,7 @@ def test_script_reuses_existing_database_secret(tmp_path):
     assert proc.returncode == 0, proc.stderr
     assert not any("create secret generic litellm-db" in call["args"] for call in calls)
     assert any(call["args"] == "rollout status deployment/litellm -n llm --timeout=300s" for call in calls)
-    assert calls[-1]["args"].startswith("run litellm-healthcheck-")
+    assert any(call["args"].startswith("run litellm-healthcheck-") for call in calls)
 
 
 def test_script_orders_storage_database_and_litellm(tmp_path):
@@ -179,6 +179,7 @@ def test_script_orders_storage_database_and_litellm(tmp_path):
         _index(calls, lambda c: "kind: Deployment" in c["stdin"]),
         _index(calls, lambda c: c["args"] == "rollout status deployment/litellm -n llm --timeout=300s"),
         _index(calls, lambda c: c["args"].startswith("run litellm-healthcheck-")),
+        _index(calls, lambda c: c["args"] == "delete service,networkpolicy litellm-ui -n llm --ignore-not-found"),
     ]
     assert order == sorted(order) and len(set(order)) == len(order)
 
@@ -221,8 +222,8 @@ def test_litellm_manifest_connects_to_database_and_stores_models():
 def test_script_smoke_requires_db_connected(tmp_path):
     proc, calls = _run_up(tmp_path, DB_CONNECTED="1", DB_SECRET_EXISTS="0")
     assert proc.returncode == 0, proc.stderr
-    assert calls[-1]["args"].startswith("run litellm-healthcheck-")
-    assert "http://litellm.llm.svc.cluster.local:4000/health/readiness" in calls[-1]["args"]
+    (smoke,) = [call["args"] for call in calls if call["args"].startswith("run litellm-healthcheck-")]
+    assert "http://litellm.llm.svc.cluster.local:4000/health/readiness" in smoke
     assert not any("health/liveliness" in call["args"] for call in calls)
     assert "health/liveliness" not in proc.stdout + proc.stderr
     assert '"db":"connected"' not in proc.stdout  # the body is checked, not printed
