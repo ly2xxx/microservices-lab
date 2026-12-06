@@ -83,6 +83,17 @@ Read from the code and a spike on 2026-12-06. Use these exactly.
 
 ## Done
 
+- Piece 1 (#127): `scripts/litellm-up.sh` applies namespace (`kubectl create namespace llm
+  --dry-run=client -o yaml | kubectl apply -f -`), Secret, manifest (envsubst list adds
+  `${LITELLM_CONFIG_CHECKSUM}`), rollout, then `kubectl run litellm-healthcheck-<epoch>-<random>`;
+  7 kubectl calls in that order (pinned by `test_script_applies_namespace_secret_manifest_rollout_then_healthcheck`;
+  helper `_manifest_call(calls)` finds the manifest apply by content). The Deployment has a
+  `startupProbe` and `checksum/config`. `gco-dev.yaml` gateway route: `Validate up inputs` checks both
+  LiteLLM secrets; `Check gco supports LiteLLM` and `Deploy LiteLLM gateway` follow `Checkout gco
+  source`; `Check instance reaches LiteLLM` follows `Smoke test instance`. `tests/test_gco_dev_llm.py`
+  has `_step_names`, `_fake_kubectl`, `_run`, `GATEWAY_STEPS`; README documents the route
+  (`tests/test_readme_personal_instances.py`).
+
 ## Piece 1: gco dev deploys the gateway
 
 `gco dev` with `llm: litellm` deploys or updates the gateway itself, and fails early and clearly
