@@ -5,6 +5,8 @@
 # a short-lived pod. Never prints secrets.
 #
 # Required env: LITELLM_MASTER_KEY, LITELLM_OLLAMA_API_KEY, EKS_CLUSTER_NAME
+# Optional env: LITELLM_UI_ALLOWED_CIDRS (comma-separated IPv4 CIDRs; the admin UI load balancer is
+# applied for them, or deleted when empty)
 # Optional env: LITELLM_SCORECARD_MODEL, LITELLM_SUMMARY_MODEL
 # Model defaults: gemma4:31b-cloud
 #
@@ -16,6 +18,95 @@ for name in LITELLM_MASTER_KEY LITELLM_OLLAMA_API_KEY EKS_CLUSTER_NAME; do
     exit 2
   fi
 done
+
+trim_cidr() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+# Validates LITELLM_UI_ALLOWED_CIDRS into UI_CIDRS before any kubectl call; exit 2 on a bad entry.
+parse_ui_cidrs() {
+  local raw="${LITELLM_UI_ALLOWED_CIDRS:-}" item ip octet
+  local -a parts octets
+  UI_CIDRS=()
+  if [ -z "${raw//[[:space:]]/}" ]; then
+    return 0
+  fi
+  IFS=',' read -r -a parts <<< "$raw"
+  for item in "${parts[@]}"; do
+    item="$(trim_cidr "$item")"
+    if [ -z "$item" ] || ! [[ "$item" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]]; then
+      echo "LITELLM_UI_ALLOWED_CIDRS must be comma-separated IPv4 CIDRs: $item" >&2
+      exit 2
+    fi
+    if [ "$item" = "0.0.0.0/0" ]; then
+      echo "LITELLM_UI_ALLOWED_CIDRS must not contain 0.0.0.0/0" >&2
+      exit 2
+    fi
+    ip="${item%/*}"
+    IFS='.' read -r -a octets <<< "$ip"
+    for octet in "${octets[@]}"; do
+      if ((10#$octet > 255)); then
+        echo "LITELLM_UI_ALLOWED_CIDRS has an invalid IPv4 address: $item" >&2
+        exit 2
+      fi
+    done
+    UI_CIDRS+=("$item")
+  done
+}
+
+render_ui_manifest() {
+  local ranges="" blocks="" cidr
+  for cidr in "${UI_CIDRS[@]}"; do
+    ranges+="    - \"${cidr}\""$'\n'
+    blocks+="        - ipBlock:"$'\n'"            cidr: \"${cidr}\""$'\n'
+  done
+  awk -v ranges="$ranges" -v blocks="$blocks" '
+    /__LITELLM_UI_SOURCE_RANGES__/ { printf "%s", ranges; next }
+    /__LITELLM_UI_IP_BLOCKS__/ { printf "%s", blocks; next }
+    { print }
+  ' kubernetes/litellm-ui.yaml
+}
+
+# The runner is outside the allowed CIDRs, so this waits for the hostname, not for an answer.
+wait_for_ui_hostname() {
+  local attempt host
+  for attempt in $(seq 0 30); do
+    if ! host="$(kubectl get service litellm-ui -n llm -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null)"; then
+      echo "kubectl failed while reading service litellm-ui" >&2
+      exit 1
+    fi
+    if [ -n "$host" ]; then
+      printf '%s\n' "$host"
+      return 0
+    fi
+    if [ "$attempt" -eq 30 ]; then
+      break
+    fi
+    sleep 10
+  done
+  echo "Timed out after 300s waiting for litellm-ui hostname" >&2
+  exit 1
+}
+
+apply_or_delete_ui() {
+  local host line
+  if [ "${#UI_CIDRS[@]}" -eq 0 ]; then
+    kubectl delete service,networkpolicy litellm-ui -n llm --ignore-not-found
+    return 0
+  fi
+  render_ui_manifest | kubectl apply -f -
+  host="$(wait_for_ui_hostname)"
+  line="LiteLLM console: http://${host}/ui"
+  printf '%s\n' "$line"
+  if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+    printf '%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+parse_ui_cidrs
 
 : "${LITELLM_SCORECARD_MODEL:=gemma4:31b-cloud}"
 : "${LITELLM_SUMMARY_MODEL:=gemma4:31b-cloud}"
@@ -81,3 +172,5 @@ if [[ "${readiness_body}" != *'"db":"connected"'* ]]; then
   echo "LiteLLM readiness did not report db connected" >&2
   exit 1
 fi
+
+apply_or_delete_ui
