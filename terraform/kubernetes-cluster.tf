@@ -85,3 +85,14 @@ resource "aws_eks_addon" "pod_identity" {
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 }
+
+# Manages the EBS CSI driver as an EKS addon so PVCs can create gp3 volumes (LiteLLM's Postgres).
+# Its controller gets AWS credentials through the Pod Identity association in iam.tf.
+resource "aws_eks_addon" "ebs_csi" {
+  cluster_name                = aws_eks_cluster.cluster.name
+  addon_name                  = "aws-ebs-csi-driver"
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+
+  depends_on = [aws_eks_pod_identity_association.ebs_csi]
+}

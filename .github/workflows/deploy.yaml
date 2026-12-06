@@ -302,6 +302,8 @@ jobs:
         env:
           LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
           LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
+          EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
+          LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}
         run: |
           if [ -z "${LITELLM_MASTER_KEY:-}" ]; then
             echo "::notice::LITELLM_MASTER_KEY is empty; skipping LiteLLM gateway deployment."
@@ -384,6 +386,11 @@ jobs:
       - name: Delete application resources (releases the LoadBalancer)
         run: bash ./scripts/delete.sh || echo "Nothing to delete in the cluster."
 
+      # Before the nodes and the EBS CSI driver go: deleting the namespace removes Postgres's
+      # volume (and the UI load balancer), and the script waits until the volume is released.
+      - name: Delete LiteLLM (releases its volume and load balancer)
+        run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."
+
       - name: Sweep orphaned Kubernetes Classic ELBs
         if: always()
         run: |
@@ -426,6 +433,11 @@ jobs:
               || echo "Security group ${sg} is still in use; leaving it for a later run."
           done
 
+      # The admin UI's NLB, if deleting the llm namespace did not remove it.
+      - name: Sweep orphaned LiteLLM UI load balancer
+        if: always()
+        run: bash scripts/sweep-litellm-ui-lb.sh
+
       - name: Delete node groups (EKS refuses to delete a cluster that has them)
         run: bash ./scripts/delete-nodegroups.sh
 
@@ -442,6 +454,11 @@ jobs:
       - name: Terraform destroy
         working-directory: terraform
         run: terraform destroy -auto-approve
+
+      # Volumes a failed or interrupted destroy left behind keep billing; they carry the cluster tag.
+      - name: Sweep orphaned EBS volumes
+        if: always()
+        run: bash ./scripts/sweep-ebs-volumes.sh
 
       - name: Diagnostics
         if: failure() || cancelled()

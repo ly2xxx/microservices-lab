@@ -86,7 +86,11 @@ jobs:
         env:
           TTL_HOURS: ${{ inputs.ttl_hours }}
           ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
+          LLM_ROUTE: ${{ inputs.llm }}
+          LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
+          LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
         run: |
+          if [ "${LLM_ROUTE}" != "direct" ] && { [ -z "${LITELLM_MASTER_KEY}" ] || [ -z "${LITELLM_OLLAMA_API_KEY}" ]; }; then echo "::error::Add the LITELLM_MASTER_KEY and LITELLM_OLLAMA_API_KEY repository secrets, or use llm: direct."; exit 1; fi
           case "${TTL_HOURS:-}" in
             ''|*[!0-9]*) echo "::error::ttl_hours must be a whole number from 1 to 72."; exit 1 ;;
           esac
@@ -97,15 +101,6 @@ jobs:
             echo "::error::Add the GCO_DEV_ADMIN_TOKEN repository secret first (admin token for dev instances)."; exit 1
           fi
 
-      # Fail before the gco build when the gateway this instance would use is not deployed.
-      - name: Preflight LiteLLM gateway
-        if: inputs.action == 'up' && inputs.llm != 'direct'
-        run: |
-          if ! kubectl get deployment litellm -n llm; then
-            echo "::error::LiteLLM deployment litellm not found in namespace llm; deploy the gateway or use llm: direct"
-            exit 1
-          fi
-
       - name: Checkout gco source
         if: inputs.action == 'up'
         uses: actions/checkout@v4
@@ -113,6 +108,26 @@ jobs:
           repository: ly2xxx/gco
           ref: ${{ inputs.gco_ref }}
           path: gco-src
+
+      - name: Check gco supports LiteLLM
+        if: inputs.action == 'up' && inputs.llm != 'direct'
+        env:
+          GCO_REF: ${{ inputs.gco_ref }}
+        run: |
+          if [ ! -f gco-src/llm_route.py ]; then
+            echo "::error::gco ref ${GCO_REF} has no llm_route.py, so it cannot use LiteLLM; build a newer ref or use llm: direct."
+            exit 1
+          fi
+
+      # Creates or updates the shared gateway, so it never has to be deployed by hand first.
+      - name: Deploy LiteLLM gateway
+        if: inputs.action == 'up' && inputs.llm != 'direct'
+        env:
+          LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
+          LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
+          EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
+          LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}
+        run: bash ./scripts/litellm-up.sh
 
       - name: Resolve gco commit
         if: inputs.action == 'up'
@@ -196,6 +211,14 @@ jobs:
         env:
           INSTANCE_URL: ${{ env.INSTANCE_URL }}
         run: bash scripts/gco-dev-smoke.sh "$INSTANCE_URL"
+
+      - name: Check instance reaches LiteLLM
+        if: inputs.action == 'up' && inputs.llm != 'direct'
+        run: |
+          if ! kubectl exec -n "$NAMESPACE" deploy/gco -- python -c 'import urllib.request; urllib.request.urlopen("http://litellm.llm.svc.cluster.local:4000/health/liveliness", timeout=10)'; then
+            echo "::error::The instance cannot reach the LiteLLM gateway."
+            exit 1
+          fi
 
       - name: Write job summary
         if: inputs.action == 'up'
