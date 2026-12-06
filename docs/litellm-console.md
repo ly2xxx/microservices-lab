@@ -94,6 +94,14 @@ Read from the code and a spike on 2026-12-06. Use these exactly.
   has `_step_names`, `_fake_kubectl`, `_run`, `GATEWAY_STEPS`; README documents the route
   (`tests/test_readme_personal_instances.py`).
 
+- Piece 2 (#133): Terraform `aws_eks_addon.ebs_csi`, `aws_iam_role.ebs_csi` (+ `AmazonEBSCSIDriverPolicy`
+  attachment), `aws_eks_pod_identity_association.ebs_csi` (`kube-system/ebs-csi-controller-sa`).
+  `scripts/litellm-down.sh` (deletes namespace `llm`, waits for PVs with `spec.claimRef.namespace=="llm"`)
+  and `scripts/sweep-ebs-volumes.sh` (available volumes tagged `microservices-lab/cluster=$EKS_CLUSTER_NAME`).
+  Destroy job: `Delete LiteLLM (releases its volume and load balancer)` after `Delete application
+  resources …`; `Sweep orphaned EBS volumes` (`if: always()`) after `Terraform destroy`. Tests
+  `tests/test_litellm_storage.py` (`block`, `_compact`, `_run_script`, `_job_block`, `_step_names`).
+
 ## Piece 1: gco dev deploys the gateway
 
 `gco dev` with `llm: litellm` deploys or updates the gateway itself, and fails early and clearly
