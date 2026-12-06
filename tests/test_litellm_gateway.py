@@ -124,6 +124,7 @@ printf '%s\n' "$*" > "$RECORD_DIR/args-$n.txt"
 printf '%s' "$data" > "$RECORD_DIR/stdin-$n.yaml"
 flock -u 9
 if [ -n "${FAIL_ON:-}" ] && printf '%s' "$*" | grep -qF -- "$FAIL_ON"; then exit 1; fi
+case "$*" in *"/health/readiness"*) printf '{"status":"healthy","db":"connected"}\n' ;; esac
 if [ "$1 $2 $3" = "get secret litellm-db" ] && [ "${DB_SECRET_EXISTS:-0}" != "1" ]; then exit 1; fi
 if [ "$1 $2" = "create secret" ] && printf '%s' "$*" | grep -qF -- "--dry-run=client"; then
   printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: litellm-secrets\n'
@@ -192,7 +193,7 @@ def test_script_applies_namespace_secret_manifest_rollout_then_healthcheck(tmp_p
     assert manifest["stdin"].count("model: ollama_chat/gemma4:31b-cloud") == 2 and "${LITELLM_" not in manifest["stdin"]
     assert rollout["args"] == "rollout status deployment/litellm -n llm --timeout=300s"
     for part in ("run litellm-healthcheck-", "--namespace llm", "--image=curlimages/curl:8.11.1", "--restart=Never", "--rm",
-                 "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/"):
+                 "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/readiness"):
         assert part in smoke["args"]
     assert not any("delete pod" in call["args"] for call in calls)
 
