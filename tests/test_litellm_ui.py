@@ -113,11 +113,18 @@ def test_script_deletes_ui_when_cidrs_unset_or_empty(tmp_path, value):
     assert "LiteLLM console:" not in proc.stdout
 
 
-@pytest.mark.parametrize("value", ["10.0.0.0", "10.0.0.0/33", "300.0.0.0/8", "0.0.0.0/0", "10.0.0.0/8,,192.168.0.0/24"])
+@pytest.mark.parametrize("value", ["10.0.0.0", "10.0.0.0/33", "300.0.0.0/8", "0.0.0.0/0", "10.0.0.0/8,,192.168.0.0/24",
+                                   "1.2.3.4/0", "00.0.0.0/0", "0.0.0.00/0", "10.0.0.01/32", "203.0.113.7/32,0.0.0.0/0"])
 def test_script_rejects_malformed_or_open_cidrs(tmp_path, value):
     proc, record = _run_up(tmp_path, {"LITELLM_UI_ALLOWED_CIDRS": value})
     assert proc.returncode == 2 and "LITELLM_UI_ALLOWED_CIDRS" in proc.stderr
     assert _recorded_calls(record) == []
+
+
+def test_script_accepts_a_single_address(tmp_path):
+    proc, record = _run_up(tmp_path, {"LITELLM_UI_ALLOWED_CIDRS": "203.0.113.7/32"}, "abc.elb.amazonaws.com")
+    assert proc.returncode == 0, proc.stderr
+    assert '- "203.0.113.7/32"' in _ui_apply_stdin(_recorded_calls(record))
 
 
 def test_script_prints_and_appends_console_line(tmp_path):
@@ -241,8 +248,15 @@ def _step_block(block: str, name: str) -> str:
 
 
 def test_deploy_workflow_passes_ui_cidrs():
-    step = _step_block(_job_block(_workflow_text(), "deploy"), "Deploy LiteLLM gateway")
+    text = _workflow_text()
+    step = _step_block(_job_block(text, "deploy"), "Deploy LiteLLM gateway")
     assert CIDR_LINE in step and "scripts/litellm-up.sh" in step
+    # Every step that runs litellm-up.sh passes the variable, or that run would delete the UI.
+    for job in ("deploy", "destroy"):
+        block = _job_block(text, job)
+        for name in _step_names(block):
+            if "litellm-up.sh" in _step_block(block, name):
+                assert CIDR_LINE in _step_block(block, name), name
 
 
 def test_gco_dev_workflow_passes_ui_cidrs():
