@@ -303,6 +303,7 @@ jobs:
           LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
           LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
+          LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}
         run: |
           if [ -z "${LITELLM_MASTER_KEY:-}" ]; then
             echo "::notice::LITELLM_MASTER_KEY is empty; skipping LiteLLM gateway deployment."
@@ -431,6 +432,11 @@ jobs:
             aws ec2 delete-security-group --region "$AWS_REGION" --group-id "$sg" \
               || echo "Security group ${sg} is still in use; leaving it for a later run."
           done
+
+      # The admin UI's NLB, if deleting the llm namespace did not remove it.
+      - name: Sweep orphaned LiteLLM UI load balancer
+        if: always()
+        run: bash scripts/sweep-litellm-ui-lb.sh
 
       - name: Delete node groups (EKS refuses to delete a cluster that has them)
         run: bash ./scripts/delete-nodegroups.sh
