@@ -1,4 +1,5 @@
 """LiteLLM gateway, piece 3: the manifest, its apply script (fake kubectl) and the deploy step."""
+import hashlib
 import os
 import re
 import subprocess
@@ -75,6 +76,15 @@ def test_manifest_deployment_probes():
     doc = deployment()
     assert re.search(r"readinessProbe:\n\s+httpGet:\n\s+path: /health/readiness\n\s+port: 4000", doc)
     assert re.search(r"livenessProbe:\n\s+httpGet:\n\s+path: /health/liveliness\n\s+port: 4000", doc)
+    assert re.search(r"startupProbe:\n\s+httpGet:\n\s+path: /health/liveliness\n\s+port: 4000\n"
+                     r"\s+periodSeconds: 5\n\s+failureThreshold: 60", doc)
+    assert doc.index("startupProbe:") < doc.index("readinessProbe:")
+
+
+def test_manifest_deployment_has_checksum_annotation():
+    doc = deployment()
+    template = doc[doc.index("  template:\n"):doc.index("    spec:\n", doc.index("  template:\n"))]
+    assert re.search(r"annotations:\n\s+checksum/config: \"\$\{LITELLM_CONFIG_CHECKSUM\}\"", template)
 
 
 def test_manifest_service_cluster_ip_and_selector():
@@ -150,23 +160,70 @@ def test_script_requires_keys_before_kubectl(tmp_path, missing):
     assert not (record_dir / "count").exists()
 
 
-def test_script_defaults_models_and_applies_manifest_then_secret(tmp_path):
+def _checksum(scorecard: str, summary: str, master: str, ollama: str) -> str:
+    return hashlib.sha256(f"{scorecard}\n{summary}\n{master}\n{ollama}\n".encode()).hexdigest()[:16]
+
+
+def _manifest_call(calls: list[dict[str, str]]) -> dict[str, str]:
+    (manifest,) = [call for call in calls if call["args"] == "apply -f -" and "kind: Deployment" in call["stdin"]]
+    return manifest
+
+
+def test_script_applies_namespace_secret_manifest_rollout_then_healthcheck(tmp_path):
     proc, record_dir = _run_litellm_up(tmp_path, KEYS)
     assert proc.returncode == 0, proc.stderr
     calls = _recorded_calls(record_dir)
-    assert len(calls) == 6
-    manifest, create, secret, rollout, cleanup, smoke = calls
+    assert len(calls) == 7
+    namespace, namespace_apply, create, secret, manifest, rollout, smoke = calls
+    assert namespace["args"] == "create namespace llm --dry-run=client -o yaml"
+    assert namespace_apply["args"] == "apply -f -"
+    assert create["args"].startswith("create secret generic litellm-secrets")
+    assert secret["args"] == "apply -f -" and "kind: Secret" in secret["stdin"] and "name: litellm-secrets" in secret["stdin"]
     assert manifest["args"] == "apply -f -" and re.search(r"kind: Namespace\nmetadata:\n\s+name: llm", manifest["stdin"])
     assert manifest["stdin"].count("model: ollama_chat/gemma4:31b-cloud") == 2 and "${LITELLM_" not in manifest["stdin"]
+    assert rollout["args"] == "rollout status deployment/litellm -n llm --timeout=300s"
+    for part in ("run litellm-healthcheck-", "--namespace llm", "--image=curlimages/curl:8.11.1", "--restart=Never", "--rm",
+                 "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/liveliness"):
+        assert part in smoke["args"]
+    assert not any("delete pod" in call["args"] for call in calls)
+
+
+def test_script_secret_has_llm_namespace_and_expected_keys(tmp_path):
+    proc, record_dir = _run_litellm_up(tmp_path, KEYS)
+    assert proc.returncode == 0, proc.stderr
+    (create,) = [call for call in _recorded_calls(record_dir) if call["args"].startswith("create secret")]
     for part in ("create secret generic litellm-secrets", "--namespace llm", "--from-literal=LITELLM_MASTER_KEY=master-secret",
                  "--from-literal=OLLAMA_API_KEY=ollama-secret", "--dry-run=client", "-o yaml"):
         assert part in create["args"]
-    assert secret["args"] == "apply -f -" and "kind: Secret" in secret["stdin"] and "name: litellm-secrets" in secret["stdin"]
-    assert rollout["args"] == "rollout status deployment/litellm -n llm --timeout=300s"
-    assert cleanup["args"] == "delete pod litellm-healthcheck --namespace llm --ignore-not-found --wait=true"
-    for part in ("run litellm-healthcheck", "--namespace llm", "--image=curlimages/curl:8.11.1", "--restart=Never", "--rm",
-                 "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/liveliness"):
-        assert part in smoke["args"]
+
+
+def test_script_uses_unique_healthcheck_pod_names(tmp_path):
+    names = []
+    for run in ("a", "b"):
+        (tmp_path / run).mkdir()
+        proc, record_dir = _run_litellm_up(tmp_path / run, KEYS)
+        assert proc.returncode == 0, proc.stderr
+        smoke = _recorded_calls(record_dir)[-1]["args"]
+        names.append(re.match(r"run (litellm-healthcheck-\d+-\d+) ", smoke).group(1))
+    assert names[0] != names[1]
+
+
+@pytest.mark.parametrize("change", [{"LITELLM_SUMMARY_MODEL": "other-model"},
+                                    {"LITELLM_OLLAMA_API_KEY": "-".join(("another", "value"))}])
+def test_script_checksum_changes_with_model_or_key(tmp_path, change):
+    values = []
+    for run, env in (("before", KEYS), ("after", {**KEYS, **change})):
+        (tmp_path / run).mkdir()
+        proc, record_dir = _run_litellm_up(tmp_path / run, env)
+        assert proc.returncode == 0, proc.stderr
+        annotation = re.search(r'checksum/config: "([0-9a-f]{16})"', _manifest_call(_recorded_calls(record_dir))["stdin"])
+        assert annotation, "no rendered checksum"
+        expected = _checksum(env.get("LITELLM_SCORECARD_MODEL", "gemma4:31b-cloud"),
+                             env.get("LITELLM_SUMMARY_MODEL", "gemma4:31b-cloud"),
+                             env["LITELLM_MASTER_KEY"], env["LITELLM_OLLAMA_API_KEY"])
+        assert annotation.group(1) == expected
+        values.append(annotation.group(1))
+    assert values[0] != values[1]
 
 
 @pytest.mark.parametrize("override, model", [({"LITELLM_SCORECARD_MODEL": "score-only"}, "score-only"),
@@ -174,7 +231,7 @@ def test_script_defaults_models_and_applies_manifest_then_secret(tmp_path):
 def test_script_model_overrides(tmp_path, override, model):
     proc, record_dir = _run_litellm_up(tmp_path, {**KEYS, **override})
     assert proc.returncode == 0, proc.stderr
-    manifest = _recorded_calls(record_dir)[0]["stdin"]
+    manifest = _manifest_call(_recorded_calls(record_dir))["stdin"]
     assert f"ollama_chat/{model}" in manifest and "ollama_chat/gemma4:31b-cloud" in manifest
     assert "${LITELLM_" not in manifest
 
