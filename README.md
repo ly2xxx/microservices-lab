@@ -320,3 +320,32 @@ invalid), so a forgotten instance does not keep its load balancer.
 
 Each personal instance gets its own load balancer, so it costs roughly
 $0.03/hour while it exists.
+
+## LiteLLM console
+
+The LiteLLM gateway (namespace `llm`) has an admin console for its models, token usage and spend, and
+API keys. It keeps that data in Postgres on an encrypted EBS volume, so it survives restarts; destroying
+the cluster deletes it.
+
+**Open it from your network.** Set the repository variable `LITELLM_UI_ALLOWED_CIDRS` (Settings →
+Secrets and variables → Actions → Variables) to comma-separated IPv4 CIDRs, for example your office or
+home address as `203.0.113.7/32`. The next **Deploy** or `llm: litellm` **gco dev** run creates a
+Network Load Balancer open only to those addresses and prints `LiteLLM console: http://<host>/ui` in its
+log and job summary. Leave the variable empty and the next run removes the UI load balancer and its
+NetworkPolicy. `0.0.0.0/0` is refused. The load balancer costs roughly $0.03/hour while it exists.
+
+**Log in** as `admin` with the master key (the `LITELLM_MASTER_KEY` repository secret). The console shows
+the models and their routing (`scorecard-vision`, `summary`), usage and spend per model and key, and the
+API keys; models added or edited there are stored in the database.
+
+The console is plain HTTP, so the master key crosses the network unencrypted: keep the allowed CIDRs
+tight (a `/32` per person) and remove them when you are done.
+
+**Fallback without the load balancer:** with AWS credentials and `kubectl` on your machine,
+
+```bash
+aws eks update-kubeconfig --region eu-west-1 --name flixtube
+kubectl port-forward -n llm svc/litellm 4000:4000
+```
+
+then open `http://localhost:4000/ui`.
