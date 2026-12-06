@@ -114,6 +114,14 @@ Read from the code and a spike on 2026-12-06. Use these exactly.
   call sequence means updating `test_script_applies_namespace_secret_manifest_rollout_then_healthcheck`
   (exact 12) and `test_script_orders_storage_database_and_litellm`.
 
+- Piece 4 (#145, follow-up #146): `kubernetes/litellm-ui.yaml` (NLB Service `litellm-ui`, port 80 → 4000,
+  `externalTrafficPolicy: Local`, NetworkPolicy `litellm-ui` with an `ipBlock` per CIDR), rendered by
+  `scripts/litellm-up.sh` from `LITELLM_UI_ALLOWED_CIDRS` (every `/0` and leading-zero octets refused) and
+  applied after the readiness check, or deleted when empty; the console line goes to stdout and the job
+  summary. Both workflows pass `vars.LITELLM_UI_ALLOWED_CIDRS` to `Deploy LiteLLM gateway`.
+  `scripts/sweep-litellm-ui-lb.sh` and the destroy step `Sweep orphaned LiteLLM UI load balancer`. README
+  `## LiteLLM console`. Tests `tests/test_litellm_ui.py`.
+
 ## Piece 1: gco dev deploys the gateway
 
 `gco dev` with `llm: litellm` deploys or updates the gateway itself, and fails early and clearly
