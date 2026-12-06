@@ -131,7 +131,7 @@ if [ "$1 $2" = "create secret" ] && printf '%s' "$*" | grep -qF -- "--dry-run=cl
 fi
 '''
 CLEARED = ("LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "LITELLM_SCORECARD_MODEL", "LITELLM_SUMMARY_MODEL",
-           "FAIL_ON", "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS")
+           "FAIL_ON", "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS", "LITELLM_UI_ALLOWED_CIDRS")
 KEYS = {"LITELLM_MASTER_KEY": "master-secret", "LITELLM_OLLAMA_API_KEY": "ollama-secret"}
 
 
@@ -176,9 +176,9 @@ def test_script_applies_namespace_secret_manifest_rollout_then_healthcheck(tmp_p
     proc, record_dir = _run_litellm_up(tmp_path, KEYS)
     assert proc.returncode == 0, proc.stderr
     calls = _recorded_calls(record_dir)
-    assert len(calls) == 12
+    assert len(calls) == 13
     (namespace, namespace_apply, storage_class, create, secret, db_get, db_create, db_apply, db_rollout,
-     manifest, rollout, smoke) = calls
+     manifest, rollout, smoke, ui_delete) = calls
     assert namespace["args"] == "create namespace llm --dry-run=client -o yaml"
     assert namespace_apply["args"] == "apply -f -"
     assert storage_class["args"] == "apply -f -" and "kind: StorageClass" in storage_class["stdin"]
@@ -196,6 +196,7 @@ def test_script_applies_namespace_secret_manifest_rollout_then_healthcheck(tmp_p
                  "-i", "curl -fsS http://litellm.llm.svc.cluster.local:4000/health/readiness"):
         assert part in smoke["args"]
     assert not any("delete pod" in call["args"] for call in calls)
+    assert ui_delete["args"] == "delete service,networkpolicy litellm-ui -n llm --ignore-not-found"
 
 
 def test_script_secret_has_llm_namespace_and_expected_keys(tmp_path):
@@ -213,7 +214,7 @@ def test_script_uses_unique_healthcheck_pod_names(tmp_path):
         (tmp_path / run).mkdir()
         proc, record_dir = _run_litellm_up(tmp_path / run, KEYS)
         assert proc.returncode == 0, proc.stderr
-        smoke = _recorded_calls(record_dir)[-1]["args"]
+        (smoke,) = [c["args"] for c in _recorded_calls(record_dir) if c["args"].startswith("run litellm-healthcheck-")]
         names.append(re.match(r"run (litellm-healthcheck-\d+-\d+) ", smoke).group(1))
     assert names[0] != names[1]
 

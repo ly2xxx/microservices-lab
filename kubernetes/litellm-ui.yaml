@@ -1,0 +1,45 @@
+#
+# The LiteLLM admin UI (and API) on a Network Load Balancer, open only to the CIDRs in the repo variable
+# LITELLM_UI_ALLOWED_CIDRS (docs/litellm-console.md). scripts/litellm-up.sh renders the two marker lines
+# with those CIDRs and applies this file, or deletes both objects when the variable is empty.
+# externalTrafficPolicy: Local keeps the client address, so the NetworkPolicy can admit the same CIDRs.
+# Plain HTTP: log in at http://<host>/ui as admin with the master key.
+#
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm-ui
+  namespace: llm
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app: litellm
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 4000
+  loadBalancerSourceRanges:
+    # __LITELLM_UI_SOURCE_RANGES__
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-ui
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: litellm
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        # __LITELLM_UI_IP_BLOCKS__
+      ports:
+        - protocol: TCP
+          port: 4000
