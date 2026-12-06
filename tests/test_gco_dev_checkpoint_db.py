@@ -21,7 +21,7 @@ case "$*" in
   "get namespace llm"*) [ "${FAKE_NAMESPACE_EXISTS:-1}" = "1" ] && echo namespace/llm ;;
   "get statefulset litellm-db -n llm"*) [ "${FAKE_STATEFULSET_EXISTS:-1}" = "1" ] && echo statefulset.apps/litellm-db ;;
   "create secret"*) cat >> "$FAKE_SECRET_STDIN"; printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: gco-secrets\n' ;;
-  *) [ -t 0 ] || cat > /dev/null ;;
+  apply*) cat > /dev/null ;;
 esac
 exit 0
 """
@@ -214,3 +214,74 @@ def test_up_step_env_has_checkpoint_url_and_league_code():
     # The direct route has no gateway Postgres, so it gets neither setting.
     direct = all_steps["Start or update gco dev instance"]
     assert "GCO_CHECKPOINT_DB_URL" not in direct and "LEAGUE_UPLOAD_CODE" not in direct
+
+
+# ---------------------------------------------------------------- teardown: down and the sweep
+
+def run_down(tmp_path, extra=None):
+    return _run(tmp_path, ["scripts/gco-dev-down.sh"], {"NAMESPACE": "gco-alice", **(extra or {})})
+
+
+def run_sweep(tmp_path, namespaces, *, now=None, all_flag=None, extra=None):
+    (tmp_path / "namespaces").write_text("".join(f"{line}\n" for line in namespaces))
+    env = {"FAKE_NAMESPACES": str(tmp_path / "namespaces"), **(extra or {})}
+    if now is not None:
+        env["NOW"] = now
+    if all_flag is not None:
+        env["ALL"] = all_flag
+    return _run(tmp_path, ["scripts/gco-dev-sweep.sh"], env)
+
+
+def _index(log, prefix):
+    return next(i for i, line in enumerate(log) if line.startswith(prefix))
+
+
+def test_down_drops_database_before_deleting_namespace(tmp_path):
+    proc = run_down(tmp_path)
+    assert proc.returncode == 0, proc.stderr
+    sql = _sql(tmp_path)
+    assert 'DROP DATABASE IF EXISTS "gco_alice" WITH (FORCE);' in sql and 'DROP ROLE IF EXISTS "gco_alice";' in sql
+    log = _log(tmp_path)
+    assert _index(log, "exec") < _index(log, "delete namespace gco-alice")
+    assert "postgresql://" not in proc.stdout
+
+
+def test_down_still_deletes_the_namespace_when_the_drop_fails(tmp_path):
+    proc = run_down(tmp_path, {"FAKE_EXEC_EXIT": "1"})
+    assert proc.returncode == 0
+    assert "could not drop the checkpoint database of gco-alice" in proc.stderr
+    assert [line for line in _log(tmp_path) if line.startswith("delete namespace gco-alice")]
+
+
+@pytest.mark.parametrize("line, now, all_flag, reason", [
+    ("gco-alice\t9999999999", "2000", "1", "ALL=1"),
+    ("gco-alice\t<no value>", "2000", None, "expiry is missing"),
+    ("gco-alice\tsoon", "2000", None, "expiry is non-numeric"),
+    ("gco-alice\t1000", "2000", None, "expired at 1000"),
+])
+def test_sweep_drops_database_for_each_delete_reason(tmp_path, line, now, all_flag, reason):
+    proc = run_sweep(tmp_path, [line], now=now, all_flag=all_flag)
+    assert proc.returncode == 0, proc.stderr
+    assert 'DROP DATABASE IF EXISTS "gco_alice" WITH (FORCE);' in _sql(tmp_path)
+    log = _log(tmp_path)
+    assert _index(log, "exec") < _index(log, "delete namespace gco-alice")
+    assert f"gco-alice deleted: {reason}" in proc.stdout
+
+
+def test_sweep_does_not_drop_kept_namespace(tmp_path):
+    proc = run_sweep(tmp_path, ["gco-alice\t3000"], now="2000")
+    assert proc.returncode == 0 and "gco-alice kept" in proc.stdout
+    assert not [line for line in _log(tmp_path) if line.startswith(("exec", "delete"))]
+
+
+def test_sweep_continues_when_one_drop_fails(tmp_path):
+    proc = run_sweep(tmp_path, ["gco-alice\t1000", "gco-bob\t1000"], now="2000", extra={"FAKE_EXEC_EXIT": "1"})
+    assert proc.returncode == 0
+    assert "gco-alice deleted" in proc.stdout and "gco-bob deleted" in proc.stdout
+    assert proc.stderr.count("could not drop the checkpoint database") == 2
+
+
+def test_readme_documents_league_upload_code():
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    line = next(l for l in readme.splitlines() if "GCO_LEAGUE_UPLOAD_CODE" in l)
+    assert "league upload code" in line and "secrets.toml" in line

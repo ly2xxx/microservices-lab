@@ -31,6 +31,9 @@ while IFS=$'\t' read -r namespace expires_at; do
     continue
   fi
 
+  # Its checkpoint database first (stdin closed: nothing may read the namespace list); a failure only
+  # warns, so one instance never stops the sweep.
+  bash scripts/gco-dev-db.sh drop "${namespace}" </dev/null || echo "warning: could not drop the checkpoint database of ${namespace}" >&2
   kubectl delete namespace "${namespace}" --ignore-not-found --wait=true --timeout=300s >/dev/null
   printf '%s deleted: %s\n' "${namespace}" "${reason}"
 done <<< "${namespaces}"
