@@ -4,7 +4,7 @@ Design: [`docs/litellm-console.md`](../../docs/litellm-console.md) · Base branc
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1: gco dev deploys the gateway | microservices-lab | | | | planned |
+| 1: gco dev deploys the gateway | microservices-lab | 017-litellm-console-piece-1-gco-dev | #123 | #127 | merged |
 | 2: EBS volumes and their clean-up | microservices-lab | | | | planned |
 | 3: LiteLLM keeps its data in Postgres | microservices-lab | | | | planned |
 | 4: The admin UI behind a restricted load balancer | microservices-lab | | | | planned |
@@ -24,6 +24,9 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Start piece 1.
+Start piece 2.
 
 ## Deviations and follow-ups
+- Piece 1: the reach check is a one-line `python -c` (the plan's multi-line Python broke the YAML block);
+  the README says `litellm` is the default (the plan said `direct`; the workflow's default wins). Not
+  testable here: a real `gco dev` run deploying the gateway and the reach check.
