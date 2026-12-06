@@ -129,6 +129,17 @@ jobs:
           LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}
         run: bash ./scripts/litellm-up.sh
 
+      # gco's scorecard approval keeps its checkpoints in this instance's own database in the gateway's
+      # Postgres (a new password each run; the URL is masked before it reaches the environment).
+      - name: Create gco checkpoint database
+        if: inputs.action == 'up' && inputs.llm != 'direct'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+        run: |
+          url="$(bash scripts/gco-dev-db.sh create "$NAMESPACE")"
+          echo "::add-mask::${url}"
+          echo "GCO_CHECKPOINT_DB_URL=${url}" >> "$GITHUB_ENV"
+
       - name: Resolve gco commit
         if: inputs.action == 'up'
         run: |
@@ -191,6 +202,8 @@ jobs:
           ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
           LITELLM_API_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
           LITELLM_BASE_URL: http://litellm.llm.svc.cluster.local:4000
+          GCO_CHECKPOINT_DB_URL: ${{ env.GCO_CHECKPOINT_DB_URL }}
+          LEAGUE_UPLOAD_CODE: ${{ secrets.GCO_LEAGUE_UPLOAD_CODE }}
         run: bash scripts/gco-dev-up.sh
 
       - name: Wait for LoadBalancer endpoint

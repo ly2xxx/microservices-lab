@@ -123,3 +123,94 @@ def test_network_policy_admits_gco_dev_namespaces_on_5432():
 
 def test_db_script_passes_bash_syntax_check():
     assert subprocess.run(["bash", "-n", DB_SCRIPT], cwd=REPO_ROOT).returncode == 0
+
+
+# ---------------------------------------------------------------- the up path
+
+import re  # noqa: E402
+
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "gco-dev.yaml"
+UP_ENV = {"NAMESPACE": "gco-alice", "OWNER": "alice", "EXPIRES_AT": "123", "GCO_IMAGE": "image", "ADMIN_TOKEN": "admin"}
+DB_URL = "postgresql://gco_alice:" + "-".join(("not", "a", "password")) + "@example:5432/gco_alice"
+CODE = "-".join(("league", "code"))
+
+
+def run_up(tmp_path, extra):
+    return _run(tmp_path, ["scripts/gco-dev-up.sh"], {**UP_ENV, **extra})
+
+
+def _secret_toml(tmp_path) -> str:
+    path = tmp_path / "secret.toml"
+    return path.read_text() if path.exists() else ""
+
+
+def workflow_text() -> str:
+    return WORKFLOW.read_text(encoding="utf-8")
+
+
+def steps(text: str) -> dict[str, str]:
+    matches = list(re.finditer(r"^      - name: (.+)$", text, re.M))
+    return {m.group(1): text[m.start():(matches[i + 1].start() if i + 1 < len(matches) else len(text))]
+            for i, m in enumerate(matches)}
+
+
+def run_text(block: str) -> str:
+    return block[block.index("run:"):] if "run:" in block else ""
+
+
+def test_up_script_writes_checkpoint_and_league_code_to_secrets_toml(tmp_path):
+    proc = run_up(tmp_path, {"GCO_CHECKPOINT_DB_URL": DB_URL, "LEAGUE_UPLOAD_CODE": CODE})
+    assert proc.returncode == 0, proc.stderr
+    lines = _secret_toml(tmp_path).splitlines()
+    assert 'ADMIN_TOKEN = "admin"' in lines
+    assert f'GCO_CHECKPOINT_DB_URL = "{DB_URL}"' in lines and f'LEAGUE_UPLOAD_CODE = "{CODE}"' in lines
+    assert DB_URL not in proc.stdout + proc.stderr and CODE not in proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("extra", [{}, {"GCO_CHECKPOINT_DB_URL": "", "LEAGUE_UPLOAD_CODE": ""}])
+def test_up_script_omits_empty_checkpoint_and_league_code(tmp_path, extra):
+    proc = run_up(tmp_path, extra)
+    assert proc.returncode == 0, proc.stderr
+    toml = _secret_toml(tmp_path)
+    assert 'ADMIN_TOKEN = "admin"' in toml
+    assert "GCO_CHECKPOINT_DB_URL =" not in toml and "LEAGUE_UPLOAD_CODE =" not in toml
+
+
+@pytest.mark.parametrize("name", ["GCO_CHECKPOINT_DB_URL", "LEAGUE_UPLOAD_CODE"])
+@pytest.mark.parametrize("bad", ['"', "\\", "\n"])
+def test_up_script_rejects_unsafe_new_settings_before_secret_apply(tmp_path, name, bad):
+    proc = run_up(tmp_path, {name: f"a{bad}b"})
+    assert proc.returncode == 2
+    assert f"{name} must not contain a double quote, backslash or line break" in proc.stderr
+    assert not [line for line in _log(tmp_path) if "create secret" in line]
+
+
+def test_checkpoint_step_is_between_gateway_and_up_step():
+    text = workflow_text()
+    gateway = text.index("name: Deploy LiteLLM gateway")
+    checkpoint = text.index("name: Create gco checkpoint database")
+    assert gateway < checkpoint < text.index("name: Start or update gco dev instance with LiteLLM")
+    names = list(steps(text))
+    assert names[names.index("Deploy LiteLLM gateway") + 1] == "Create gco checkpoint database"
+
+
+def test_checkpoint_step_masks_and_exports_url_on_the_gateway_route_only():
+    block = steps(workflow_text())["Create gco checkpoint database"]
+    assert "if: inputs.action == 'up' && inputs.llm != 'direct'" in block
+    run = run_text(block)
+    for part in ('bash scripts/gco-dev-db.sh create "$NAMESPACE"', "::add-mask::", "GCO_CHECKPOINT_DB_URL=",
+                 '>> "$GITHUB_ENV"'):
+        assert part in run, part
+    assert run.index("::add-mask::") < run.index('>> "$GITHUB_ENV"')
+    assert "secrets." not in block
+
+
+def test_up_step_env_has_checkpoint_url_and_league_code():
+    all_steps = steps(workflow_text())
+    block = all_steps["Start or update gco dev instance with LiteLLM"]
+    assert "GCO_CHECKPOINT_DB_URL: ${{ env.GCO_CHECKPOINT_DB_URL }}" in block
+    assert "LEAGUE_UPLOAD_CODE: ${{ secrets.GCO_LEAGUE_UPLOAD_CODE }}" in block
+    assert "secrets.GCO_LEAGUE_UPLOAD_CODE" not in run_text(block)
+    # The direct route has no gateway Postgres, so it gets neither setting.
+    direct = all_steps["Start or update gco dev instance"]
+    assert "GCO_CHECKPOINT_DB_URL" not in direct and "LEAGUE_UPLOAD_CODE" not in direct

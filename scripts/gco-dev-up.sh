@@ -7,7 +7,8 @@
 # and the expiry. Secret values are never printed.
 #
 # Required env: NAMESPACE, OWNER, EXPIRES_AT, GCO_IMAGE, ADMIN_TOKEN
-# Optional env: OLLAMA_API_KEY, OLLAMA_MODEL, LITELLM_API_KEY, LITELLM_BASE_URL
+# Optional env: OLLAMA_API_KEY, OLLAMA_MODEL, LITELLM_API_KEY, LITELLM_BASE_URL, GCO_CHECKPOINT_DB_URL,
+#               LEAGUE_UPLOAD_CODE (gco's scorecard approval, on only when both are set)
 #
 set -euo pipefail
 
@@ -19,7 +20,7 @@ for name in "${required[@]}"; do
   fi
 done
 
-for name in NAMESPACE OWNER EXPIRES_AT GCO_IMAGE ADMIN_TOKEN OLLAMA_API_KEY OLLAMA_MODEL LITELLM_API_KEY LITELLM_BASE_URL; do
+for name in NAMESPACE OWNER EXPIRES_AT GCO_IMAGE ADMIN_TOKEN OLLAMA_API_KEY OLLAMA_MODEL LITELLM_API_KEY LITELLM_BASE_URL GCO_CHECKPOINT_DB_URL LEAGUE_UPLOAD_CODE; do
   if [ -v "${name}" ]; then
     value="${!name}"
     case "${value}" in
@@ -40,6 +41,12 @@ if [ -n "${LITELLM_API_KEY:-}" ]; then
 fi
 if [ -n "${LITELLM_BASE_URL:-}" ]; then
   secrets_toml="${secrets_toml}"$'\n'"LITELLM_BASE_URL = \"${LITELLM_BASE_URL}\""
+fi
+if [ -n "${GCO_CHECKPOINT_DB_URL:-}" ]; then
+  secrets_toml="${secrets_toml}"$'\n'"GCO_CHECKPOINT_DB_URL = \"${GCO_CHECKPOINT_DB_URL}\""
+fi
+if [ -n "${LEAGUE_UPLOAD_CODE:-}" ]; then
+  secrets_toml="${secrets_toml}"$'\n'"LEAGUE_UPLOAD_CODE = \"${LEAGUE_UPLOAD_CODE}\""
 fi
 
 envsubst '${NAMESPACE} ${OWNER} ${EXPIRES_AT} ${GCO_IMAGE}' < kubernetes/gco-dev.yaml | kubectl apply -f -
