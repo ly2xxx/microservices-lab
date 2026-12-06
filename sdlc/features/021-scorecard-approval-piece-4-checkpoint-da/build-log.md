@@ -43,3 +43,9 @@
   - README: one more bullet saying a `litellm` run creates the database and `down`/the sweep drop it.
 - Not testable here: `kubectl exec` into the real `litellm-db` pod, the VPC CNI admitting gco dev namespaces on
   5432, and a gco dev instance submitting and approving a scorecard.
+
+## After the pipeline's security scan
+
+- gitleaks flagged the made-up test password `"0123456789abcdef" * 3` (`tests/test_gco_dev_checkpoint_db.py:14`,
+  commit `c8251b5`) as a generic API key. False positive: its fingerprint is in `.gitleaksignore`, added on the epic
+  branch (outside this plan's targets) and merged into this feature.
