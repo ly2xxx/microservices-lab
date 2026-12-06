@@ -266,3 +266,13 @@ def test_destroy_sweep_step_is_immediately_after_classic_elb_and_runs_script():
 
 def test_sweep_script_passes_bash_syntax_check():
     assert subprocess.run(["bash", "-n", str(SWEEP)], capture_output=True).returncode == 0
+
+
+# ---------------------------------------------------------------- the README
+
+def test_readme_litellm_console_section_documents_operator_details():
+    section = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## LiteLLM console", 1)[1].split("\n## ", 1)[0]
+    for part in ("LITELLM_UI_ALLOWED_CIDRS", "http://<host>/ui", "admin", "LITELLM_MASTER_KEY", "models", "usage",
+                 "keys", "plain HTTP", "tight", "kubectl port-forward -n llm svc/litellm 4000:4000",
+                 "http://localhost:4000/ui", "empty", "0.0.0.0/0"):
+        assert part in section, part
