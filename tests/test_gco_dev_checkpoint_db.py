@@ -7,7 +7,6 @@ import subprocess
 from pathlib import Path
 
 import pytest
-import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DB_SCRIPT = "scripts/gco-dev-db.sh"
@@ -106,7 +105,14 @@ def test_drop_succeeds_when_postgres_is_absent(tmp_path, namespace_exists, state
     assert not [line for line in _log(tmp_path) if line.startswith("exec")]
 
 
+def test_network_policy_admits_gco_dev_namespaces_on_5432_text():
+    text = (REPO_ROOT / "kubernetes" / "litellm-db.yaml").read_text()
+    policy = text[text.index("kind: NetworkPolicy"):]
+    assert "app.kubernetes.io/part-of: gco-dev" in policy and "app: litellm" in policy and "port: 5432" in policy
+
+
 def test_network_policy_admits_gco_dev_namespaces_on_5432():
+    yaml = pytest.importorskip("yaml")  # not installed in every environment; the text test above always runs
     docs = list(yaml.safe_load_all((REPO_ROOT / "kubernetes" / "litellm-db.yaml").read_text()))
     (policy,) = [d for d in docs if d and d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "litellm-db"]
     (rule,) = policy["spec"]["ingress"]
