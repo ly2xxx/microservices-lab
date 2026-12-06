@@ -304,8 +304,11 @@ def test_down_requires_namespace_before_kubectl(tmp_path):
 def test_down_deletes_namespace_idempotently(tmp_path):
     proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-down.sh", {"NAMESPACE": "gco-alice-smith"})
     assert proc.returncode == 0, proc.stderr
-    assert [c["args"] for c in read_kubectl_calls(tmp_path)] == [
+    # Read-only probes (scorecard approval's checkpoint-database drop, scripts/gco-dev-db.sh) may come first.
+    calls = [c["args"] for c in read_kubectl_calls(tmp_path) if c["args"][:1] != ["get"]]
+    assert calls[-1:] == [
         ["delete", "namespace", "gco-alice-smith", "--ignore-not-found", "--wait=true", "--timeout=300s"]]
+    assert [c for c in calls if c[:1] == ["delete"]] == calls[-1:]
 
 
 @pytest.mark.parametrize("script", ["scripts/gco-dev-namespace.sh", "scripts/gco-dev-up.sh", "scripts/gco-dev-down.sh"])
