@@ -102,6 +102,18 @@ Read from the code and a spike on 2026-12-06. Use these exactly.
   resources …`; `Sweep orphaned EBS volumes` (`if: always()`) after `Terraform destroy`. Tests
   `tests/test_litellm_storage.py` (`block`, `_compact`, `_run_script`, `_job_block`, `_step_names`).
 
+- Piece 3 (#139): `kubernetes/storage-class.yaml` (`gp3`), `kubernetes/litellm-db.yaml` (StatefulSet,
+  Service, NetworkPolicy `litellm-db`); LiteLLM gets `DATABASE_URL` from Secret `litellm-db` and
+  `STORE_MODEL_IN_DB`. `scripts/litellm-up.sh` now requires `EKS_CLUSTER_NAME` (both workflows pass it) and
+  runs 12 kubectl calls: namespace create/apply, StorageClass apply, `litellm-secrets` create/apply, `get
+  secret litellm-db` (+ create when missing), `apply -f kubernetes/litellm-db.yaml`, statefulset rollout,
+  LiteLLM apply, rollout, then `kubectl run litellm-healthcheck-…` capturing `/health/readiness`, which
+  must contain `"db":"connected"`. Fakes: `tests/test_litellm_gateway.py` `FAKE_KUBECTL` (reads stdin only
+  for `-f -`, numbers calls under `flock`, `DB_SECRET_EXISTS`, prints a readiness body) and
+  `tests/test_litellm_db.py` `_fake_script_env`/`_run_up(tmp_path, **env)` (`DB_CONNECTED`). Changing the
+  call sequence means updating `test_script_applies_namespace_secret_manifest_rollout_then_healthcheck`
+  (exact 12) and `test_script_orders_storage_database_and_litellm`.
+
 ## Piece 1: gco dev deploys the gateway
 
 `gco dev` with `llm: litellm` deploys or updates the gateway itself, and fails early and clearly
