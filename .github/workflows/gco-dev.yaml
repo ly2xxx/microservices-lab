@@ -25,6 +25,12 @@ on:
         type: string
         default: "8"
         required: false
+      llm:
+        description: "litellm uses the in-cluster LiteLLM gateway; direct calls Ollama with GCO_OLLAMA_API_KEY"
+        type: choice
+        options: [litellm, direct]
+        default: litellm
+        required: false
 
 concurrency:
   group: gco-dev-${{ github.actor }}
@@ -91,6 +97,15 @@ jobs:
             echo "::error::Add the GCO_DEV_ADMIN_TOKEN repository secret first (admin token for dev instances)."; exit 1
           fi
 
+      # Fail before the gco build when the gateway this instance would use is not deployed.
+      - name: Preflight LiteLLM gateway
+        if: inputs.action == 'up' && inputs.llm != 'direct'
+        run: |
+          if ! kubectl get deployment litellm -n llm; then
+            echo "::error::LiteLLM deployment litellm not found in namespace llm; deploy the gateway or use llm: direct"
+            exit 1
+          fi
+
       - name: Checkout gco source
         if: inputs.action == 'up'
         uses: actions/checkout@v4
@@ -139,7 +154,7 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Start or update gco dev instance
-        if: inputs.action == 'up'
+        if: inputs.action == 'up' && inputs.llm == 'direct'
         env:
           NAMESPACE: ${{ env.NAMESPACE }}
           OWNER: ${{ env.OWNER }}
@@ -148,6 +163,19 @@ jobs:
           ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
           OLLAMA_API_KEY: ${{ secrets.GCO_OLLAMA_API_KEY }}
           OLLAMA_MODEL: ${{ vars.GCO_OLLAMA_MODEL }}
+        run: bash scripts/gco-dev-up.sh
+
+      # The gateway route: gco gets the gateway URL and master key, and no Ollama key.
+      - name: Start or update gco dev instance with LiteLLM
+        if: inputs.action == 'up' && inputs.llm != 'direct'
+        env:
+          NAMESPACE: ${{ env.NAMESPACE }}
+          OWNER: ${{ env.OWNER }}
+          EXPIRES_AT: ${{ env.EXPIRES_AT }}
+          GCO_IMAGE: ${{ env.GCO_IMAGE }}
+          ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}
+          LITELLM_API_KEY: ${{ secrets.LITELLM_MASTER_KEY }}
+          LITELLM_BASE_URL: http://litellm.llm.svc.cluster.local:4000
         run: bash scripts/gco-dev-up.sh
 
       - name: Wait for LoadBalancer endpoint
@@ -177,6 +205,7 @@ jobs:
           GCO_REF: ${{ inputs.gco_ref }}
           GCO_COMMIT: ${{ env.GCO_COMMIT }}
           EXPIRES_UTC: ${{ env.EXPIRES_UTC }}
+          LLM_ROUTE: ${{ inputs.llm }}
         run: |
           {
             echo "## gco dev instance"
@@ -186,6 +215,11 @@ jobs:
             echo "- gco ref: ${GCO_REF}"
             echo "- gco commit: ${GCO_COMMIT}"
             echo "- Expires (UTC): ${EXPIRES_UTC}"
+            if [ "${LLM_ROUTE}" = "direct" ]; then
+              echo "- LLM route: **direct Ollama** (the instance uses direct Ollama and not LiteLLM)"
+            else
+              echo "- LLM route: **LiteLLM** (the instance uses LiteLLM and not direct Ollama)"
+            fi
             echo ""
             echo "### Access it"
             echo ""

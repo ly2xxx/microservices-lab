@@ -39,8 +39,13 @@ resource "aws_eks_node_group" "default" {
 
   scaling_config {
     desired_size = var.node_count
-    min_size     = var.node_count
-    max_size     = var.node_count
+    min_size     = var.node_min_count
+    max_size     = var.node_max_count
+  }
+
+  # The Cluster Autoscaler owns the desired size once the group exists.
+  lifecycle {
+    ignore_changes = [scaling_config[0].desired_size]
   }
 
   update_config {
@@ -69,6 +74,14 @@ resource "aws_eks_addon" "vpc_cni" {
   cluster_name                = aws_eks_cluster.cluster.name
   addon_name                  = "vpc-cni"
   configuration_values        = jsonencode({ enableNetworkPolicy = "true" })
+  resolve_conflicts_on_create = "OVERWRITE"
+  resolve_conflicts_on_update = "OVERWRITE"
+}
+
+# Lets pods get AWS credentials through EKS Pod Identity (used by the Cluster Autoscaler).
+resource "aws_eks_addon" "pod_identity" {
+  cluster_name                = aws_eks_cluster.cluster.name
+  addon_name                  = "eks-pod-identity-agent"
   resolve_conflicts_on_create = "OVERWRITE"
   resolve_conflicts_on_update = "OVERWRITE"
 }

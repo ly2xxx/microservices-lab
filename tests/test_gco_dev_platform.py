@@ -62,8 +62,11 @@ def test_terraform_node_instance_type_and_count_variables():
 def test_terraform_node_group_uses_node_variables():
     text = read("terraform/kubernetes-cluster.tf")
     assert "instance_types = [var.node_instance_type]" in text
-    for field in ("desired_size", "min_size", "max_size"):
-        assert re.search(rf"{field}\s*=\s*var\.node_count", text)
+    # Desired is the starting size; the Cluster Autoscaler moves it between min and max.
+    for field, variable in (("desired_size", "node_count"), ("min_size", "node_min_count"),
+                            ("max_size", "node_max_count")):
+        assert re.search(rf"{field}\s*=\s*var\.{variable}\b", text)
+    assert "ignore_changes = [scaling_config[0].desired_size]" in text
 
 
 def test_verify_cluster_defaults_to_existing_repositories(tmp_path):
