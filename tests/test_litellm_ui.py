@@ -142,3 +142,127 @@ def test_script_times_out_when_hostname_never_appears(tmp_path):
 
 def test_script_passes_bash_syntax_check():
     assert subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True).returncode == 0
+
+
+# ---------------------------------------------------------------- the NLB sweep and the workflows
+
+SWEEP = REPO_ROOT / "scripts" / "sweep-litellm-ui-lb.sh"
+CIDR_LINE = "LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}"
+FAKE_AWS = r"""#!/usr/bin/env bash
+n=$(( $(cat "$RECORD_DIR/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$RECORD_DIR/count"
+printf '%s' "$*" > "$RECORD_DIR/args-$n.txt"
+if [ -n "${FAIL_ON:-}" ] && printf '%s' "$*" | grep -qF -- "$FAIL_ON"; then exit 1; fi
+case "$1 $2" in
+  "elbv2 describe-load-balancers") cat "$FAKE_LBS" ;;
+  "elbv2 describe-tags") cat "$FAKE_TAGS" ;;
+  "elbv2 delete-load-balancer") shift 2; while [ $# -gt 0 ]; do [ "$1" = "--load-balancer-arn" ] && echo "$2" >> "$RECORD_DIR/deletes.txt"; shift; done ;;
+esac
+exit 0
+"""
+
+
+def _fake_aws(tmp_path: Path, load_balancers: list[dict], tags: list[dict], fail_on: str | None = None):
+    import json
+    bin_dir, record = tmp_path / "bin", tmp_path / "record"
+    bin_dir.mkdir()
+    record.mkdir()
+    _write_executable(bin_dir / "aws", FAKE_AWS)
+    (tmp_path / "lbs.json").write_text(json.dumps({"LoadBalancers": load_balancers}))
+    (tmp_path / "tags.json").write_text(json.dumps({"TagDescriptions": tags}))
+    env = {k: v for k, v in os.environ.items() if k not in ("AWS_REGION", "FAIL_ON")}
+    env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD_DIR=str(record), AWS_REGION="eu-west-1",
+               FAKE_LBS=str(tmp_path / "lbs.json"), FAKE_TAGS=str(tmp_path / "tags.json"))
+    if fail_on:
+        env["FAIL_ON"] = fail_on
+    return env, record
+
+
+def _sweep(env: dict[str, str]) -> subprocess.CompletedProcess:
+    return subprocess.run(["bash", str(SWEEP)], cwd=REPO_ROOT, env=env, text=True, capture_output=True, timeout=30)
+
+
+def _ui_tags(arn: str, value: str = "llm/litellm-ui") -> dict:
+    return {"ResourceArn": arn, "Tags": [{"Key": "kubernetes.io/service-name", "Value": value}]}
+
+
+def test_sweep_requires_aws_region(tmp_path):
+    env, record = _fake_aws(tmp_path, [], [])
+    env.pop("AWS_REGION")
+    proc = _sweep(env)
+    assert proc.returncode == 2 and "set AWS_REGION" in proc.stderr
+    assert not (record / "count").exists()
+
+
+def test_sweep_deletes_each_matching_nlb(tmp_path):
+    arns = ["arn:aws:elasticloadbalancing:eu-west-1:1:loadbalancer/net/a/1",
+            "arn:aws:elasticloadbalancing:eu-west-1:1:loadbalancer/net/b/2"]
+    env, record = _fake_aws(tmp_path, [{"LoadBalancerArn": arn, "Type": "network"} for arn in arns],
+                            [_ui_tags(arn) for arn in arns])
+    proc = _sweep(env)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.splitlines() == [f"Deleted NLB {arn}" for arn in arns]
+    assert (record / "deletes.txt").read_text().splitlines() == arns
+
+
+def test_sweep_does_not_delete_when_no_nlb_matches(tmp_path):
+    arn = "arn:aws:elasticloadbalancing:eu-west-1:1:loadbalancer/net/other/3"
+    env, record = _fake_aws(tmp_path, [{"LoadBalancerArn": arn, "Type": "network"},
+                                       {"LoadBalancerArn": "arn:app", "Type": "application"}],
+                            [_ui_tags(arn, "default/video-streaming")])
+    proc = _sweep(env)
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout == "" and not (record / "deletes.txt").exists()
+
+
+def test_sweep_fails_when_aws_call_fails(tmp_path):
+    env, _ = _fake_aws(tmp_path, [], [], fail_on="describe-load-balancers")
+    assert _sweep(env).returncode != 0
+
+
+def _workflow_text(name: str = "deploy.yaml") -> str:
+    return (REPO_ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+
+
+def _job_block(text: str, job: str) -> str:
+    lines = []
+    for line in text.split(f"\n  {job}:\n", 1)[1].splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and line.strip():
+            break
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def _step_names(block: str) -> list[str]:
+    return re.findall(r"^      - name: (.+)$", block, re.MULTILINE)
+
+
+def _step_block(block: str, name: str) -> str:
+    return block.split(f"      - name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
+
+
+def test_deploy_workflow_passes_ui_cidrs():
+    step = _step_block(_job_block(_workflow_text(), "deploy"), "Deploy LiteLLM gateway")
+    assert CIDR_LINE in step and "scripts/litellm-up.sh" in step
+
+
+def test_gco_dev_workflow_passes_ui_cidrs():
+    text = _workflow_text("gco-dev.yaml")
+    step = _step_block(text, "Deploy LiteLLM gateway")
+    assert CIDR_LINE in step and "scripts/litellm-up.sh" in step
+    # Every step that runs litellm-up.sh passes the variable, or that run would delete the UI.
+    for name in _step_names(text):
+        block = _step_block(text, name)
+        if "litellm-up.sh" in block:
+            assert CIDR_LINE in block, name
+
+
+def test_destroy_sweep_step_is_immediately_after_classic_elb_and_runs_script():
+    block = _job_block(_workflow_text(), "destroy")
+    names = _step_names(block)
+    assert names[names.index("Sweep orphaned Kubernetes Classic ELBs") + 1] == "Sweep orphaned LiteLLM UI load balancer"
+    step = _step_block(block, "Sweep orphaned LiteLLM UI load balancer")
+    assert "scripts/sweep-litellm-ui-lb.sh" in step and "if: always()" in step
+
+
+def test_sweep_script_passes_bash_syntax_check():
+    assert subprocess.run(["bash", "-n", str(SWEEP)], capture_output=True).returncode == 0
