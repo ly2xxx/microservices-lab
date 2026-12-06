@@ -1,6 +1,7 @@
 """LiteLLM console, piece 2: the EBS CSI driver in Terraform, and the destroy job's LiteLLM and volume clean-up."""
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -200,3 +201,51 @@ def test_sweep_ebs_volumes_requires_cluster_name(tmp_path):
 def test_cleanup_scripts_pass_bash_syntax_check(script):
     result = subprocess.run(["bash", "-n", str(REPO_ROOT / script)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+# ---------------------------------------------------------------- the destroy job
+
+def _workflow_text() -> str:
+    return read(".github/workflows/deploy.yaml")
+
+
+def _job_block(text: str, job: str) -> str:
+    lines = []
+    for line in text.split(f"\n  {job}:\n", 1)[1].splitlines():
+        if line.startswith("  ") and not line.startswith("    ") and line.strip():
+            break
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def _step_names(block: str) -> list[str]:
+    return re.findall(r"^      - name: (.+)$", block, re.MULTILINE)
+
+
+def _step_block(block: str, name: str) -> str:
+    return block.split(f"      - name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
+
+
+def test_destroy_job_deletes_litellm_immediately_after_application_resources():
+    block = _job_block(_workflow_text(), "destroy")
+    names = _step_names(block)
+    index = names.index("Delete application resources (releases the LoadBalancer)")
+    assert names[index + 1] == "Delete LiteLLM (releases its volume and load balancer)"
+    step = _step_block(block, "Delete LiteLLM (releases its volume and load balancer)")
+    assert 'run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."' in step.splitlines()[0].strip() + step
+
+
+def test_destroy_job_deletes_litellm_before_node_groups():
+    names = _step_names(_job_block(_workflow_text(), "destroy"))
+    assert names.index("Delete LiteLLM (releases its volume and load balancer)") < \
+        names.index("Delete node groups (EKS refuses to delete a cluster that has them)")
+
+
+def test_destroy_job_sweeps_ebs_volumes_after_terraform_destroy_before_diagnostics():
+    block = _job_block(_workflow_text(), "destroy")
+    names = _step_names(block)
+    assert names[names.index("Terraform destroy") + 1] == "Sweep orphaned EBS volumes"
+    assert names.index("Sweep orphaned EBS volumes") < names.index("Diagnostics")
+    assert names[-1] == "Diagnostics"
+    step = _step_block(block, "Sweep orphaned EBS volumes")
+    assert "if: always()" in step and "scripts/sweep-ebs-volumes.sh" in step

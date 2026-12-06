@@ -384,6 +384,11 @@ jobs:
       - name: Delete application resources (releases the LoadBalancer)
         run: bash ./scripts/delete.sh || echo "Nothing to delete in the cluster."
 
+      # Before the nodes and the EBS CSI driver go: deleting the namespace removes Postgres's
+      # volume (and the UI load balancer), and the script waits until the volume is released.
+      - name: Delete LiteLLM (releases its volume and load balancer)
+        run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."
+
       - name: Sweep orphaned Kubernetes Classic ELBs
         if: always()
         run: |
@@ -442,6 +447,11 @@ jobs:
       - name: Terraform destroy
         working-directory: terraform
         run: terraform destroy -auto-approve
+
+      # Volumes a failed or interrupted destroy left behind keep billing; they carry the cluster tag.
+      - name: Sweep orphaned EBS volumes
+        if: always()
+        run: bash ./scripts/sweep-ebs-volumes.sh
 
       - name: Diagnostics
         if: failure() || cancelled()
