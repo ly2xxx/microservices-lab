@@ -29,7 +29,7 @@ metadata:
 EOF
 
 # The code (ConfigMap) and the login token (Secret) in one apply, through stdin.
-indent() { sed 's/^/    /' "$1"; }
+indent() { awk '{ print "    " $0 }' "$1"; }  # also ends a last line that has no newline
 token_b64="$(printf '%s' "$POD_INSPECTOR_TOKEN" | base64 | tr -d '\n')"
 {
   printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: pod-inspector-app\n  namespace: pod-inspector\ndata:\n'
