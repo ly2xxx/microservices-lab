@@ -49,6 +49,9 @@ See [s3-storage/demo/README.md](s3-storage/demo/README.md) to simulate an S3 out
 
 ## Prerequisites
 
+See the [settings reference](docs/settings.md) for every secret, variable and setting the lab uses: which are
+required, their defaults, and which part of the lab reads them.
+
 1. **Provision the cluster** — either from the pipeline or locally.
 
    *Option A — pipeline (recommended).* Push to `main` (or **Run workflow**),
