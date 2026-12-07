@@ -64,14 +64,22 @@ def test_manifests_as_text_read_only_rbac_pinned_image_and_internet_facing_nlb()
     assert verbs == ['["get", "list"]', '["get"]']
     assert re.findall(r"^\s*resources:\s*(\[.+)$", text, re.MULTILINE) == ['["namespaces", "pods"]', '["pods/log"]']
     for line in (f"image: {IMAGE}", 'command: ["python", "-B", "/app/app.py"]', 'pod-inspector/app-checksum: "__APP_CHECKSUM__"',
-                 "serviceAccountName: pod-inspector", "runAsNonRoot: true", "readOnlyRootFilesystem: true",
-                 "allowPrivilegeEscalation: false", "type: ClusterIP", "name: pod-inspector-app"):
+                 "serviceAccountName: pod-inspector", "runAsNonRoot: true", "runAsUser: 65534",
+                 "readOnlyRootFilesystem: true", "allowPrivilegeEscalation: false", 'drop: ["ALL"]', "type: ClusterIP",
+                 "name: pod-inspector-app", "mountPath: /app", "readOnly: true", "- containerPort: 8080"):
         assert line in text, line
+    # The token comes from the Secret; the probes hit /healthz; requests and the memory limit are set.
+    assert re.search(r"- name: INSPECTOR_TOKEN\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: pod-inspector\n\s+key: token\n", text)
+    for probe in ("readinessProbe", "livenessProbe"):
+        assert re.search(probe + r":\n\s+httpGet:\n\s+path: /healthz\n\s+port: 8080\n", text), probe
+    assert re.search(r"requests:\n\s+cpu: 25m\n\s+memory: 48Mi\n\s+limits:\n\s+memory: 128Mi\n", text)
     public = _text("pod-inspector-public.yaml")
-    for line in ("name: pod-inspector-public", "namespace: pod-inspector", "type: LoadBalancer",
-                 "service.beta.kubernetes.io/aws-load-balancer-type: nlb",
+    for line in ("name: pod-inspector-public", "namespace: pod-inspector", "type: LoadBalancer", "app: pod-inspector",
+                 "port: 80", "targetPort: 8080", "service.beta.kubernetes.io/aws-load-balancer-type: nlb",
                  "service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing"):
         assert line in public, line
+    for text_ in (text, public):  # both Services send port 80 to the app's 8080
+        assert re.search(r"port: 80\n\s+targetPort: 8080\n", text_)
 
 
 def _find(docs, kind, name=None) -> dict:
@@ -315,6 +323,22 @@ def test_up_configmap_holds_the_code_exactly(tmp_path):
         assert configmap["data"][name] == (ROOT / "pod-inspector" / name).read_text(encoding="utf-8"), name
     assert (secret["kind"], secret["metadata"]["name"], base64.b64decode(secret["data"]["token"])) == (
         "Secret", "pod-inspector", b"tok")
+
+
+def test_up_configmap_survives_a_last_line_without_newline(tmp_path):
+    # A copy of the files the script reads, with app.py missing its final newline.
+    root = tmp_path / "repo"
+    for rel in ("scripts/pod-inspector-up.sh", "kubernetes/pod-inspector.yaml", "kubernetes/pod-inspector-public.yaml",
+                "pod-inspector/index.html"):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    (root / "pod-inspector" / "app.py").write_text("print('no newline at the end')", encoding="utf-8")
+    env, record = _fake_env(tmp_path, {"DEPLOY_PROFILE": "production", "POD_INSPECTOR_TOKEN": "tok"})
+    proc = subprocess.run(["bash", "scripts/pod-inspector-up.sh"], cwd=root, env=env, capture_output=True, text=True,
+                          timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    [stdin] = [c["stdin"] for c in _calls(record) if "kind: ConfigMap" in c["stdin"]]
+    assert "\n    print('no newline at the end')\n  index.html: |\n" in stdin
 
 
 def test_down_deletes_namespace_and_cluster_scoped_rbac_in_order(tmp_path):

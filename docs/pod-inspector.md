@@ -74,6 +74,14 @@ Read from the code on 2026-12-07. Use these exactly.
   `tests/test_pod_inspector_app.py` (75). The app is started with `python3 pod-inspector/app.py` (or `python -B
   /app/app.py` in the pod) and reads `index.html` from beside `app.py`. Every method but GET is 405; upstream
   400–404 keep their status. `GET /healthz` answers `ok` without a login (the probe path).
+- Piece 2 (#191, review fixes #192): `kubernetes/pod-inspector.yaml` (Namespace, ServiceAccount, read-only
+  ClusterRole and binding, Deployment, ClusterIP Service `pod-inspector`), `kubernetes/pod-inspector-public.yaml`
+  (Service `pod-inspector-public`, internet-facing NLB), `scripts/pod-inspector-up.sh` (`POD_INSPECTOR_TOKEN`,
+  `DEPLOY_PROFILE`), `scripts/pod-inspector-down.sh`, `scripts/sweep-litellm-ui-lb.sh` honouring `SERVICE_NAME`;
+  `deploy.yaml` steps `Deploy pod inspector` (after `Deploy LiteLLM gateway`), `Delete pod inspector (releases its
+  load balancer)` and `Sweep orphaned pod inspector load balancer`; README `## Pod inspector`; `docs/settings.md`
+  rows. Tests: `tests/test_pod_inspector_deploy.py`; the manifest tests parse YAML only where PyYAML is installed
+  (the pipeline's runner has none), and a text test always runs.
 
 ## Piece 1: The pod log browser app
 
@@ -160,8 +168,8 @@ port-forward -n pod-inspector svc/pod-inspector 8080:80` with the reason (`produ
 **`scripts/pod-inspector-down.sh`**: `kubectl delete namespace pod-inspector --ignore-not-found --wait=true
 --timeout=300s` and the ClusterRole and ClusterRoleBinding (`--ignore-not-found`).
 
-**Workflow** (`deploy.yaml`): deploy step `Deploy pod inspector` directly after `Install AWS Load Balancer
-Controller`, env `POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}` and `DEPLOY_PROFILE: ${{
+**Workflow** (`deploy.yaml`): deploy step `Deploy pod inspector` directly after `Deploy LiteLLM gateway` (which
+two existing tests keep directly after `Install AWS Load Balancer Controller`), env `POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}` and `DEPLOY_PROFILE: ${{
 vars.DEPLOY_PROFILE }}`, `run: bash ./scripts/pod-inspector-up.sh`. Destroy: `Delete pod inspector (releases its
 load balancer)` directly after the LiteLLM delete, `run: bash ./scripts/pod-inspector-down.sh || echo "No pod
 inspector to delete."`; and `Sweep orphaned pod inspector load balancer` directly after `Sweep orphaned LiteLLM

@@ -1,11 +1,11 @@
 # Pod inspector: status
 
-Design: [`docs/pod-inspector.md`](../../docs/pod-inspector.md) · Base branch: `epic/pod-inspector` (one pull request into `main` at the end) · State: building
+Design: [`docs/pod-inspector.md`](../../docs/pod-inspector.md) · Base branch: `epic/pod-inspector` (one pull request into `main` at the end) · State: complete (awaiting the final pull request)
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The pod log browser app | microservices-lab | 024-pod-inspector-piece-1-pod-log | #179 | #184 | merged |
-| 2: Deploy and destroy with the cluster | microservices-lab | | | | planned |
+| 2: Deploy and destroy with the cluster | microservices-lab | 025-pod-inspector-piece-2-deploy-and | #186 | #191 | merged |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
 pipeline's pull request is open), `merged` (into the epic branch).
@@ -26,7 +26,8 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 2: open its `sdlc` issue with the design lines (including `#done`).
+Both pieces are merged into `epic/pod-inspector`. One pull request takes the epic into `main` (removing the
+`base:` line from `.github/workflows/sdlc.yml`), for the owner to review and merge.
 
 ## Deviations and follow-ups
 
@@ -35,3 +36,11 @@ Piece 2: open its `sdlc` issue with the design lines (including `#done`).
   (TRACE and others got 501 without the headers), upstream 402 keeps its status, `tail=00001` is accepted, and a
   bad CA file gives 502 instead of an exception. Checked by hand in Chromium against a fake API (desktop and
   phone). Not testable here: the real API's TLS and RBAC (piece 2).
+
+- Piece 2: `Deploy pod inspector` runs directly after `Deploy LiteLLM gateway`, not directly after the controller
+  install: `tests/test_aws_load_balancer_controller.py` and `tests/test_litellm_gateway.py` pin the LiteLLM step there
+  (the design's Facts had missed them; the document now says so). The pipeline's runner has no PyYAML, so the
+  parsed-manifest tests skip there and a text test pins the same details. After the Ollama review (#192): the
+  ConfigMap rendering ends a last line that has no newline (`awk`), and the text test also covers `runAsUser`, the
+  Secret reference, probes, resources and the public Service's ports. Not testable here: a real cluster (RBAC, the
+  image on a node, the NLB and its deletion) — no Docker daemon or cluster in the sandbox.
