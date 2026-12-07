@@ -392,3 +392,56 @@ def test_sweep_requires_aws_region(tmp_path):
 @pytest.mark.parametrize("script", ["scripts/pod-inspector-up.sh", "scripts/pod-inspector-down.sh"])
 def test_scripts_pass_bash_syntax_check(script):
     assert subprocess.run(["bash", "-n", script], cwd=ROOT, capture_output=True, text=True).returncode == 0
+
+
+# ---------------------------------------------------------------- the deploy workflow
+
+WORKFLOW = ROOT / ".github" / "workflows" / "deploy.yaml"
+
+
+def _job_block(text: str, job: str) -> str:
+    lines = text.splitlines(keepends=True)
+    start = lines.index(f"  {job}:\n")
+    end = next((i for i in range(start + 1, len(lines))
+                if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[i])), len(lines))
+    return "".join(lines[start:end])
+
+
+def _step_names(block: str) -> list:
+    return re.findall(r"^      - name: (.+)$", block, re.MULTILINE)
+
+
+def _step_block(block: str, name: str) -> str:
+    start = block.index(f"      - name: {name}\n")
+    following = block.find("      - name: ", start + 1)
+    return block[start:following if following != -1 else len(block)]
+
+
+def test_deploy_step_is_immediately_after_aws_lb_controller():
+    block = _job_block(WORKFLOW.read_text(encoding="utf-8"), "deploy")
+    names = _step_names(block)
+    assert names.index("Deploy pod inspector") == names.index("Install AWS Load Balancer Controller") + 1
+    step = _step_block(block, "Deploy pod inspector")
+    for part in ("POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}", "DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}",
+                 "run: bash ./scripts/pod-inspector-up.sh"):
+        assert part in step, part
+    assert "if:" not in step
+
+
+def test_destroy_delete_step_is_immediately_after_litellm_delete():
+    block = _job_block(WORKFLOW.read_text(encoding="utf-8"), "destroy")
+    names = _step_names(block)
+    name = "Delete pod inspector (releases its load balancer)"
+    assert names.index(name) == names.index("Delete LiteLLM (releases its volume and load balancer)") + 1
+    assert 'run: bash ./scripts/pod-inspector-down.sh || echo "No pod inspector to delete."' in _step_block(block, name)
+    assert names.index(name) < names.index("Delete node groups (EKS refuses to delete a cluster that has them)")
+
+
+def test_sweep_step_is_immediately_after_litellm_sweep_and_always_runs():
+    block = _job_block(WORKFLOW.read_text(encoding="utf-8"), "destroy")
+    names = _step_names(block)
+    name = "Sweep orphaned pod inspector load balancer"
+    assert names.index(name) == names.index("Sweep orphaned LiteLLM UI load balancer") + 1
+    step = _step_block(block, name)
+    for part in ("if: always()", "SERVICE_NAME: pod-inspector/pod-inspector-public", "run: bash scripts/sweep-litellm-ui-lb.sh"):
+        assert part in step, part
