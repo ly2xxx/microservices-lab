@@ -4,7 +4,7 @@ Design: [`docs/pod-inspector.md`](../../docs/pod-inspector.md) · Base branch: `
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1: The pod log browser app | microservices-lab | | | | planned |
+| 1: The pod log browser app | microservices-lab | 024-pod-inspector-piece-1-pod-log | #179 | #184 | merged |
 | 2: Deploy and destroy with the cluster | microservices-lab | | | | planned |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
@@ -26,4 +26,12 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 1: open its `sdlc` issue with the design lines.
+Piece 2: open its `sdlc` issue with the design lines (including `#done`).
+
+## Deviations and follow-ups
+
+- Piece 1: routes are functions registered with `@route(path)` in `make_handler`; `tail` must be ASCII digits; the
+  page adds a Reload pods button and counts. After the Ollama review (#185): every HTTP method reaches `_handle`
+  (TRACE and others got 501 without the headers), upstream 402 keeps its status, `tail=00001` is accepted, and a
+  bad CA file gives 502 instead of an exception. Checked by hand in Chromium against a fake API (desktop and
+  phone). Not testable here: the real API's TLS and RBAC (piece 2).

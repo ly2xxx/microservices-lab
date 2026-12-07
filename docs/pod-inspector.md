@@ -68,7 +68,12 @@ Read from the code on 2026-12-07. Use these exactly.
 
 ## Done
 
-Empty.
+- Piece 1 (#184, review fixes #185): `pod-inspector/app.py` (`Settings`, `load_settings`, `KubeError`, `KubeClient`
+  with `get_json`/`get_text`, `summarize_pod`, `make_handler(client, settings, page)` with routes registered by
+  `@route(path)`, `main()`), `pod-inspector/index.html`, `pod-inspector/README.md`; tests in
+  `tests/test_pod_inspector_app.py` (75). The app is started with `python3 pod-inspector/app.py` (or `python -B
+  /app/app.py` in the pod) and reads `index.html` from beside `app.py`. Every method but GET is 405; upstream
+  400–404 keep their status. `GET /healthz` answers `ok` without a login (the probe path).
 
 ## Piece 1: The pod log browser app
 

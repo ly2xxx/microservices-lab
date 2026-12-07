@@ -77,11 +77,11 @@ class KubeClient:
         token = _read_file(self.token_file)
         if token:
             request.add_header("Authorization", f"Bearer {token}")
-        context = None
-        if self.api_url.startswith("https://"):
-            ca = self.ca_file if self.ca_file and os.path.isfile(self.ca_file) else None
-            context = ssl.create_default_context(cafile=ca)
         try:
+            context = None
+            if self.api_url.startswith("https://"):
+                ca = self.ca_file if self.ca_file and os.path.isfile(self.ca_file) else None
+                context = ssl.create_default_context(cafile=ca)  # a bad CA file is an OSError (ssl.SSLError)
             with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS, context=context) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
@@ -180,7 +180,7 @@ def make_handler(client, settings, page):
     def logs(handler, params):
         namespace, pod, container = (_name(params, key) for key in ("namespace", "pod", "container"))
         tail = params.get("tail", ["500"])[0]
-        if not (re.fullmatch(r"[0-9]{1,4}", tail) and 1 <= int(tail) <= 5000):
+        if not (tail.isascii() and tail.isdigit() and 1 <= int(tail) <= 5000):
             raise _BadRequest("tail must be a whole number from 1 to 5000")
         previous = params.get("previous", [None])[0]
         if previous not in (None, "1", "true"):
@@ -194,26 +194,11 @@ def make_handler(client, settings, page):
         server_version = "pod-inspector"
         sys_version = ""
 
-        def do_GET(self):
-            self._handle("GET")
-
-        def do_POST(self):
-            self._handle("POST")
-
-        def do_PUT(self):
-            self._handle("PUT")
-
-        def do_DELETE(self):
-            self._handle("DELETE")
-
-        def do_PATCH(self):
-            self._handle("PATCH")
-
-        def do_HEAD(self):
-            self._handle("HEAD")
-
-        def do_OPTIONS(self):
-            self._handle("OPTIONS")
+        def __getattr__(self, name):
+            # BaseHTTPRequestHandler looks up do_<METHOD>; every method goes through _handle (non-GET -> 405).
+            if name.startswith("do_"):
+                return lambda: self._handle(name[3:])
+            raise AttributeError(name)
 
         def _handle(self, method):
             parts = urllib.parse.urlsplit(self.path)
@@ -233,7 +218,7 @@ def make_handler(client, settings, page):
             except _BadRequest as exc:
                 self._send_json(400, {"error": str(exc)})
             except KubeError as exc:
-                self._send_json(exc.status if exc.status in (400, 401, 403, 404) else 502, {"error": exc.message})
+                self._send_json(exc.status if 400 <= exc.status <= 404 else 502, {"error": exc.message})
 
         def _authorized(self) -> bool:
             header = self.headers.get("Authorization", "")

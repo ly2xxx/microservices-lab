@@ -255,9 +255,11 @@ def test_token_never_appears_in_bodies_or_logs(client):
     assert sentinel not in stderr.getvalue()
 
 
-def test_non_get_returns_405(client):
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "OPTIONS", "TRACE", "PROPFIND"])
+def test_non_get_returns_405(client, method):
     with _run_app(client, _settings()) as url:
-        assert _get(url + "/healthz", method="POST")[0] == 405
+        status, headers, _ = _get(url + "/healthz", method=method)
+    assert status == 405 and headers["Cache-Control"] == "no-store"
 
 
 def test_unknown_path_returns_404_json(client):
@@ -340,6 +342,13 @@ def test_logs_tail_parameter(fake, client):
     assert "tailLines=2000" in fake.requests[0]["path"]
 
 
+def test_logs_tail_with_leading_zeros(fake, client):
+    fake.reply(body=b"", content_type="text/plain")
+    with _run_app(client, _settings()) as url:
+        assert _get(url + LOGS + "&tail=00001")[0] == 200
+    assert "tailLines=1&" in fake.requests[0]["path"]
+
+
 @pytest.mark.parametrize("value", ["1", "true"])
 def test_logs_previous_true(fake, client, value):
     fake.reply(body=b"", content_type="text/plain")
@@ -383,7 +392,8 @@ def test_logs_validation_previous(fake, client, previous):
     assert fake.requests == []
 
 
-@pytest.mark.parametrize("status,message", [(400, "bad"), (401, "unauthorized"), (403, "forbidden"), (404, "missing")])
+@pytest.mark.parametrize("status,message", [(400, "bad"), (401, "unauthorized"), (402, "pay"), (403, "forbidden"),
+                                            (404, "missing")])
 def test_upstream_400_401_403_404_are_preserved(fake, client, status, message):
     fake.reply(status, {"message": message})
     with _run_app(client, _settings()) as url:
@@ -474,3 +484,11 @@ def test_root_serves_the_real_index_html(client):
         status, headers, body = _get(url + "/")
     assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8"
     assert body.decode("utf-8") == page
+
+
+def test_unreadable_ca_file_returns_502(tmp_path):
+    ca = tmp_path / "ca.crt"
+    ca.write_text("not a certificate")
+    with _run_app(app.KubeClient("https://127.0.0.1:1", "", str(ca)), _settings()) as url:
+        status, _, body = _get(url + "/api/namespaces")
+    assert status == 502 and isinstance(json.loads(body)["error"], str)
