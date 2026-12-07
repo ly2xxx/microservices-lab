@@ -184,6 +184,12 @@ def test_rendered_manifest_service_is_load_balancer_on_port_80():
         assert part in doc
 
 
+def test_rendered_manifest_service_is_internet_facing():
+    # With the AWS Load Balancer Controller installed, a LoadBalancer Service without this annotation gets an
+    # internal NLB, and gco dev's "Wait for LoadBalancer endpoint" times out (gco dev run #15).
+    assert "service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing" in document("Service")
+
+
 def test_rendered_manifest_contains_no_github_string():
     assert "GITHUB_" not in render_gco_manifest()
 

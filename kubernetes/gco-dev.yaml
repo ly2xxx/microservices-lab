@@ -108,6 +108,10 @@ metadata:
   namespace: ${NAMESPACE}
   labels:
     app: gco
+  annotations:
+    # The AWS Load Balancer Controller handles new LoadBalancer Services as NLBs, which are internal
+    # unless told otherwise (no address the run or a browser can reach). Same as video-streaming's.
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
 spec:
   type: LoadBalancer
   selector:
