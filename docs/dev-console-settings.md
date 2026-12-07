@@ -72,6 +72,10 @@ Read from the code on 2026-12-07. Use these exactly.
   the gateway and DB tests run with `LITELLM_UI_ALLOWED_CIDRS=off`. Also fixed on the epic branch:
   `tests/test_aws_load_balancer_controller.py` (#167) and the SIGPIPE flake in `tests/test_gco_dev_llm.py` (#168);
   the whole Python suite passes (468).
+- Piece 2 (#174): `docs/settings.md` (five tables: GitHub secrets, GitHub variables, Terraform variables, Service
+  environment, gco dev instance settings) linked from README `## Prerequisites` and `docs/litellm-console.md`;
+  `tests/test_settings_doc.py` fails when a workflow, Terraform, `kubernetes/deploy.yaml` or `gco-dev-up.sh` reads
+  a name the page doesn't list.
 
 ## Piece 1: An open dev console, a closed production one
 
