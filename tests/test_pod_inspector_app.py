@@ -409,3 +409,68 @@ def test_logs_security_headers(fake, client):
     with _run_app(client, _settings()) as url:
         _, headers, _ = _get(url + LOGS)
     assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"
+
+
+# ---------------------------------------------------------------- the page and the README
+
+INDEX = ROOT / "pod-inspector" / "index.html"
+README = ROOT / "pod-inspector" / "README.md"
+
+
+def _index() -> str:
+    return INDEX.read_text(encoding="utf-8")
+
+
+def test_index_html_exists_and_references_three_api_routes():
+    text = _index()
+    assert all(route in text for route in ("/api/namespaces", "/api/pods", "/api/logs"))
+
+
+def test_namespace_select_uses_localstorage_and_default():
+    text = _index()
+    for part in ('id="namespace"', 'localStorage.getItem("pod-inspector.namespace")',
+                 'localStorage.setItem("pod-inspector.namespace"', '"default"'):
+        assert part in text, part
+
+
+def test_pods_table_columns_and_status_highlighting():
+    text = _index()
+    for part in ("Name", "Status", "Ready", "Restarts", "Age", "Node", "status-bad", "Running", "Succeeded"):
+        assert part in text, part
+
+
+def test_log_controls_present():
+    text = _index()
+    for part in ('id="container"', 'id="tail"', 'value="100"', 'value="500"', 'value="2000"', 'value="5000"',
+                 'id="previous"', 'id="refresh"', 'id="auto-refresh"', 'id="filter"', "Auto-refresh every 5 s", "5000"):
+        assert part in text, part
+
+
+def test_filter_hides_nonmatching_lines_and_errors_are_visible():
+    text = _index()
+    for part in ('id="filter"', 'id="error"', 'role="alert"', 'split("\\n")', "includes(filter"):
+        assert part in text, part
+    assert "alert(" not in text
+
+
+def test_index_html_has_no_external_cdn_and_phone_viewport():
+    text = _index()
+    assert '<meta name="viewport"' in text and "width=device-width" in text
+    for banned in ("<script src=", '<link rel="stylesheet"', "@import url(", "fonts.googleapis", "cdn."):
+        assert banned not in text, banned
+
+
+def test_readme_documents_purpose_run_settings_routes_and_read_only():
+    text = README.read_text(encoding="utf-8")
+    for part in ("read-only", "K8S_API_URL=http://127.0.0.1:8001 python3 pod-inspector/app.py", "PORT",
+                 "INSPECTOR_TOKEN", "K8S_API_URL", "K8S_TOKEN_FILE", "K8S_CA_FILE", "/healthz",
+                 "/api/namespaces", "/api/pods", "/api/logs"):
+        assert part in text, part
+
+
+def test_root_serves_the_real_index_html(client):
+    page = _index()
+    with _run_app(client, _settings(), page) as url:
+        status, headers, body = _get(url + "/")
+    assert status == 200 and headers["Content-Type"] == "text/html; charset=utf-8"
+    assert body.decode("utf-8") == page
