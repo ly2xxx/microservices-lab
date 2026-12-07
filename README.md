@@ -327,21 +327,46 @@ $0.03/hour while it exists.
 
 The LiteLLM gateway (namespace `llm`) has an admin console for its models, token usage and spend, and
 API keys. It keeps that data in Postgres on an encrypted EBS volume, so it survives restarts; destroying
-the cluster deletes it.
+the cluster deletes it. Every **Deploy** and `llm: litellm` **gco dev** run prints its address,
+`LiteLLM console: http://<host>/ui`, in the log and the job summary.
 
-**Open it from your network.** Set the repository variable `LITELLM_UI_ALLOWED_CIDRS` (Settings →
-Secrets and variables → Actions → Variables) to comma-separated IPv4 CIDRs, for example your office or
-home address as `203.0.113.7/32`. The next **Deploy** or `llm: litellm` **gco dev** run creates a
-Network Load Balancer open only to those addresses and prints `LiteLLM console: http://<host>/ui` in its
-log and job summary. Leave the variable empty and the next run removes the UI load balancer and its
-NetworkPolicy. `0.0.0.0/0` is refused. The load balancer costs roughly $0.03/hour while it exists.
+**Who can reach it** depends on two repository variables (Settings → Secrets and variables → Actions →
+Variables; a GitHub Environment can override both): `DEPLOY_PROFILE` (`dev` when unset, or `production`)
+and `LITELLM_UI_ALLOWED_CIDRS`.
+
+| `LITELLM_UI_ALLOWED_CIDRS` | `DEPLOY_PROFILE=dev` (default) | `DEPLOY_PROFILE=production` |
+| :-- | :-- | :-- |
+| not set or blank | open to any machine (`0.0.0.0/0`), with a warning | console removed |
+| `off` | console removed | console removed |
+| CIDR list, e.g. `203.0.113.7/32,198.51.100.0/24` | restricted to the list | restricted to the list |
+| `0.0.0.0/0`, alone or in a list | open to any machine, with a warning | refused: the run fails |
+
+So a dev cluster needs nothing set: open the URL from any machine. **Restrict** it with a CIDR list (a `/32`
+per person), or **remove** it with `off`. **Production fails closed**: with no CIDRs there is no console,
+and `0.0.0.0/0` stops the run with `LITELLM_UI_ALLOWED_CIDRS=0.0.0.0/0 is not allowed with DEPLOY_PROFILE=production`.
+Any other `/0`, a malformed CIDR, an empty list item, a leading-zero octet, an octet over 255, or another
+`DEPLOY_PROFILE` value also stops the run (exit 2) before anything is changed in the cluster.
+
+When the console is open, the run says so in an annotation:
+
+```text
+::warning title=LiteLLM console is public::The LiteLLM console is open to the internet (0.0.0.0/0, DEPLOY_PROFILE=dev) over plain HTTP. Set LITELLM_UI_ALLOWED_CIDRS to CIDRs to restrict it, or off to remove it.
+```
+
+and the job summary adds, under the console URL:
+
+```text
+⚠️ Open to the internet (0.0.0.0/0, dev profile): log in as admin with LITELLM_MASTER_KEY over plain HTTP.
+```
 
 **Log in** as `admin` with the master key (the `LITELLM_MASTER_KEY` repository secret). The console shows
 the models and their routing (`scorecard-vision`, `summary`), usage and spend per model and key, and the
 API keys; models added or edited there are stored in the database.
 
-The console is plain HTTP, so the master key crosses the network unencrypted: keep the allowed CIDRs
-tight (a `/32` per person) and remove them when you are done.
+The console is plain HTTP and serves the whole LiteLLM API, so the master key crosses the network
+unencrypted and anyone who has it can spend the Ollama credits: use a long random key, keep production
+restricted (tight CIDRs, a `/32` per person) or off, and use the port-forward below when in doubt. The
+load balancer costs roughly $0.03/hour while it exists.
 
 **Fallback without the load balancer:** with AWS credentials and `kubectl` on your machine,
 
@@ -351,3 +376,4 @@ kubectl port-forward -n llm svc/litellm 4000:4000
 ```
 
 then open `http://localhost:4000/ui`.
+
