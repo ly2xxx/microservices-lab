@@ -327,8 +327,8 @@ $0.03/hour while it exists.
 
 The LiteLLM gateway (namespace `llm`) has an admin console for its models, token usage and spend, and
 API keys. It keeps that data in Postgres on an encrypted EBS volume, so it survives restarts; destroying
-the cluster deletes it. Every **Deploy** and `llm: litellm` **gco dev** run prints its address,
-`LiteLLM console: http://<host>/ui`, in the log and the job summary.
+the cluster deletes it. When the console is on, every **Deploy** and `llm: litellm` **gco dev** run prints
+its address, `LiteLLM console: http://<host>/ui`, in the log and the job summary.
 
 **Who can reach it** depends on two repository variables (Settings → Secrets and variables → Actions →
 Variables; a GitHub Environment can override both): `DEPLOY_PROFILE` (`dev` when unset, or `production`)

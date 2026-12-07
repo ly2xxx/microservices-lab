@@ -4,7 +4,7 @@ Design: [`docs/dev-console-settings.md`](../../docs/dev-console-settings.md) · 
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1: An open dev console, a closed production one | microservices-lab | | | | planned |
+| 1: An open dev console, a closed production one | microservices-lab | 022-dev-console-piece-1-open-dev | #165 | #170 | merged |
 | 2: docs/settings.md lists every setting | microservices-lab | | | | planned |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
@@ -22,6 +22,10 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Start piece 1.
+Start piece 2.
 
 ## Deviations and follow-ups
+- Piece 1: a new no-secrets test in `tests/test_litellm_ui.py` (the existing one is in the gateway tests); fixed on
+  the epic branch: four failing LBC tests from main (#167) and the intermittent SIGPIPE 141 in
+  `tests/test_gco_dev_llm.py` (#168). README wording after review: the URL is printed when the console is on.
+  Not testable here: reaching the dev console from an outside machine through the real NLB.
