@@ -97,7 +97,7 @@ esac
 exit 0
 """
 CLEARED = ("LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "LITELLM_SCORECARD_MODEL", "LITELLM_SUMMARY_MODEL",
-           "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS", "DB_CONNECTED", "LITELLM_UI_ALLOWED_CIDRS")
+           "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS", "DB_CONNECTED", "LITELLM_UI_ALLOWED_CIDRS", "DEPLOY_PROFILE")
 PASSWORD = "a" * 48
 
 
@@ -115,7 +115,8 @@ def _fake_script_env(tmp_path: Path) -> tuple[dict[str, str], Path]:
     env = {k: v for k, v in os.environ.items() if k not in CLEARED}
     env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD_DIR=str(record),
                LITELLM_MASTER_KEY="-".join(("fake", "master")), LITELLM_OLLAMA_API_KEY="-".join(("fake", "ollama")),
-               EKS_CLUSTER_NAME="unit-test-cluster", DB_SECRET_EXISTS="0")
+               EKS_CLUSTER_NAME="unit-test-cluster", DB_SECRET_EXISTS="0",
+               LITELLM_UI_ALLOWED_CIDRS="off")  # the console has its own tests
     return env, record
 
 

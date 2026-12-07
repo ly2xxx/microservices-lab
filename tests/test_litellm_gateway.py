@@ -131,7 +131,7 @@ if [ "$1 $2" = "create secret" ] && printf '%s' "$*" | grep -qF -- "--dry-run=cl
 fi
 '''
 CLEARED = ("LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "LITELLM_SCORECARD_MODEL", "LITELLM_SUMMARY_MODEL",
-           "FAIL_ON", "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS", "LITELLM_UI_ALLOWED_CIDRS")
+           "FAIL_ON", "EKS_CLUSTER_NAME", "DB_SECRET_EXISTS", "LITELLM_UI_ALLOWED_CIDRS", "DEPLOY_PROFILE")
 KEYS = {"LITELLM_MASTER_KEY": "master-secret", "LITELLM_OLLAMA_API_KEY": "ollama-secret"}
 
 
@@ -142,7 +142,8 @@ def _run_litellm_up(tmp_path: Path, env: dict[str, str], fail_on: str | None = N
     (bin_dir / "kubectl").write_text(FAKE_KUBECTL)
     (bin_dir / "kubectl").chmod(0o755)
     full = {k: v for k, v in os.environ.items() if k not in CLEARED}
-    full.update({"EKS_CLUSTER_NAME": "test-cluster", "DB_SECRET_EXISTS": "0"})
+    # UI off: these tests pin the gateway's own call sequence (the console has tests/test_litellm_ui.py).
+    full.update({"EKS_CLUSTER_NAME": "test-cluster", "DB_SECRET_EXISTS": "0", "LITELLM_UI_ALLOWED_CIDRS": "off"})
     full.update(env, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD_DIR=str(record_dir))
     if fail_on:
         full["FAIL_ON"] = fail_on
