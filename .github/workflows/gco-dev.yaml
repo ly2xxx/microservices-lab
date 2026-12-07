@@ -127,6 +127,7 @@ jobs:
           LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
           LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}
+          DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
         run: bash ./scripts/litellm-up.sh
 
       # gco's scorecard approval keeps its checkpoints in this instance's own database in the gateway's
