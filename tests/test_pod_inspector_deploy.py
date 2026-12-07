@@ -6,7 +6,6 @@ import pathlib
 import re
 
 import pytest
-import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -45,8 +44,29 @@ def test_settings_doc_allows_pod_inspector_user():
 IMAGE = "python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e"
 
 
+def _text(name: str) -> str:
+    return (ROOT / "kubernetes" / name).read_text(encoding="utf-8")
+
+
 def _manifest(name: str) -> list:
-    return [d for d in yaml.safe_load_all((ROOT / "kubernetes" / name).read_text(encoding="utf-8")) if d]
+    yaml = pytest.importorskip("yaml")  # not installed in every environment; the text test below always runs
+    return [d for d in yaml.safe_load_all(_text(name)) if d]
+
+
+def test_manifests_as_text_read_only_rbac_pinned_image_and_internet_facing_nlb():
+    text = _text("pod-inspector.yaml")
+    verbs = re.findall(r"^\s*verbs:\s*(.+)$", text, re.MULTILINE)
+    assert verbs == ['["get", "list"]', '["get"]']
+    assert re.findall(r"^\s*resources:\s*(\[.+)$", text, re.MULTILINE) == ['["namespaces", "pods"]', '["pods/log"]']
+    for line in (f"image: {IMAGE}", 'command: ["python", "-B", "/app/app.py"]', 'pod-inspector/app-checksum: "__APP_CHECKSUM__"',
+                 "serviceAccountName: pod-inspector", "runAsNonRoot: true", "readOnlyRootFilesystem: true",
+                 "allowPrivilegeEscalation: false", "type: ClusterIP", "name: pod-inspector-app"):
+        assert line in text, line
+    public = _text("pod-inspector-public.yaml")
+    for line in ("name: pod-inspector-public", "namespace: pod-inspector", "type: LoadBalancer",
+                 "service.beta.kubernetes.io/aws-load-balancer-type: nlb",
+                 "service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing"):
+        assert line in public, line
 
 
 def _find(docs, kind, name=None) -> dict:
