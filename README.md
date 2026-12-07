@@ -47,6 +47,25 @@ microservices-lab/
 
 See [s3-storage/demo/README.md](s3-storage/demo/README.md) to simulate an S3 outage and watch the circuit breaker move through CLOSED, OPEN, and HALF_OPEN.
 
+## Pod inspector
+
+The pod inspector is a read-only web page for browsing the cluster's namespaces, pods (status, ready,
+restarts, age, node) and pod logs, current or previous, with a line filter and auto-refresh. It is the
+`pod-inspector/` module: see [pod-inspector/README.md](pod-inspector/README.md).
+
+Every **Deploy** run installs it (namespace `pod-inspector`, read-only RBAC) and **Destroy** removes it.
+With `DEPLOY_PROFILE` `dev` (the default) and `LITELLM_MASTER_KEY` set, the deploy workflow exposes it through an
+internet-facing NLB and prints the URL, `Pod inspector: http://<host>/`, in the log and the job summary, with a
+warning that it is public over plain HTTP. Log in with any user name and `LITELLM_MASTER_KEY` as the password.
+With `DEPLOY_PROFILE=production`, or without `LITELLM_MASTER_KEY`, there is no load balancer; reach it with:
+
+```bash
+kubectl port-forward -n pod-inspector svc/pod-inspector 8080:80   # then open http://127.0.0.1:8080/
+```
+
+To run it on your machine instead, start `kubectl proxy`, then
+`K8S_API_URL=http://127.0.0.1:8001 python3 pod-inspector/app.py` and open `http://127.0.0.1:8080/`.
+
 ## Prerequisites
 
 See the [settings reference](docs/settings.md) for every secret, variable and setting the lab uses: which are
