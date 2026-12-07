@@ -5,8 +5,20 @@
 # a short-lived pod. Never prints secrets.
 #
 # Required env: LITELLM_MASTER_KEY, LITELLM_OLLAMA_API_KEY, EKS_CLUSTER_NAME
-# Optional env: LITELLM_UI_ALLOWED_CIDRS (comma-separated IPv4 CIDRs; the admin UI load balancer is
-# applied for them, or deleted when empty)
+# Optional env: DEPLOY_PROFILE (dev or production; dev when unset or empty) and LITELLM_UI_ALLOWED_CIDRS,
+# which together decide who reaches the admin console (litellm-ui), before any kubectl call:
+#
+#   LITELLM_UI_ALLOWED_CIDRS          dev                               production
+#   not set or blank                  open to 0.0.0.0/0, with warning   removed (fails closed)
+#   off                               removed                           removed
+#   CIDR list (203.0.113.7/32,...)    restricted to the list            restricted to the list
+#   0.0.0.0/0 (alone or in a list)    open to 0.0.0.0/0, with warning   refused, exit 2
+#
+# Restrict the console with a comma-separated CIDR list, or remove it with off. When it is open the run
+# prints this warning (and a warning line under the console URL in the job summary):
+#   ::warning title=LiteLLM console is public::The LiteLLM console is open to the internet (0.0.0.0/0, DEPLOY_PROFILE=dev) over plain HTTP. Set LITELLM_UI_ALLOWED_CIDRS to CIDRs to restrict it, or off to remove it.
+# Production fails closed: no CIDRs means no console, and 0.0.0.0/0 is refused. Any other /0, a malformed
+# CIDR, an empty list item, a leading-zero octet, an octet over 255, or another DEPLOY_PROFILE exits 2.
 # Optional env: LITELLM_SCORECARD_MODEL, LITELLM_SUMMARY_MODEL
 # Model defaults: gemma4:31b-cloud
 #

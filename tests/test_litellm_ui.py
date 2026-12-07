@@ -342,27 +342,30 @@ def _step_block(block: str, name: str) -> str:
     return block.split(f"      - name: {name}\n", 1)[1].split("\n      - name:", 1)[0]
 
 
+PROFILE_LINE = "DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}"
+
+
 def test_deploy_workflow_passes_ui_cidrs():
     text = _workflow_text()
     step = _step_block(_job_block(text, "deploy"), "Deploy LiteLLM gateway")
-    assert CIDR_LINE in step and "scripts/litellm-up.sh" in step
-    # Every step that runs litellm-up.sh passes the variable, or that run would delete the UI.
+    assert CIDR_LINE in step and PROFILE_LINE in step and "scripts/litellm-up.sh" in step
+    # Every step that runs litellm-up.sh passes both, or that run would decide differently.
     for job in ("deploy", "destroy"):
         block = _job_block(text, job)
         for name in _step_names(block):
             if "litellm-up.sh" in _step_block(block, name):
-                assert CIDR_LINE in _step_block(block, name), name
+                assert CIDR_LINE in _step_block(block, name) and PROFILE_LINE in _step_block(block, name), name
 
 
 def test_gco_dev_workflow_passes_ui_cidrs():
     text = _workflow_text("gco-dev.yaml")
     step = _step_block(text, "Deploy LiteLLM gateway")
-    assert CIDR_LINE in step and "scripts/litellm-up.sh" in step
-    # Every step that runs litellm-up.sh passes the variable, or that run would delete the UI.
+    assert CIDR_LINE in step and PROFILE_LINE in step and "scripts/litellm-up.sh" in step
+    # Every step that runs litellm-up.sh passes both, or that run would decide differently.
     for name in _step_names(text):
         block = _step_block(text, name)
         if "litellm-up.sh" in block:
-            assert CIDR_LINE in block, name
+            assert CIDR_LINE in block and PROFILE_LINE in block, name
 
 
 def test_destroy_sweep_step_is_immediately_after_classic_elb_and_runs_script():
@@ -379,9 +382,28 @@ def test_sweep_script_passes_bash_syntax_check():
 
 # ---------------------------------------------------------------- the README
 
+def _operator_docs_parts():
+    return ("DEPLOY_PROFILE", "LITELLM_UI_ALLOWED_CIDRS", "0.0.0.0/0", "off", PUBLIC_WARNING, "production", "Restrict",
+            "remove", "fails closed")
+
+
+def test_script_header_documents_console_settings():
+    header = (REPO_ROOT / "scripts" / "litellm-up.sh").read_text().split("set -euo pipefail", 1)[0]
+    for part in _operator_docs_parts():
+        assert part in header, part
+
+
+def test_ui_manifest_header_documents_console_settings():
+    header = (REPO_ROOT / "kubernetes" / "litellm-ui.yaml").read_text().split("\n---", 1)[0]
+    for part in _operator_docs_parts():
+        assert part in header, part
+
+
 def test_readme_litellm_console_section_documents_operator_details():
     section = (REPO_ROOT / "README.md").read_text(encoding="utf-8").split("## LiteLLM console", 1)[1].split("\n## ", 1)[0]
-    for part in ("LITELLM_UI_ALLOWED_CIDRS", "http://<host>/ui", "admin", "LITELLM_MASTER_KEY", "models", "usage",
-                 "keys", "plain HTTP", "tight", "kubectl port-forward -n llm svc/litellm 4000:4000",
-                 "http://localhost:4000/ui", "empty", "0.0.0.0/0"):
+    for part in ("LITELLM_UI_ALLOWED_CIDRS", "DEPLOY_PROFILE", "http://<host>/ui", "admin", "LITELLM_MASTER_KEY",
+                 "models", "usage", "keys", "plain HTTP", "kubectl port-forward -n llm svc/litellm 4000:4000",
+                 "http://localhost:4000/ui", "not set or blank", "`off`", "CIDR list", "0.0.0.0/0", PUBLIC_WARNING,
+                 SUMMARY_WARNING, "Restrict", "remove", "fails closed",
+                 "LITELLM_UI_ALLOWED_CIDRS=0.0.0.0/0 is not allowed with DEPLOY_PROFILE=production"):
         assert part in section, part

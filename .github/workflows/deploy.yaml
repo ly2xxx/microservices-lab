@@ -313,6 +313,7 @@ jobs:
           LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
           LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}
+          DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
         run: |
           if [ -z "${LITELLM_MASTER_KEY:-}" ]; then
             echo "::notice::LITELLM_MASTER_KEY is empty; skipping LiteLLM gateway deployment."
