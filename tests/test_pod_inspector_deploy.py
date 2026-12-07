@@ -417,10 +417,13 @@ def _step_block(block: str, name: str) -> str:
     return block[start:following if following != -1 else len(block)]
 
 
-def test_deploy_step_is_immediately_after_aws_lb_controller():
+def test_deploy_step_follows_the_controller_and_litellm():
+    # After the AWS Load Balancer Controller (it makes the NLB); tests in test_aws_load_balancer_controller.py and
+    # test_litellm_gateway.py keep "Deploy LiteLLM gateway" directly after the controller, so this comes next.
     block = _job_block(WORKFLOW.read_text(encoding="utf-8"), "deploy")
     names = _step_names(block)
-    assert names.index("Deploy pod inspector") == names.index("Install AWS Load Balancer Controller") + 1
+    assert names.index("Deploy pod inspector") == names.index("Deploy LiteLLM gateway") + 1
+    assert names.index("Install AWS Load Balancer Controller") < names.index("Deploy pod inspector")
     step = _step_block(block, "Deploy pod inspector")
     for part in ("POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}", "DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}",
                  "run: bash ./scripts/pod-inspector-up.sh"):

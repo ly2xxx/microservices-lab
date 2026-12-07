@@ -305,15 +305,6 @@ jobs:
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
         run: bash ./scripts/aws-load-balancer-controller-up.sh
 
-      # The pod inspector (pod-inspector/README.md): a read-only page for pods and their logs. With
-      # DEPLOY_PROFILE dev and LITELLM_MASTER_KEY it gets a public NLB (login: any user + that key);
-      # otherwise it is reached with kubectl port-forward. See README "## Pod inspector".
-      - name: Deploy pod inspector
-        env:
-          POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
-          DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
-        run: bash ./scripts/pod-inspector-up.sh
-
       # Optional: without the LITELLM_MASTER_KEY repo secret there is no gateway, and gco dev
       # instances use Ollama directly.
       - name: Deploy LiteLLM gateway
@@ -329,6 +320,15 @@ jobs:
             exit 0
           fi
           bash ./scripts/litellm-up.sh
+
+      # The pod inspector (pod-inspector/README.md): a read-only page for pods and their logs. With
+      # DEPLOY_PROFILE dev and LITELLM_MASTER_KEY it gets a public NLB (login: any user + that key);
+      # otherwise it is reached with kubectl port-forward. See README "## Pod inspector".
+      - name: Deploy pod inspector
+        env:
+          POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
+          DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
+        run: bash ./scripts/pod-inspector-up.sh
 
       - name: Seed database fixture (idempotent)
         run: bash ./scripts/seed-db.sh
