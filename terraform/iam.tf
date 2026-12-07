@@ -157,7 +157,8 @@ resource "aws_eks_pod_identity_association" "ebs_csi" {
 # trust condition) is removed by scripts/sweep-legacy-lbc-iam.sh during destroy;
 # it must be gone before Terraform deletes the shared policy above.
 resource "aws_iam_role" "aws_load_balancer_controller" {
-  name = "${var.app_name}-aws-load-balancer-controller"
+  name        = "${var.app_name}-aws-load-balancer-controller"
+  description = "AWS Load Balancer Controller for ${var.app_name} (pod identity)"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
