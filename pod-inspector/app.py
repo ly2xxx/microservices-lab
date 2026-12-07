@@ -176,6 +176,20 @@ def make_handler(client, settings, page):
         summaries = sorted((summarize_pod(item) for item in data.get("items") or []), key=lambda p: p["name"])
         handler._send_json(200, {"pods": summaries})
 
+    @route("/api/logs")
+    def logs(handler, params):
+        namespace, pod, container = (_name(params, key) for key in ("namespace", "pod", "container"))
+        tail = params.get("tail", ["500"])[0]
+        if not (re.fullmatch(r"[0-9]{1,4}", tail) and 1 <= int(tail) <= 5000):
+            raise _BadRequest("tail must be a whole number from 1 to 5000")
+        previous = params.get("previous", [None])[0]
+        if previous not in (None, "1", "true"):
+            raise _BadRequest("previous must be 1 or true when given")
+        path = f"/api/v1/namespaces/{namespace}/pods/{pod}/log?container={container}&tailLines={int(tail)}&timestamps=true"
+        if previous:
+            path += "&previous=true"
+        handler._send(200, client.get_text(path).encode("utf-8"), "text/plain; charset=utf-8")
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "pod-inspector"
         sys_version = ""

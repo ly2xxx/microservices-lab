@@ -48,7 +48,7 @@ class _FakeKube:
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _FakeKubeHandler)
         self.server.fake = self
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True)
         self.thread.start()
 
     def reply(self, status=200, body=b"{}", content_type="application/json"):
@@ -178,7 +178,7 @@ def _settings(token=""):
 @contextlib.contextmanager
 def _run_app(client, settings, page="<html>PAGE-BODY</html>"):
     server = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(client, settings, page))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     try:
         yield f"http://127.0.0.1:{server.server_address[1]}"
@@ -317,3 +317,95 @@ def test_security_headers_on_error_responses(client):
     assert [a[0] for a in answers] == [401, 404, 405]
     for _, headers, _ in answers:
         assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"
+
+
+# ---------------------------------------------------------------- logs and upstream errors
+
+LOGS = "/api/logs?namespace=default&pod=web-1&container=app"
+
+
+def test_logs_default_tail_and_no_previous(fake, client):
+    fake.reply(body=b"line1\nline2\n", content_type="text/plain")
+    with _run_app(client, _settings()) as url:
+        status, headers, body = _get(url + LOGS)
+    assert fake.requests[0]["path"] == "/api/v1/namespaces/default/pods/web-1/log?container=app&tailLines=500&timestamps=true"
+    assert status == 200 and headers["Content-Type"] == "text/plain; charset=utf-8"
+    assert body == b"line1\nline2\n"
+
+
+def test_logs_tail_parameter(fake, client):
+    fake.reply(body=b"", content_type="text/plain")
+    with _run_app(client, _settings()) as url:
+        _get(url + LOGS + "&tail=2000")
+    assert "tailLines=2000" in fake.requests[0]["path"]
+
+
+@pytest.mark.parametrize("value", ["1", "true"])
+def test_logs_previous_true(fake, client, value):
+    fake.reply(body=b"", content_type="text/plain")
+    with _run_app(client, _settings()) as url:
+        _get(url + LOGS + "&previous=" + value)
+    assert fake.requests[0]["path"].endswith("&previous=true")
+
+
+def test_logs_empty_body(fake, client):
+    fake.reply(body=b"", content_type="text/plain")
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + LOGS)
+    assert status == 200 and body == b""
+
+
+@pytest.mark.parametrize("query", [
+    "pod=web-1&container=app", "namespace=Default&pod=web-1&container=app",
+    "namespace=default&container=app", "namespace=default&pod=web/1&container=app",
+    "namespace=default&pod=web-1", "namespace=default&pod=web-1&container=APP",
+])
+def test_logs_validation_missing_or_invalid_namespace_pod_container(fake, client, query):
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + "/api/logs?" + query)
+    assert status == 400 and isinstance(json.loads(body)["error"], str)
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("tail", ["0", "5001", "abc", "-1", "", "%C2%B2"])
+def test_logs_validation_tail(fake, client, tail):
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + LOGS + "&tail=" + tail)
+    assert status == 400 and isinstance(json.loads(body)["error"], str)
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("previous", ["", "yes", "0"])
+def test_logs_validation_previous(fake, client, previous):
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + LOGS + "&previous=" + previous)
+    assert status == 400 and isinstance(json.loads(body)["error"], str)
+    assert fake.requests == []
+
+
+@pytest.mark.parametrize("status,message", [(400, "bad"), (401, "unauthorized"), (403, "forbidden"), (404, "missing")])
+def test_upstream_400_401_403_404_are_preserved(fake, client, status, message):
+    fake.reply(status, {"message": message})
+    with _run_app(client, _settings()) as url:
+        answer = _get(url + LOGS)
+    assert answer[0] == status and json.loads(answer[2]) == {"error": message}
+
+
+def test_upstream_500_returns_502(fake, client):
+    fake.reply(500, {"message": "boom"})
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + "/api/pods?namespace=default")
+    assert status == 502 and json.loads(body) == {"error": "boom"}
+
+
+def test_unreachable_api_returns_502():
+    with _run_app(app.KubeClient(_unused_loopback_url(), "", ""), _settings()) as url:
+        status, _, body = _get(url + "/api/namespaces")
+    assert status == 502 and isinstance(json.loads(body)["error"], str)
+
+
+def test_logs_security_headers(fake, client):
+    fake.reply(body=b"x", content_type="text/plain")
+    with _run_app(client, _settings()) as url:
+        _, headers, _ = _get(url + LOGS)
+    assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"
