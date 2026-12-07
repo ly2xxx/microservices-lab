@@ -65,6 +65,14 @@ Read from the code on 2026-12-07. Use these exactly.
 
 ## Done
 
+- Piece 1 (#170): `scripts/litellm-up.sh` resolves the console from `DEPLOY_PROFILE` (`dev` default, `production`)
+  and `LITELLM_UI_ALLOWED_CIDRS` per the table (`parse_ui_cidrs`, `ui_is_public`, `UI_PUBLIC_WARNING`,
+  `UI_SUMMARY_WARNING`); both `Deploy LiteLLM gateway` steps pass `DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}`;
+  the script and manifest headers and README `## LiteLLM console` carry the table. Tests: `tests/test_litellm_ui.py`;
+  the gateway and DB tests run with `LITELLM_UI_ALLOWED_CIDRS=off`. Also fixed on the epic branch:
+  `tests/test_aws_load_balancer_controller.py` (#167) and the SIGPIPE flake in `tests/test_gco_dev_llm.py` (#168);
+  the whole Python suite passes (468).
+
 ## Piece 1: An open dev console, a closed production one
 
 Any machine reaches a dev deployment's console at `http://<host>/ui` with nothing to configure.
