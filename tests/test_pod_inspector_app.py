@@ -2,11 +2,16 @@
 
 The app and a fake Kubernetes API both run on 127.0.0.1 ephemeral ports: no cluster, no other network.
 """
+import base64
+import contextlib
 import importlib.util
+import io
 import json
 import socket
 import sys
 import threading
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -162,3 +167,153 @@ def test_kube_client_unreachable_api_raises_502():
     with pytest.raises(app.KubeError) as caught:
         app.KubeClient(_unused_loopback_url(), "", "").get_json("/api/v1/namespaces")
     assert caught.value.status == 502
+
+
+# ---------------------------------------------------------------- the web server
+
+def _settings(token=""):
+    return app.Settings(port=0, token=token, api_url="", token_file="", ca_file="")
+
+
+@contextlib.contextmanager
+def _run_app(client, settings, page="<html>PAGE-BODY</html>"):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(client, settings, page))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+def _get(url, method="GET", auth=None):
+    """(status, headers, body) for any status, so 4xx/5xx answers can be checked like 200s."""
+    request = urllib.request.Request(url, method=method)
+    if auth is not None:
+        request.add_header("Authorization", "Basic " + base64.b64encode(auth.encode()).decode())
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers, exc.read()
+
+
+@pytest.fixture
+def client(fake):
+    return app.KubeClient(fake.url, "", "")
+
+
+def test_root_serves_page_with_html_content_type_and_security_headers(client):
+    with _run_app(client, _settings()) as url:
+        status, headers, body = _get(url + "/")
+    assert status == 200 and body == b"<html>PAGE-BODY</html>"
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"
+
+
+def test_healthz_is_open_when_token_set(client):
+    with _run_app(client, _settings("secret")) as url:
+        assert _get(url + "/healthz")[::2] == (200, b"ok")
+
+
+def test_no_login_required_when_token_empty(fake, client):
+    fake.reply(body={"items": []})
+    with _run_app(client, _settings()) as url:
+        assert _get(url + "/api/namespaces")[0] == 200
+
+
+@pytest.mark.parametrize("path", ["/", "/api/namespaces", "/api/pods?namespace=default", "/unknown"])
+def test_every_other_route_requires_basic_auth_when_token_set(fake, client, path):
+    with _run_app(client, _settings("secret")) as url:
+        status, headers, body = _get(url + path)
+    assert status == 401 and json.loads(body) == {"error": "login required"}
+    assert headers["WWW-Authenticate"] == 'Basic realm="pod-inspector"'
+    assert fake.requests == []
+
+
+def test_correct_basic_auth_any_username_is_accepted(client):
+    with _run_app(client, _settings("secret")) as url:
+        assert _get(url + "/", auth="alice:secret")[0] == 200
+        assert _get(url + "/", auth="admin:secret")[0] == 200
+
+
+def test_wrong_password_returns_401_with_www_authenticate(client):
+    with _run_app(client, _settings("secret")) as url:
+        status, headers, body = _get(url + "/", auth="alice:wrong")
+    assert status == 401 and json.loads(body) == {"error": "login required"}
+    assert headers["WWW-Authenticate"] == 'Basic realm="pod-inspector"'
+
+
+def test_token_never_appears_in_bodies_or_logs(client):
+    sentinel = "TOKEN_SENTINEL_7f3a"
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr), _run_app(client, _settings(sentinel)) as url:
+        bodies = [_get(url + "/")[2], _get(url + "/", auth=f"me:{sentinel}")[2]]
+    assert all(sentinel.encode() not in body for body in bodies)
+    assert sentinel not in stderr.getvalue()
+
+
+def test_non_get_returns_405(client):
+    with _run_app(client, _settings()) as url:
+        assert _get(url + "/healthz", method="POST")[0] == 405
+
+
+def test_unknown_path_returns_404_json(client):
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + "/nope")
+    assert status == 404 and json.loads(body) == {"error": "not found"}
+
+
+def test_namespaces_sorted_and_empty(fake, client):
+    fake.reply(body={"items": [{"metadata": {"name": "zeta"}}, {"metadata": {"name": "alpha"}}]})
+    fake.reply(body={"items": []})
+    with _run_app(client, _settings()) as url:
+        first, second = _get(url + "/api/namespaces"), _get(url + "/api/namespaces")
+    assert fake.requests[0]["path"] == "/api/v1/namespaces"
+    assert first[0] == 200 and json.loads(first[2]) == {"namespaces": ["alpha", "zeta"]}
+    assert json.loads(second[2]) == {"namespaces": []}
+
+
+@pytest.mark.parametrize("query", ["", "?namespace=Default", "?namespace=default/evil", "?namespace="])
+def test_pods_validation_missing_or_invalid_namespace_makes_no_upstream_call(fake, client, query):
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + "/api/pods" + query)
+    assert status == 400 and isinstance(json.loads(body)["error"], str)
+    assert fake.requests == []
+
+
+def test_pods_returns_summaries_sorted_by_name(fake, client):
+    fake.reply(body={"items": [_pod("web-2"), _pod("web-1")]})
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + "/api/pods?namespace=default")
+    assert fake.requests[0]["path"] == "/api/v1/namespaces/default/pods"
+    pods = json.loads(body)["pods"]
+    assert status == 200 and [p["name"] for p in pods] == ["web-1", "web-2"]
+    assert pods[0] == {"name": "web-1", "status": "Running", "ready": "0/1", "restarts": 0, "node": "node-a",
+                       "created": "2026-01-02T03:04:05Z", "containers": ["app"]}
+
+
+def test_pods_empty(fake, client):
+    fake.reply(body={"items": []})
+    with _run_app(client, _settings()) as url:
+        assert json.loads(_get(url + "/api/pods?namespace=default")[2]) == {"pods": []}
+
+
+def test_access_log_omits_query_and_shows_method_path_status(fake, client):
+    fake.reply(body={"items": []})
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr), _run_app(client, _settings()) as url:
+        _get(url + "/api/pods?namespace=default&extra=1")
+    log = stderr.getvalue()
+    assert "GET /api/pods 200" in log
+    assert "namespace=default" not in log and "extra=1" not in log
+
+
+def test_security_headers_on_error_responses(client):
+    with _run_app(client, _settings("secret")) as url:
+        answers = [_get(url + "/"), _get(url + "/nope", auth="a:secret"), _get(url + "/", method="POST", auth="a:secret")]
+    assert [a[0] for a in answers] == [401, 404, 405]
+    for _, headers, _ in answers:
+        assert headers["Cache-Control"] == "no-store" and headers["X-Content-Type-Options"] == "nosniff"

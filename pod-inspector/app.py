@@ -12,14 +12,19 @@ import base64
 import hmac
 import json
 import os
+import re
 import ssl
+import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dataclasses import dataclass
 from pathlib import Path
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 TIMEOUT_SECONDS = 15
+_NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")  # Kubernetes object and namespace names
 
 
 # ---------------------------------------------------------------- settings
@@ -126,3 +131,139 @@ def summarize_pod(pod) -> dict:
         "created": metadata.get("creationTimestamp") or "",
         "containers": containers,
     }
+
+
+# ---------------------------------------------------------------- the web server
+
+class _BadRequest(Exception):
+    pass
+
+
+def _name(params, key) -> str:
+    value = params.get(key, [None])[0]
+    if value is None or not _NAME_RE.fullmatch(value):
+        raise _BadRequest(f"{key} is missing or not a valid Kubernetes name")
+    return value
+
+
+def make_handler(client, settings, page):
+    routes = {}
+
+    def route(path):
+        def register(func):
+            routes[path] = func
+            return func
+        return register
+
+    @route("/healthz")
+    def healthz(handler, params):
+        handler._send(200, b"ok", "text/plain; charset=utf-8")
+
+    @route("/")
+    def index(handler, params):
+        handler._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+    @route("/api/namespaces")
+    def namespaces(handler, params):
+        data = client.get_json("/api/v1/namespaces")
+        names = sorted((item.get("metadata") or {}).get("name", "") for item in data.get("items") or [])
+        handler._send_json(200, {"namespaces": names})
+
+    @route("/api/pods")
+    def pods(handler, params):
+        namespace = _name(params, "namespace")
+        data = client.get_json(f"/api/v1/namespaces/{namespace}/pods")
+        summaries = sorted((summarize_pod(item) for item in data.get("items") or []), key=lambda p: p["name"])
+        handler._send_json(200, {"pods": summaries})
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "pod-inspector"
+        sys_version = ""
+
+        def do_GET(self):
+            self._handle("GET")
+
+        def do_POST(self):
+            self._handle("POST")
+
+        def do_PUT(self):
+            self._handle("PUT")
+
+        def do_DELETE(self):
+            self._handle("DELETE")
+
+        def do_PATCH(self):
+            self._handle("PATCH")
+
+        def do_HEAD(self):
+            self._handle("HEAD")
+
+        def do_OPTIONS(self):
+            self._handle("OPTIONS")
+
+        def _handle(self, method):
+            parts = urllib.parse.urlsplit(self.path)
+            if parts.path != "/healthz" and settings.token and not self._authorized():
+                self._send_json(401, {"error": "login required"},
+                                {"WWW-Authenticate": 'Basic realm="pod-inspector"'})
+                return
+            if method != "GET":
+                self._send_json(405, {"error": "method not allowed"})
+                return
+            func = routes.get(parts.path)
+            if func is None:
+                self._send_json(404, {"error": "not found"})
+                return
+            try:
+                func(self, urllib.parse.parse_qs(parts.query, keep_blank_values=True))
+            except _BadRequest as exc:
+                self._send_json(400, {"error": str(exc)})
+            except KubeError as exc:
+                self._send_json(exc.status if exc.status in (400, 401, 403, 404) else 502, {"error": exc.message})
+
+        def _authorized(self) -> bool:
+            header = self.headers.get("Authorization", "")
+            if not header.startswith("Basic "):
+                return False
+            try:
+                decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                return False
+            _, sep, password = decoded.partition(":")
+            return bool(sep) and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8"))
+
+        def _send(self, status: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None):
+            self._last_status = status
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            for key, value in (extra_headers or {}).items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def _send_json(self, status: int, obj, extra_headers: dict[str, str] | None = None):
+            self._send(status, json.dumps(obj).encode("utf-8"), "application/json", extra_headers)
+
+        def log_message(self, format, *args):
+            # One line per request (send_response logs through here): method, path without the query, status.
+            path = urllib.parse.urlsplit(getattr(self, "path", "")).path
+            sys.stderr.write(f"{getattr(self, 'command', '-')} {path} {getattr(self, '_last_status', '-')}\n")
+
+    return Handler
+
+
+def main() -> None:
+    settings = load_settings(os.environ)
+    page = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
+    client = KubeClient(settings.api_url, settings.token_file, settings.ca_file)
+    server = ThreadingHTTPServer(("0.0.0.0", settings.port), make_handler(client, settings, page))
+    print(f"pod-inspector listening on port {settings.port}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
