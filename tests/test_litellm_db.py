@@ -69,7 +69,10 @@ def test_database_service_and_networkpolicy():
     ingress = policy[policy.index("ingress:"):]
     assert ingress.count("- from:") == 1 and ingress.count("podSelector:") == 1
     assert re.search(r"podSelector:\n\s+matchLabels:\n\s+app: litellm\n", ingress)
-    assert "namespaceSelector" not in ingress and "ipBlock" not in ingress
+    # gco dev instances reach their own checkpoint database (scorecard approval, scripts/gco-dev-db.sh).
+    assert ingress.count("namespaceSelector:") == 1
+    assert re.search(r"namespaceSelector:\n\s+matchLabels:\n\s+app\.kubernetes\.io/part-of: gco-dev\n", ingress)
+    assert "ipBlock" not in ingress
     assert re.search(r"- protocol: TCP\n\s+port: 5432", ingress)
 
 

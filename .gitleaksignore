@@ -2,3 +2,6 @@
 # scripts/litellm-up.sh never prints its keys ("master-unique-123", "ollama-unique-456").
 d2c479eec23c800cdce83a86e6d5090eee8944aa:tests/test_litellm_gateway.py:generic-api-key:179
 aeded5ea35be0e77e65a720b9db7e14c5041f7ee:tests/test_litellm_gateway.py:generic-api-key:180
+# False positive: the made-up password tests/test_gco_dev_checkpoint_db.py hands its fake openssl
+# ("0123456789abcdef" * 3), to check scripts/gco-dev-db.sh prints only the URL.
+c8251b5a0d624707c8a87edb18c7f5b62d21004c:tests/test_gco_dev_checkpoint_db.py:generic-api-key:14

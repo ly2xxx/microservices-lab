@@ -283,7 +283,7 @@ def test_secrets_expressions_are_only_in_env_blocks():
     # Which secrets the workflow may read, by name, rather than how many lines mention them.
     assert set(re.findall(r"secrets\.([A-Z0-9_]+)", text)) <= {
         "AWS_REGION", "EKS_CLUSTER_NAME", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
-        "GCO_DEV_ADMIN_TOKEN", "GCO_OLLAMA_API_KEY", "LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY",
+        "GCO_DEV_ADMIN_TOKEN", "GCO_OLLAMA_API_KEY", "LITELLM_MASTER_KEY", "LITELLM_OLLAMA_API_KEY", "GCO_LEAGUE_UPLOAD_CODE",
     }
 
 
