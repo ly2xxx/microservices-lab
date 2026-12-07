@@ -321,6 +321,15 @@ jobs:
           fi
           bash ./scripts/litellm-up.sh
 
+      # The pod inspector (pod-inspector/README.md): a read-only page for pods and their logs. With
+      # DEPLOY_PROFILE dev and LITELLM_MASTER_KEY it gets a public NLB (login: any user + that key);
+      # otherwise it is reached with kubectl port-forward. See README "## Pod inspector".
+      - name: Deploy pod inspector
+        env:
+          POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
+          DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
+        run: bash ./scripts/pod-inspector-up.sh
+
       - name: Seed database fixture (idempotent)
         run: bash ./scripts/seed-db.sh
 
@@ -401,6 +410,10 @@ jobs:
       - name: Delete LiteLLM (releases its volume and load balancer)
         run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."
 
+      # Deleting the namespace waits until the AWS Load Balancer Controller has removed the public NLB.
+      - name: Delete pod inspector (releases its load balancer)
+        run: bash ./scripts/pod-inspector-down.sh || echo "No pod inspector to delete."
+
       - name: Sweep orphaned Kubernetes Classic ELBs
         if: always()
         run: |
@@ -446,6 +459,12 @@ jobs:
       # The admin UI's NLB, if deleting the llm namespace did not remove it.
       - name: Sweep orphaned LiteLLM UI load balancer
         if: always()
+        run: bash scripts/sweep-litellm-ui-lb.sh
+
+      - name: Sweep orphaned pod inspector load balancer
+        if: always()
+        env:
+          SERVICE_NAME: pod-inspector/pod-inspector-public
         run: bash scripts/sweep-litellm-ui-lb.sh
 
       - name: Delete node groups (EKS refuses to delete a cluster that has them)
