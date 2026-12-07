@@ -2,8 +2,13 @@
 
 Offline: manifests, docs and workflows are read as text; scripts run with fake kubectl and aws on PATH.
 """
+import base64
+import json
+import os
 import pathlib
 import re
+import subprocess
+import sys
 
 import pytest
 
@@ -142,3 +147,248 @@ def test_pod_inspector_public_service_manifest():
     annotations = service["metadata"]["annotations"]
     assert annotations["service.beta.kubernetes.io/aws-load-balancer-type"] == "nlb"
     assert annotations["service.beta.kubernetes.io/aws-load-balancer-scheme"] == "internet-facing"
+
+
+# ---------------------------------------------------------------- the up and down scripts
+
+FAKE_KUBECTL = r"""#!/usr/bin/env bash
+n=$(find "$RECORD" -maxdepth 1 -name '*.args' -type f | wc -l)
+printf '%s\n' "$@" > "$RECORD/$n.args"
+for arg in "$@"; do
+  if [ "$arg" = "-" ]; then cat > "$RECORD/$n.stdin"; fi
+done
+case "$*" in
+  "get service pod-inspector-public"*) printf '%s' "$FAKE_HOSTNAME" ;;
+esac
+exit 0
+"""
+TOKEN = "SENTINEL-TOKEN-123"
+PORT_FORWARD = "Pod inspector: kubectl port-forward -n pod-inspector svc/pod-inspector 8080:80"
+
+
+def _write_executable(path: pathlib.Path, text: str) -> None:
+    path.write_text(text)
+    path.chmod(0o755)
+
+
+def _fake_env(tmp_path, overrides, hostname="inspector.example"):
+    bin_dir, record = tmp_path / "bin", tmp_path / "record"
+    bin_dir.mkdir(exist_ok=True)
+    record.mkdir(exist_ok=True)
+    _write_executable(bin_dir / "kubectl", FAKE_KUBECTL)
+    _write_executable(bin_dir / "sleep", "#!/usr/bin/env bash\nexit 0\n")
+    env = {k: v for k, v in os.environ.items() if k not in ("DEPLOY_PROFILE", "POD_INSPECTOR_TOKEN", "GITHUB_STEP_SUMMARY")}
+    env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD=str(record), FAKE_HOSTNAME=hostname)
+    env.update(overrides)
+    return env, record
+
+
+def _run_up(tmp_path, overrides, hostname="inspector.example"):
+    env, record = _fake_env(tmp_path, overrides, hostname)
+    proc = subprocess.run(["bash", "scripts/pod-inspector-up.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+                          timeout=60)
+    return proc, record
+
+
+def _calls(record) -> list:
+    calls = []
+    for path in sorted(record.glob("*.args"), key=lambda p: int(p.stem)):
+        stdin = record / f"{path.stem}.stdin"
+        calls.append({"args": path.read_text().splitlines(), "stdin": stdin.read_text() if stdin.exists() else ""})
+    return calls
+
+
+def test_up_invalid_profile_exits_2_without_kubectl(tmp_path):
+    proc, record = _run_up(tmp_path, {"DEPLOY_PROFILE": "staging", "POD_INSPECTOR_TOKEN": "x"})
+    assert proc.returncode == 2 and "DEPLOY_PROFILE" in proc.stderr
+    assert _calls(record) == []
+
+
+def test_up_empty_profile_with_token_applies_public_service(tmp_path):
+    proc, record = _run_up(tmp_path, {"POD_INSPECTOR_TOKEN": "tok"})
+    assert proc.returncode == 0, proc.stderr
+    assert any(c["args"][:2] == ["apply", "-f"] and "pod-inspector-public" in c["args"][2] for c in _calls(record))
+
+
+def _order(calls) -> list:
+    steps = []
+    for call in calls:
+        args, stdin = call["args"], call["stdin"]
+        if args[:2] == ["rollout", "status"]:
+            steps.append("rollout")
+        elif "pod-inspector-public" in " ".join(args):
+            if "public" not in steps:
+                steps.append("public")
+        elif "kind: Deployment" in stdin:
+            steps.append("manifest")
+        elif "kind: ConfigMap" in stdin:
+            steps.append("configmap-secret")
+        elif "kind: Namespace" in stdin:
+            steps.append("namespace")
+    return steps
+
+
+def test_up_dev_with_token_applies_in_order(tmp_path):
+    proc, record = _run_up(tmp_path, {"DEPLOY_PROFILE": "dev", "POD_INSPECTOR_TOKEN": "tok"})
+    assert proc.returncode == 0, proc.stderr
+    assert _order(_calls(record)) == ["namespace", "configmap-secret", "manifest", "rollout", "public"]
+    assert ["rollout", "status", "deployment/pod-inspector", "-n", "pod-inspector", "--timeout=180s"] in [
+        c["args"] for c in _calls(record)]
+
+
+def test_up_dev_with_token_prints_url_and_warning(tmp_path):
+    proc, _ = _run_up(tmp_path, {"DEPLOY_PROFILE": "dev", "POD_INSPECTOR_TOKEN": "tok"})
+    lines = proc.stdout.splitlines()
+    assert "Pod inspector: http://inspector.example/ (log in with any user name and LITELLM_MASTER_KEY)" in lines
+    assert any(line.startswith("::warning title=Pod inspector is public::") for line in lines)
+
+
+def test_up_dev_with_token_appends_url_to_step_summary(tmp_path):
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    _run_up(tmp_path, {"DEPLOY_PROFILE": "dev", "POD_INSPECTOR_TOKEN": "tok", "GITHUB_STEP_SUMMARY": str(summary)})
+    assert "Pod inspector: http://inspector.example/ (log in with any user name and LITELLM_MASTER_KEY)" in summary.read_text()
+
+
+def test_up_times_out_without_hostname(tmp_path):
+    proc, _ = _run_up(tmp_path, {"POD_INSPECTOR_TOKEN": "tok"}, hostname="")
+    assert proc.returncode == 1 and "Timed out" in proc.stderr
+
+
+def _deleted_public_service(calls) -> bool:
+    return any(c["args"][:2] == ["delete", "service"] and "pod-inspector-public" in c["args"]
+               and "--ignore-not-found" in c["args"] for c in calls)
+
+
+def test_up_production_with_token_prints_port_forward_with_reason(tmp_path):
+    proc, record = _run_up(tmp_path, {"DEPLOY_PROFILE": "production", "POD_INSPECTOR_TOKEN": "tok"})
+    assert proc.returncode == 0, proc.stderr
+    assert _deleted_public_service(_calls(record))
+    assert PORT_FORWARD in proc.stdout and "production" in proc.stdout
+
+
+def test_up_dev_without_token_prints_port_forward_with_reason(tmp_path):
+    proc, record = _run_up(tmp_path, {"DEPLOY_PROFILE": "dev"})
+    assert proc.returncode == 0, proc.stderr
+    assert _deleted_public_service(_calls(record))
+    assert PORT_FORWARD in proc.stdout and "no token is set" in proc.stdout
+
+
+@pytest.mark.parametrize("overrides", [{"DEPLOY_PROFILE": "production", "POD_INSPECTOR_TOKEN": "tok"},
+                                       {"DEPLOY_PROFILE": "dev"}])
+def test_up_production_and_no_token_do_not_apply_public_service_or_read_hostname(tmp_path, overrides):
+    proc, record = _run_up(tmp_path, overrides)
+    assert proc.returncode == 0, proc.stderr
+    for call in _calls(record):
+        assert not (call["args"][:2] == ["apply", "-f"] and "pod-inspector-public" in call["args"][2])
+        assert call["args"][:3] != ["get", "service", "pod-inspector-public"]
+    assert "::warning" not in proc.stdout
+
+
+@pytest.mark.parametrize("overrides", [{"DEPLOY_PROFILE": "dev"}, {"DEPLOY_PROFILE": "production"}, {}])
+def test_up_never_leaks_token_in_args_stdout_stderr_or_summary(tmp_path, overrides):
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    proc, record = _run_up(tmp_path, {**overrides, "POD_INSPECTOR_TOKEN": TOKEN, "GITHUB_STEP_SUMMARY": str(summary)})
+    assert proc.returncode == 0, proc.stderr
+    assert TOKEN not in proc.stdout and TOKEN not in proc.stderr and TOKEN not in summary.read_text()
+    for call in _calls(record):
+        assert TOKEN not in " ".join(call["args"])
+    # It reaches the cluster only as the Secret's base64 value, through stdin.
+    encoded = base64.b64encode(TOKEN.encode()).decode()
+    assert any(f'token: "{encoded}"' in c["stdin"] for c in _calls(record))
+
+
+def test_up_renders_app_checksum_into_manifest(tmp_path):
+    _, record = _run_up(tmp_path, {"DEPLOY_PROFILE": "dev", "POD_INSPECTOR_TOKEN": "tok"})
+    [manifest] = [c["stdin"] for c in _calls(record) if "kind: Deployment" in c["stdin"]]
+    assert "__APP_CHECKSUM__" not in manifest
+    assert re.search(r"pod-inspector/app-checksum:\s*\"?([0-9a-f]{64})\b", manifest)
+
+
+def test_up_configmap_holds_the_code_exactly(tmp_path):
+    yaml = pytest.importorskip("yaml")
+    _, record = _run_up(tmp_path, {"DEPLOY_PROFILE": "dev", "POD_INSPECTOR_TOKEN": "tok"})
+    [stdin] = [c["stdin"] for c in _calls(record) if "kind: ConfigMap" in c["stdin"]]
+    configmap, secret = list(yaml.safe_load_all(stdin))
+    for name in ("app.py", "index.html"):
+        assert configmap["data"][name] == (ROOT / "pod-inspector" / name).read_text(encoding="utf-8"), name
+    assert (secret["kind"], secret["metadata"]["name"], base64.b64decode(secret["data"]["token"])) == (
+        "Secret", "pod-inspector", b"tok")
+
+
+def test_down_deletes_namespace_and_cluster_scoped_rbac_in_order(tmp_path):
+    env, record = _fake_env(tmp_path, {})
+    proc = subprocess.run(["bash", "scripts/pod-inspector-down.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+                          timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert [c["args"] for c in _calls(record)] == [
+        ["delete", "namespace", "pod-inspector", "--ignore-not-found", "--wait=true", "--timeout=300s"],
+        ["delete", "clusterrole", "pod-inspector", "--ignore-not-found"],
+        ["delete", "clusterrolebinding", "pod-inspector", "--ignore-not-found"],
+    ]
+
+
+# ---------------------------------------------------------------- the NLB sweep with SERVICE_NAME
+
+FAKE_AWS = r"""#!PYTHON
+import json, sys
+state = json.load(open(sys.argv[0] + ".json"))
+args = sys.argv[1:]
+if args[:2] == ["elbv2", "describe-load-balancers"]:
+    print(json.dumps({"LoadBalancers": [{"LoadBalancerArn": a, "Type": "network"} for a in state["arns"]]}))
+elif args[:2] == ["elbv2", "describe-tags"]:
+    arn = args[args.index("--resource-arns") + 1]
+    print(json.dumps({"TagDescriptions": [{"ResourceArn": arn, "Tags": state["tags"].get(arn, [])}]}))
+elif args[:2] == ["elbv2", "delete-load-balancer"]:
+    with open(sys.argv[0] + ".deletes", "a") as out:
+        out.write(args[args.index("--load-balancer-arn") + 1] + "\n")
+"""
+
+
+def _setup_fake_aws(tmp_path, tags_by_arn):
+    bin_dir = tmp_path / "aws-bin"
+    bin_dir.mkdir()
+    shim = bin_dir / "aws"
+    _write_executable(shim, FAKE_AWS.replace("PYTHON", sys.executable, 1))
+    state = {"arns": list(tags_by_arn),
+             "tags": {arn: [{"Key": "kubernetes.io/service-name", "Value": v}] for arn, v in tags_by_arn.items()}}
+    pathlib.Path(f"{shim}.json").write_text(json.dumps(state))
+    deletes = pathlib.Path(f"{shim}.deletes")
+    deletes.write_text("")
+    env = {k: v for k, v in os.environ.items() if k not in ("AWS_REGION", "SERVICE_NAME")}
+    env["PATH"] = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    return env, deletes
+
+
+def _sweep(env):
+    return subprocess.run(["bash", "scripts/sweep-litellm-ui-lb.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+                          timeout=60)
+
+
+SWEEP_TAGS = {"arn:pi": "pod-inspector/pod-inspector-public", "arn:ui": "llm/litellm-ui"}
+
+
+def test_sweep_deletes_only_service_name_nlb(tmp_path):
+    env, deletes = _setup_fake_aws(tmp_path, SWEEP_TAGS)
+    proc = _sweep({**env, "AWS_REGION": "eu-west-1", "SERVICE_NAME": "pod-inspector/pod-inspector-public"})
+    assert proc.returncode == 0, proc.stderr
+    assert deletes.read_text().split() == ["arn:pi"]
+
+
+def test_sweep_defaults_to_litellm_ui(tmp_path):
+    env, deletes = _setup_fake_aws(tmp_path, SWEEP_TAGS)
+    proc = _sweep({**env, "AWS_REGION": "eu-west-1"})
+    assert proc.returncode == 0, proc.stderr
+    assert deletes.read_text().split() == ["arn:ui"]
+
+
+def test_sweep_requires_aws_region(tmp_path):
+    env, deletes = _setup_fake_aws(tmp_path, SWEEP_TAGS)
+    assert _sweep(env).returncode == 2
+    assert deletes.read_text() == ""
+
+
+@pytest.mark.parametrize("script", ["scripts/pod-inspector-up.sh", "scripts/pod-inspector-down.sh"])
+def test_scripts_pass_bash_syntax_check(script):
+    assert subprocess.run(["bash", "-n", script], cwd=ROOT, capture_output=True, text=True).returncode == 0
