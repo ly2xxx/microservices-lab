@@ -5,8 +5,20 @@
 # a short-lived pod. Never prints secrets.
 #
 # Required env: LITELLM_MASTER_KEY, LITELLM_OLLAMA_API_KEY, EKS_CLUSTER_NAME
-# Optional env: LITELLM_UI_ALLOWED_CIDRS (comma-separated IPv4 CIDRs; the admin UI load balancer is
-# applied for them, or deleted when empty)
+# Optional env: DEPLOY_PROFILE (dev or production; dev when unset or empty) and LITELLM_UI_ALLOWED_CIDRS,
+# which together decide who reaches the admin console (litellm-ui), before any kubectl call:
+#
+#   LITELLM_UI_ALLOWED_CIDRS          dev                               production
+#   not set or blank                  open to 0.0.0.0/0, with warning   removed (fails closed)
+#   off                               removed                           removed
+#   CIDR list (203.0.113.7/32,...)    restricted to the list            restricted to the list
+#   0.0.0.0/0 (alone or in a list)    open to 0.0.0.0/0, with warning   refused, exit 2
+#
+# Restrict the console with a comma-separated CIDR list, or remove it with off. When it is open the run
+# prints this warning (and a warning line under the console URL in the job summary):
+#   ::warning title=LiteLLM console is public::The LiteLLM console is open to the internet (0.0.0.0/0, DEPLOY_PROFILE=dev) over plain HTTP. Set LITELLM_UI_ALLOWED_CIDRS to CIDRs to restrict it, or off to remove it.
+# Production fails closed: no CIDRs means no console, and 0.0.0.0/0 is refused. Any other /0, a malformed
+# CIDR, an empty list item, a leading-zero octet, an octet over 255, or another DEPLOY_PROFILE exits 2.
 # Optional env: LITELLM_SCORECARD_MODEL, LITELLM_SUMMARY_MODEL
 # Model defaults: gemma4:31b-cloud
 #
@@ -26,36 +38,74 @@ trim_cidr() {
   printf '%s' "$value"
 }
 
-# Validates LITELLM_UI_ALLOWED_CIDRS into UI_CIDRS before any kubectl call; exit 2 on a bad entry.
+UI_PUBLIC_WARNING="::warning title=LiteLLM console is public::The LiteLLM console is open to the internet (0.0.0.0/0, DEPLOY_PROFILE=dev) over plain HTTP. Set LITELLM_UI_ALLOWED_CIDRS to CIDRs to restrict it, or off to remove it."
+UI_SUMMARY_WARNING="⚠️ Open to the internet (0.0.0.0/0, dev profile): log in as admin with LITELLM_MASTER_KEY over plain HTTP."
+
+# Resolves who may reach the console into UI_CIDRS, from DEPLOY_PROFILE (dev when unset) and
+# LITELLM_UI_ALLOWED_CIDRS, before any kubectl call; exit 2 on a bad value. Empty UI_CIDRS removes the console.
 parse_ui_cidrs() {
-  local raw="${LITELLM_UI_ALLOWED_CIDRS:-}" item ip octet
-  local -a parts octets
+  local profile="${DEPLOY_PROFILE:-}" raw field cidr ip prefix octet has_open=0
+  local -a fields octets valid=()
   UI_CIDRS=()
+  profile="$(trim_cidr "$profile")"
+  [ -n "$profile" ] || profile=dev
+  if [ "$profile" != "dev" ] && [ "$profile" != "production" ]; then
+    echo "DEPLOY_PROFILE must be dev or production" >&2
+    exit 2
+  fi
+  UI_PROFILE="$profile"
+  raw="$(trim_cidr "${LITELLM_UI_ALLOWED_CIDRS:-}")"
   if [ -z "${raw//[[:space:]]/}" ]; then
+    # Not set: a dev console is open to everyone (announced); production fails closed.
+    if [ "$profile" = "dev" ]; then
+      UI_CIDRS=(0.0.0.0/0)
+    fi
     return 0
   fi
-  IFS=',' read -r -a parts <<< "$raw"
-  for item in "${parts[@]}"; do
-    item="$(trim_cidr "$item")"
-    if [ -z "$item" ] || ! [[ "$item" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]]; then
-      echo "LITELLM_UI_ALLOWED_CIDRS must be comma-separated IPv4 CIDRs: $item" >&2
+  if [ "$raw" = "off" ]; then
+    return 0
+  fi
+  # read -a drops one trailing empty field; the extra comma makes sure it is only ours ("a," stays "a" and "").
+  IFS=',' read -r -a fields <<< "${raw},"
+  for field in "${fields[@]}"; do
+    cidr="$(trim_cidr "$field")"
+    if [ -z "$cidr" ]; then
+      echo "LITELLM_UI_ALLOWED_CIDRS contains an empty CIDR" >&2
       exit 2
     fi
-    # Any /0 is the whole internet, whatever the address (0.0.0.0/0, 1.2.3.4/0, 00.0.0.0/0).
-    if [ "${item#*/}" = "0" ]; then
-      echo "LITELLM_UI_ALLOWED_CIDRS must not contain 0.0.0.0/0 or any other /0 range" >&2
+    if ! [[ "$cidr" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$ ]]; then
+      echo "LITELLM_UI_ALLOWED_CIDRS contains an invalid CIDR: $cidr" >&2
       exit 2
     fi
-    ip="${item%/*}"
+    ip="${cidr%/*}"
+    prefix="${cidr#*/}"
     IFS='.' read -r -a octets <<< "$ip"
     for octet in "${octets[@]}"; do
-      if [[ "$octet" =~ ^0[0-9] ]] || ((10#$octet > 255)); then
-        echo "LITELLM_UI_ALLOWED_CIDRS has an invalid IPv4 address: $item" >&2
+      if { [ "${#octet}" -gt 1 ] && [ "${octet:0:1}" = "0" ]; } || ((10#$octet > 255)); then
+        echo "LITELLM_UI_ALLOWED_CIDRS contains an invalid IPv4 octet: $cidr" >&2
         exit 2
       fi
     done
-    UI_CIDRS+=("$item")
+    if [ "$prefix" = "0" ] && [ "$cidr" != "0.0.0.0/0" ]; then
+      echo "LITELLM_UI_ALLOWED_CIDRS must not contain a /0 range other than 0.0.0.0/0: $cidr" >&2
+      exit 2
+    fi
+    [ "$cidr" = "0.0.0.0/0" ] && has_open=1
+    valid+=("$cidr")
   done
+  if [ "$has_open" = 1 ]; then
+    if [ "$profile" = "production" ]; then
+      echo "LITELLM_UI_ALLOWED_CIDRS=0.0.0.0/0 is not allowed with DEPLOY_PROFILE=production" >&2
+      exit 2
+    fi
+    UI_CIDRS=(0.0.0.0/0)
+    return 0
+  fi
+  UI_CIDRS=("${valid[@]}")
+}
+
+ui_is_public() {
+  [ "${#UI_CIDRS[@]}" -eq 1 ] && [ "${UI_CIDRS[0]}" = "0.0.0.0/0" ]
 }
 
 render_ui_manifest() {
@@ -104,10 +154,16 @@ apply_or_delete_ui() {
   printf '%s\n' "$line"
   if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     printf '%s\n' "$line" >> "$GITHUB_STEP_SUMMARY"
+    if ui_is_public; then
+      printf '%s\n' "$UI_SUMMARY_WARNING" >> "$GITHUB_STEP_SUMMARY"
+    fi
   fi
 }
 
 parse_ui_cidrs
+if ui_is_public; then
+  printf '%s\n' "$UI_PUBLIC_WARNING"
+fi
 
 : "${LITELLM_SCORECARD_MODEL:=gemma4:31b-cloud}"
 : "${LITELLM_SUMMARY_MODEL:=gemma4:31b-cloud}"

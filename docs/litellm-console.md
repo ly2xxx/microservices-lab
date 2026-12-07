@@ -1,5 +1,8 @@
 # LiteLLM console
 
+See the [settings reference](settings.md) (`docs/settings.md`) for every secret and variable the console and the
+rest of the lab use.
+
 The LiteLLM gateway (`docs/litellm-gateway.md`) works but is awkward: `gco dev` with `llm: litellm`
 fails unless someone deployed the gateway first, and nobody can see its models or token usage. This
 epic makes `gco dev` deploy the gateway itself, gives LiteLLM a Postgres database on an EBS volume,

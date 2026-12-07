@@ -65,9 +65,6 @@ jobs:
       feature: ${{ inputs.feature }}
       design: ${{ inputs.design }}
       start: ${{ inputs.start }}
-      # Epic dev-console-settings: features start from and go into the epic branch.
-      # The epic's pull request into main removes this line.
-      base: epic/dev-console-settings
       builder: ${{ inputs.builder }}
       model: ${{ vars.OLLAMA_MODEL }}
       think: ${{ vars.OLLAMA_THINK }}

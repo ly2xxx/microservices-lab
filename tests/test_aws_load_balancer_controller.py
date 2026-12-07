@@ -35,7 +35,8 @@ def _workflow_steps(text: str) -> dict[str, str]:
 
 def test_terraform_lbc_iam_role_uses_pod_identity():
     role = block(read("terraform/iam.tf"), 'resource "aws_iam_role" "aws_load_balancer_controller"')
-    assert 'name = "${var.app_name}-aws-load-balancer-controller"' in role
+    # terraform fmt aligns "=" with the longest key in the block (the role also has a description).
+    assert re.search(r'^  name\s+= "\$\{var\.app_name\}-aws-load-balancer-controller"$', role, re.M)
     for part in ("pods.eks.amazonaws.com", "sts:AssumeRole", "sts:TagSession"):
         assert part in role
     # Not the broken IRSA predecessor: no OIDC federation / :aud trust on this role.
@@ -116,6 +117,8 @@ def _run_up(tmp_path: Path, env_overrides: dict[str, str]) -> subprocess.Complet
     helm_calls = tmp_path / "helm"
     kubectl_calls = tmp_path / "kubectl"
     aws_calls = tmp_path / "aws"
+    for calls_dir in (helm_calls, kubectl_calls, aws_calls):  # the fakes append to <dir>/calls
+        calls_dir.mkdir(exist_ok=True)
     env = {k: v for k, v in os.environ.items()
            if k not in ("AWS_REGION", "EKS_CLUSTER_NAME", "FAKE_VPC", "FAKE_ROLE_EXISTS", "FAKE_INLINE_POLICIES")}
     env.update(env_overrides, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
@@ -172,6 +175,7 @@ def test_up_script_installs_pinned_chart_with_correct_values(tmp_path):
 def _run_sweep(tmp_path: Path, env_overrides: dict[str, str]) -> subprocess.CompletedProcess:
     bin_dir = _bin(tmp_path)
     aws_calls = tmp_path / "aws"
+    aws_calls.mkdir(exist_ok=True)  # the fake appends to <dir>/calls
     env = {k: v for k, v in os.environ.items()
            if k not in ("FAKE_ROLE_EXISTS", "FAKE_INLINE_POLICIES")}
     env.update(env_overrides, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", AWS_CALLS=str(aws_calls))

@@ -22,6 +22,9 @@ n=$(ls "$KUBECTL_RECORD_DIR" | grep -c '\\.args$' || true)
 printf '%s' "$*" > "$KUBECTL_RECORD_DIR/$n.args"
 case "$*" in
   *--from-file=secrets.toml=/dev/stdin*) cat > "$KUBECTL_RECORD_DIR/$n.stdin" ;;
+  # Like the real kubectl, read a piped manifest to the end: exiting early kills the writer with
+  # SIGPIPE, and under pipefail the script fails with 141 (an intermittent failure).
+  *"-f -"*) cat > /dev/null ;;
 esac
 exit 0
 """
