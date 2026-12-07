@@ -296,7 +296,10 @@ def _deploy_job_steps() -> dict[str, str]:
 def test_deploy_workflow_has_litellm_step_after_eks():
     steps = _deploy_job_steps()
     names = list(steps)
-    assert names.index("Deploy LiteLLM gateway") == names.index("Deploy to EKS") + 1
+    # The AWS Load Balancer Controller installs the UI's NLB, so it goes up right after the app
+    # deploy and before LiteLLM (which creates and waits on that NLB).
+    assert names.index("Install AWS Load Balancer Controller") == names.index("Deploy to EKS") + 1
+    assert names.index("Deploy LiteLLM gateway") == names.index("Install AWS Load Balancer Controller") + 1
     block = steps["Deploy LiteLLM gateway"]
     for part in ("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
                  "LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}", "bash ./scripts/litellm-up.sh"):

@@ -296,6 +296,15 @@ jobs:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: bash ./scripts/deploy.sh
 
+      # The AWS Load Balancer Controller provisions the LiteLLM admin UI's internet-facing NLB.
+      # Its IAM role and Pod Identity association are Terraform-managed (terraform/iam.tf); this
+      # installs the in-cluster controller from its Helm chart (idempotent) before LiteLLM needs it.
+      - name: Install AWS Load Balancer Controller
+        env:
+          AWS_REGION: ${{ env.AWS_REGION }}
+          EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
+        run: bash ./scripts/aws-load-balancer-controller-up.sh
+
       # Optional: without the LITELLM_MASTER_KEY repo secret there is no gateway, and gco dev
       # instances use Ollama directly.
       - name: Deploy LiteLLM gateway
@@ -450,6 +459,14 @@ jobs:
       - name: Terraform init
         working-directory: terraform
         run: terraform init -backend-config=backend.hcl
+
+      # The broken legacy `aws-load-balancer-controller` role (an earlier IRSA attempt with a
+      # `:aud` trust condition) is not Terraform-managed and holds an attachment to the policy
+      # Terraform now deletes. Remove it first, or `terraform destroy` fails deleting that policy.
+      # A normal (non-always) step: if it cannot clean the role, destroy is skipped rather than
+      # leaving the policy half-deleted. Idempotent — a missing role is success.
+      - name: Delete legacy AWS Load Balancer Controller IAM
+        run: bash ./scripts/sweep-legacy-lbc-iam.sh
 
       - name: Terraform destroy
         working-directory: terraform

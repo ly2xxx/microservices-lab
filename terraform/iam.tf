@@ -134,3 +134,65 @@ resource "aws_eks_pod_identity_association" "ebs_csi" {
 
   depends_on = [aws_eks_addon.pod_identity]
 }
+
+# The AWS Load Balancer Controller's AWS permissions, given to its pod through
+# EKS Pod Identity. The controller itself is installed from its Helm chart by
+# scripts/aws-load-balancer-controller-up.sh (the deploy job) and dies with the
+# cluster; everything AWS-side below is Terraform-managed so `terraform destroy`
+# removes it instead of leaving orphan IAM behind.
+#
+# These match the resources already deployed (created imperatively before they
+# were brought under Terraform). On the first apply after this change, import
+# them into state so Terraform adopts the live resources instead of trying to
+# create duplicates:
+#
+#   terraform import aws_iam_role.aws_load_balancer_controller flixtube-aws-load-balancer-controller
+#   terraform import aws_iam_policy.aws_load_balancer_controller arn:aws:iam::940104440342:policy/AWSLoadBalancerControllerIAMPolicy
+#   terraform import aws_iam_role_policy_attachment.aws_load_balancer_controller "flixtube-aws-load-balancer-controller/arn:aws:iam::940104440342:policy/AWSLoadBalancerControllerIAMPolicy"
+#   terraform import aws_eks_pod_identity_association.aws_load_balancer_controller flixtube,a-js3643omxkarfnju3
+#
+# (Get the current association id with `aws eks list-pod-identity-associations
+# --cluster-name flixtube` if it differs.) The legacy, broken
+# `aws-load-balancer-controller` role (an earlier IRSA attempt with a `:aud`
+# trust condition) is removed by scripts/sweep-legacy-lbc-iam.sh during destroy;
+# it must be gone before Terraform deletes the shared policy above.
+resource "aws_iam_role" "aws_load_balancer_controller" {
+  name = "${var.app_name}-aws-load-balancer-controller"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "sts:AssumeRole",
+        "sts:TagSession",
+      ]
+      Principal = {
+        Service = "pods.eks.amazonaws.com"
+      }
+    }]
+  })
+}
+
+# The policy keeps the official AWS-recommended name so the import above is a
+# clean no-op; the document is the official controller policy, kept verbatim in
+# aws-load-balancer-controller-policy.json.
+resource "aws_iam_policy" "aws_load_balancer_controller" {
+  name        = "AWSLoadBalancerControllerIAMPolicy"
+  description = "AWSLoadBalancerControllerIAMPolicy"
+  policy      = file("${path.module}/aws-load-balancer-controller-policy.json")
+}
+
+resource "aws_iam_role_policy_attachment" "aws_load_balancer_controller" {
+  role       = aws_iam_role.aws_load_balancer_controller.name
+  policy_arn = aws_iam_policy.aws_load_balancer_controller.arn
+}
+
+resource "aws_eks_pod_identity_association" "aws_load_balancer_controller" {
+  cluster_name    = aws_eks_cluster.cluster.name
+  namespace       = "kube-system"
+  service_account = "aws-load-balancer-controller"
+  role_arn        = aws_iam_role.aws_load_balancer_controller.arn
+
+  depends_on = [aws_eks_addon.pod_identity]
+}

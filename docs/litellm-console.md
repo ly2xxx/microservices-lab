@@ -219,3 +219,55 @@ People on allowed networks open `http://<host>/ui` and log in as `admin` with th
   keys), plain HTTP so keep the CIDRs tight, and the fallback `kubectl port-forward -n llm
   svc/litellm 4000:4000` → `http://localhost:4000/ui`.
 - Tests `tests/test_litellm_ui.py`.
+
+## Follow-up: the AWS Load Balancer Controller is Terraform-managed
+
+Piece 4's NLB needs the AWS Load Balancer Controller (the in-tree cloud provider would keep it
+internal by default). The controller was first installed imperatively (Helm release, an IAM role,
+and a Pod Identity association created by hand), which meant `terraform destroy` left orphan IAM
+behind. This follow-up brings it under Terraform and removes the broken predecessor.
+
+- `terraform/iam.tf` now manages `aws_iam_role.aws_load_balancer_controller`
+  (`${var.app_name}-aws-load-balancer-controller`, Pod Identity trust),
+  `aws_iam_policy.aws_load_balancer_controller` (`AWSLoadBalancerControllerIAMPolicy`, the official
+  controller policy kept verbatim in `terraform/aws-load-balancer-controller-policy.json`),
+  `aws_iam_role_policy_attachment.aws_load_balancer_controller`, and
+  `aws_eks_pod_identity_association.aws_load_balancer_controller` (`kube-system`,
+  `aws-load-balancer-controller`, `depends_on` the `pod_identity` add-on) — mirroring the
+  autoscaler and EBS CSI blocks. `terraform destroy` now removes all of them.
+- `kubernetes/litellm-ui.yaml` keeps the annotation
+  `service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing` so the controller builds
+  an internet-facing NLB (without it the controller defaults to internal and finds no subnets).
+- `scripts/aws-load-balancer-controller-up.sh` installs the controller from the `eks` Helm chart,
+  pinned to chart `3.7.1` / app `v3.7.1`, with `clusterName`, `region`, `vpcId` (discovered from
+  the cluster), `logLevel=info`, and `serviceAccount.name=aws-load-balancer-controller`. It is
+  idempotent (`helm upgrade --install`) and runs in the deploy job as
+  `Install AWS Load Balancer Controller`, right after `Deploy to EKS` and before
+  `Deploy LiteLLM gateway`. The controller itself dies with the cluster; only its IAM is
+  Terraform-managed.
+- `scripts/sweep-legacy-lbc-iam.sh` deletes the legacy role `aws-load-balancer-controller` (an
+  earlier IRSA attempt whose trust policy matches on `:aud` instead of `:sub`, so it never worked)
+  after detaching the policy it holds. It is idempotent and runs in the destroy job as
+  `Delete legacy AWS Load Balancer Controller IAM`, immediately before `Terraform destroy` — the
+  role must be gone first or Terraform cannot delete the shared policy. It is a normal (non-`always`)
+  step: if the role cannot be removed, destroy is skipped rather than leaving the policy half-deleted.
+
+### One-time adoption for the already-deployed cluster
+
+The resources above already exist in AWS (created before this change). On the first apply after
+merging, import them into Terraform state so it adopts the live resources instead of trying to
+create duplicates (run from `terraform/`, with the cluster's kubeconfig):
+
+```
+terraform import aws_iam_role.aws_load_balancer_controller flixtube-aws-load-balancer-controller
+terraform import aws_iam_policy.aws_load_balancer_controller arn:aws:iam::940104440342:policy/AWSLoadBalancerControllerIAMPolicy
+terraform import aws_iam_role_policy_attachment.aws_load_balancer_controller "flixtube-aws-load-balancer-controller/arn:aws:iam::940104440342:policy/AWSLoadBalancerControllerIAMPolicy"
+terraform import aws_eks_pod_identity_association.aws_load_balancer_controller flixtube,a-js3643omxkarfnju3
+```
+
+(Resolve the current association id with `aws eks list-pod-identity-associations --cluster-name
+flixtube --query 'associations[?serviceAccount==\`aws-load-balancer-controller\`].associationId'
+--output text`.) After the imports, `terraform plan` should show only the default tags being added
+(`ManagedBy=Terraform`, `Application=flixtube`); approve and apply. Then remove the broken legacy
+role once with `bash scripts/sweep-legacy-lbc-iam.sh` (or let the next destroy do it). A fresh
+cluster needs none of this — Terraform creates everything from scratch.

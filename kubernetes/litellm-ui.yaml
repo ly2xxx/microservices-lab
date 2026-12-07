@@ -13,6 +13,9 @@ metadata:
   namespace: llm
   annotations:
     service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    # NLB defaults to an internal scheme; this console is meant to be reachable
+    # from the allowlisted CIDRs, so ask for an internet-facing load balancer.
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
 spec:
   type: LoadBalancer
   externalTrafficPolicy: Local
