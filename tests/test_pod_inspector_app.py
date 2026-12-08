@@ -10,6 +10,7 @@ import json
 import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -176,8 +177,8 @@ def _settings(token=""):
 
 
 @contextlib.contextmanager
-def _run_app(client, settings, page="<html>PAGE-BODY</html>"):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(client, settings, page))
+def _run_app(client, settings, page="<html>PAGE-BODY</html>", audit=None):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(client, settings, page, audit=audit))
     thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     try:
@@ -492,3 +493,99 @@ def test_unreadable_ca_file_returns_502(tmp_path):
     with _run_app(app.KubeClient("https://127.0.0.1:1", "", str(ca)), _settings()) as url:
         status, _, body = _get(url + "/api/namespaces")
     assert status == 502 and isinstance(json.loads(body)["error"], str)
+
+
+# ---------------------------------------------------------------- the AWS cost audit route
+
+import concurrent.futures  # noqa: E402
+
+
+def test_load_settings_audit_regions_default():
+    assert app.load_settings({}).audit_regions == ["eu-west-1"]
+    assert app.load_settings({"AUDIT_REGIONS": " "}).audit_regions == ["eu-west-1"]
+
+
+def test_load_settings_audit_regions_list_and_invalid():
+    assert app.load_settings({"AUDIT_REGIONS": "eu-west-1, ap-east-1,"}).audit_regions == ["eu-west-1", "ap-east-1"]
+    for bad in ("eu-west-1,bad", "EU-WEST-1", "eu-west-1;rm"):
+        with pytest.raises(ValueError):
+            app.load_settings({"AUDIT_REGIONS": bad})
+
+
+class _CountingAudit:
+    def __init__(self, delay=0.0):
+        self.calls, self.active, self.max_active, self.delay = 0, 0, 0, delay
+        self.lock = threading.Lock()
+
+    def __call__(self):
+        with self.lock:
+            self.calls += 1
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            number = self.calls
+        time.sleep(self.delay)
+        with self.lock:
+            self.active -= 1
+        return {"generated": f"run-{number}", "regions": ["eu-west-1"]}
+
+
+def test_audit_not_configured_returns_503(client):
+    with _run_app(client, _settings()) as url:
+        status, _, body = _get(url + "/api/audit")
+    assert status == 503 and json.loads(body) == {"error": "audit not configured"}
+
+
+def test_audit_response_contains_cached_and_age_seconds(client):
+    with _run_app(client, _settings(), audit=_CountingAudit()) as url:
+        status, _, body = _get(url + "/api/audit")
+    report = json.loads(body)
+    assert status == 200 and report["generated"] == "run-1"
+    assert report["cached"] is False and report["age_seconds"] == 0
+
+
+def test_audit_caches_for_3600_seconds(client, monkeypatch):
+    audit = _CountingAudit()
+    with _run_app(client, _settings(), audit=audit) as url:
+        first, second = json.loads(_get(url + "/api/audit")[2]), json.loads(_get(url + "/api/audit")[2])
+        assert audit.calls == 1 and second["cached"] is True and second["generated"] == first["generated"]
+        assert second["age_seconds"] >= 0
+        later = time.time() + app.AUDIT_CACHE_SECONDS + 1
+        monkeypatch.setattr(app.time, "time", lambda: later)
+        third = json.loads(_get(url + "/api/audit")[2])
+    assert app.AUDIT_CACHE_SECONDS == 3600
+    assert audit.calls == 2 and third["cached"] is False and third["generated"] == "run-2"
+
+
+def test_audit_refresh_forces_run_and_rejects_other_values(client):
+    audit = _CountingAudit()
+    with _run_app(client, _settings(), audit=audit) as url:
+        _get(url + "/api/audit")
+        refreshed = json.loads(_get(url + "/api/audit?refresh=1")[2])
+        bad = [_get(url + "/api/audit?refresh=" + value)[0] for value in ("0", "yes", "")]
+    assert audit.calls == 2 and refreshed["cached"] is False and refreshed["generated"] == "run-2"
+    assert bad == [400, 400, 400]
+
+
+def test_audit_requires_login_when_token_set(client):
+    audit = _CountingAudit()
+    with _run_app(client, _settings("secret"), audit=audit) as url:
+        assert _get(url + "/api/audit")[0] == 401
+        assert audit.calls == 0
+        assert _get(url + "/api/audit", auth="anyone:secret")[0] == 200
+
+
+def test_audit_runs_one_at_a_time(client):
+    audit = _CountingAudit(delay=0.2)
+    with _run_app(client, _settings(), audit=audit) as url:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            answers = list(pool.map(lambda _: json.loads(_get(url + "/api/audit?refresh=1")[2]), range(2)))
+    assert audit.max_active == 1 and audit.calls == 2
+    assert sorted(a["generated"] for a in answers) == ["run-1", "run-2"]
+
+
+def test_audit_that_raises_returns_502(client):
+    def broken():
+        raise RuntimeError("boom")
+    with _run_app(client, _settings(), audit=broken) as url:
+        status, _, body = _get(url + "/api/audit")
+    assert status == 502 and "boom" in json.loads(body)["error"]
