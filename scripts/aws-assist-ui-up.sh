@@ -68,10 +68,10 @@ if [[ "$profile" != "production" && -n "$token" ]]; then
   kubectl apply -f kubernetes/aws-assist-ui-public.yaml >/dev/null
   host=""
   # Every 5 s, for at most 300 s. Tests replace sleep with a no-op.
-  for _ in $(seq 1 60); do
+  for attempt in $(seq 1 60); do
     host="$(kubectl get service aws-assist-ui-public -n "$namespace" -o jsonpath='{.status.loadBalancer.ingress[0].hostname}' 2>/dev/null || true)"
-    if [ -n "$host" ]; then
-      break
+    if [ -n "$host" ] || [ "$attempt" -eq 60 ]; then
+      break  # no sleep after the last read
     fi
     sleep 5
   done

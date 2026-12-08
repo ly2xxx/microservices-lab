@@ -1,12 +1,12 @@
 # AWS assist UI: status
 
-Design: [`docs/aws-assist-ui.md`](../../docs/aws-assist-ui.md) · Base branch: `epic/aws-assist-ui` (one pull request into `main` at the end) · State: building
+Design: [`docs/aws-assist-ui.md`](../../docs/aws-assist-ui.md) · Base branch: `epic/aws-assist-ui` (one pull request into `main` at the end) · State: complete (awaiting the final pull request)
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The infrastructure graph | microservices-lab | 030-aws-assist-ui-piece-1-infrastructure | #230 | #235 | merged |
 | 2: The diagram page | microservices-lab | 031-aws-assist-ui-piece-2-diagram | #237 | #241 | merged |
-| 3: Deploy and destroy with the cluster | microservices-lab | | | | planned |
+| 3: Deploy and destroy with the cluster | microservices-lab | 032-aws-assist-ui-piece-3-deploy | #243 | #248 | merged |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
 pipeline's pull request is open), `merged` (into the epic branch).
@@ -26,7 +26,8 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 3: open its `sdlc` issue with the design lines (including `#done`).
+All three pieces are merged into `epic/aws-assist-ui`, and the `base:` line is removed. One pull request takes the
+epic into `main`, for the owner to review and merge.
 
 ## Deviations and follow-ups
 
@@ -38,3 +39,8 @@ Piece 3: open its `sdlc` issue with the design lines (including `#done`).
   the detail panel lists fields and connections. After the Ollama review (#242): the access log is written before the
   body (a test raced 1 run in 5), and a refresh that waited behind another returns that fresh result instead of
   collecting again. Kept: labels on selection, no DOM tests (checked by hand in Chromium against a fake account).
+- Piece 3: follows the pod inspector's script (awk with `|-` only when needed, rollout wait, job summary and warning,
+  down waits for the namespace); manifests tested as text; extra test that the role's actions equal `graph.py`'s calls.
+  After the Ollama review (#249): the hostname poll no longer sleeps after its last read, and the ConfigMap test
+  proves the files byte for byte without PyYAML. Kept: the destroy step's `|| echo` (the sweep step after it removes a
+  leftover NLB). Not testable here: Terraform apply, Pod Identity, the NLB, the real account's diagram.
