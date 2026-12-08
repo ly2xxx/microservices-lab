@@ -9,7 +9,9 @@
   kept, as the plan prefers), and `missing_paths_message` returns `""` when nothing is missing. The plan's tests were
   added beside 033's (constructed fixture paths throughout, so the guard never reads its own fixtures).
 
-## Phase 2: Move deploy assets, update references, and lock the layout
+## Rebuilding to the re-planned plan (tag 1424d992a196)
+
+The first build of phase 2, kept until phase 2 is logged again:
 
 - Files: the nine `git mv` moves, `.github/workflows/deploy.yaml`, `README.md`, `docs/settings.md`,
   `pod-inspector/README.md`, `pod-inspector/audit.py`, the four moved manifests' and scripts' path references,
