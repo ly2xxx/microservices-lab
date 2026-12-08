@@ -328,6 +328,7 @@ jobs:
         env:
           POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
           DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
+          AUDIT_REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
         run: bash ./scripts/pod-inspector-up.sh
 
       - name: Seed database fixture (idempotent)
