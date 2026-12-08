@@ -3,6 +3,7 @@
 Offline: manifests, docs and workflows are read as text; scripts run with fake kubectl and aws on PATH.
 """
 import base64
+import hashlib
 import json
 import os
 import pathlib
@@ -70,6 +71,7 @@ def test_manifests_as_text_read_only_rbac_pinned_image_and_internet_facing_nlb()
         assert line in text, line
     # The token comes from the Secret; the probes hit /healthz; requests and the memory limit are set.
     assert re.search(r"- name: INSPECTOR_TOKEN\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: pod-inspector\n\s+key: token\n", text)
+    assert re.search(r"- name: AUDIT_REGIONS\n\s+value: \"__AUDIT_REGIONS__\"\n", text)
     for probe in ("readinessProbe", "livenessProbe"):
         assert re.search(probe + r":\n\s+httpGet:\n\s+path: /healthz\n\s+port: 8080\n", text), probe
     assert re.search(r"requests:\n\s+cpu: 25m\n\s+memory: 48Mi\n\s+limits:\n\s+memory: 128Mi\n", text)
@@ -121,7 +123,8 @@ def test_pod_inspector_deployment_spec():
     assert container["image"] == IMAGE and container["command"] == ["python", "-B", "/app/app.py"]
     assert [p["containerPort"] for p in container["ports"]] == [8080]
     assert container["env"] == [{"name": "INSPECTOR_TOKEN",
-                                 "valueFrom": {"secretKeyRef": {"name": "pod-inspector", "key": "token"}}}]
+                                 "valueFrom": {"secretKeyRef": {"name": "pod-inspector", "key": "token"}}},
+                                {"name": "AUDIT_REGIONS", "value": "__AUDIT_REGIONS__"}]
     assert container["volumeMounts"] == [{"name": "app", "mountPath": "/app", "readOnly": True}]
     for probe in ("readinessProbe", "livenessProbe"):
         assert container[probe]["httpGet"] == {"path": "/healthz", "port": 8080}
@@ -185,7 +188,8 @@ def _fake_env(tmp_path, overrides, hostname="inspector.example"):
     record.mkdir(exist_ok=True)
     _write_executable(bin_dir / "kubectl", FAKE_KUBECTL)
     _write_executable(bin_dir / "sleep", "#!/usr/bin/env bash\nexit 0\n")
-    env = {k: v for k, v in os.environ.items() if k not in ("DEPLOY_PROFILE", "POD_INSPECTOR_TOKEN", "GITHUB_STEP_SUMMARY")}
+    env = {k: v for k, v in os.environ.items() if k not in ("DEPLOY_PROFILE", "POD_INSPECTOR_TOKEN", "GITHUB_STEP_SUMMARY",
+                                                                 "AUDIT_REGIONS")}
     env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD=str(record), FAKE_HOSTNAME=hostname)
     env.update(overrides)
     return env, record
@@ -312,6 +316,9 @@ def test_up_renders_app_checksum_into_manifest(tmp_path):
     [manifest] = [c["stdin"] for c in _calls(record) if "kind: Deployment" in c["stdin"]]
     assert "__APP_CHECKSUM__" not in manifest
     assert re.search(r"pod-inspector/app-checksum:\s*\"?([0-9a-f]{64})\b", manifest)
+    paths = sorted((ROOT / "pod-inspector").glob("*.py")) + [ROOT / "pod-inspector" / "index.html"]
+    expected = hashlib.sha256(b"".join(path.read_bytes() for path in paths)).hexdigest()
+    assert f'pod-inspector/app-checksum: "{expected}"' in manifest
 
 
 def test_up_configmap_holds_the_code_exactly(tmp_path):
@@ -319,7 +326,10 @@ def test_up_configmap_holds_the_code_exactly(tmp_path):
     _, record = _run_up(tmp_path, {"DEPLOY_PROFILE": "dev", "POD_INSPECTOR_TOKEN": "tok"})
     [stdin] = [c["stdin"] for c in _calls(record) if "kind: ConfigMap" in c["stdin"]]
     configmap, secret = list(yaml.safe_load_all(stdin))
-    for name in ("app.py", "index.html"):
+    names = {p.name for p in (ROOT / "pod-inspector").glob("*.py")} | {"index.html"}
+    assert {"app.py", "aws.py", "audit.py", "index.html"} <= names
+    assert set(configmap["data"]) == names
+    for name in names:
         assert configmap["data"][name] == (ROOT / "pod-inspector" / name).read_text(encoding="utf-8"), name
     assert (secret["kind"], secret["metadata"]["name"], base64.b64decode(secret["data"]["token"])) == (
         "Secret", "pod-inspector", b"tok")
@@ -525,3 +535,47 @@ def test_audit_actions_match_what_the_audit_calls():
     granted = {action.split(":")[1] for action in AUDIT_ACTIONS}
     assert calls <= granted, calls - granted
     assert "GetCostAndUsage" in code and '"/clusters"' in code
+
+
+# ---------------------------------------------------------------- the audit's regions and no AWS keys
+
+def _applied_manifest(record) -> str:
+    [manifest] = [c["stdin"] for c in _calls(record) if "kind: Deployment" in c["stdin"]]
+    return manifest
+
+
+def test_up_audit_regions_defaults_to_eu_west_1(tmp_path):
+    proc, record = _run_up(tmp_path, {})
+    assert proc.returncode == 0, proc.stderr
+    manifest = _applied_manifest(record)
+    assert 'value: "eu-west-1"' in manifest and "__AUDIT_REGIONS__" not in manifest
+
+
+def test_up_audit_regions_custom_value_is_rendered(tmp_path):
+    proc, record = _run_up(tmp_path, {"AUDIT_REGIONS": "eu-west-1,ap-east-1"})
+    assert proc.returncode == 0, proc.stderr
+    manifest = _applied_manifest(record)
+    assert 'value: "eu-west-1,ap-east-1"' in manifest and "__AUDIT_REGIONS__" not in manifest
+
+
+@pytest.mark.parametrize("value", ["", "EU-west-1", "eu_west_1", "eu-west-1 ", " eu-west-1", ",eu-west-1", "eu-west-1,",
+                                   "eu-west-1,,ap-east-1", "eu-west-1/x", 'eu-west-1"'])
+def test_up_invalid_audit_regions_exits_2_without_kubectl(tmp_path, value):
+    proc, record = _run_up(tmp_path, {"AUDIT_REGIONS": value})
+    assert proc.returncode == 2 and "Invalid AUDIT_REGIONS" in proc.stderr
+    assert _calls(record) == []
+
+
+def test_deploy_pod_inspector_step_sets_audit_regions():
+    step = _step_block(_job_block(WORKFLOW.read_text(encoding="utf-8"), "deploy"), "Deploy pod inspector")
+    assert "AUDIT_REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}" in step
+    assert "POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}" in step and "DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}" in step
+
+
+def test_pod_inspector_manifest_has_no_aws_key_env():
+    keys = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
+    manifest = (ROOT / "kubernetes" / "pod-inspector.yaml").read_text(encoding="utf-8")
+    step = _step_block(_job_block(WORKFLOW.read_text(encoding="utf-8"), "deploy"), "Deploy pod inspector")
+    script = (ROOT / "scripts" / "pod-inspector-up.sh").read_text(encoding="utf-8")
+    for key in keys:
+        assert key not in manifest and key not in step and key not in script, key
