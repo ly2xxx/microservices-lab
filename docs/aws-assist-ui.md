@@ -79,7 +79,13 @@ Read on 2026-12-08. Use these exactly.
   `/api/graph`, `CACHE_SECONDS = 60.0`; a refresh that waited gets the result just collected; `main()` imports `aws`
   from beside it or `../pod-inspector`, then `graph`); `aws-assist-ui/index.html` (`layout`, `neighbours`,
   `graphForRegion`, `subtitle`; columns only for kinds present; edge labels on selection); `aws-assist-ui/README.md`.
-  Tests: `tests/test_aws_assist_ui_app.py`. Whole suite: 738.
+  Tests: `tests/test_aws_assist_ui_app.py`. Whole suite: 737.
+- Piece 3 (#248, follow-up #249): `terraform/iam.tf` `aws_iam_role.aws_assist_ui`, `aws_iam_role_policy.aws_assist_ui` (the
+  10 actions `graph.py` calls), `aws_eks_pod_identity_association.aws_assist_ui`; `kubernetes/aws-assist-ui.yaml`
+  (namespace `aws-assist`, no RBAC) and `-public.yaml`; `scripts/aws-assist-ui-up.sh` / `-down.sh`; `deploy.yaml` steps
+  `Deploy AWS assist UI`, `Delete AWS assist UI (releases its load balancer)`, `Sweep orphaned AWS assist UI load
+  balancer`; README `## AWS assist UI`; `docs/settings.md` rows `ASSIST_UI_TOKEN`, `REGIONS`. Tests:
+  `tests/test_aws_assist_ui_deploy.py`. Whole suite: 772.
 
 ## Piece 1: The infrastructure graph
 

@@ -211,14 +211,12 @@ def test_aws_assist_ui_up_configmap_contains_four_files(tmp_path):
     for key in ("app.py", "graph.py", "index.html", "aws.py"):
         assert re.search(rf"^  {re.escape(key)}: \|-?$", configmap, re.M), key
     assert "class AwsClient" in configmap and "def build_graph" in configmap
-    try:
-        import yaml
-    except ImportError:
-        return
-    data = yaml.safe_load(configmap)["data"]
+    # Byte for byte, without PyYAML: each key's block, de-indented, is the file.
+    blocks = re.split(r"^  ([\w.]+): \|-?\n", configmap.split("data:\n", 1)[1], flags=re.M)[1:]
+    values = {key: "".join(line[4:] + "\n" for line in body.splitlines()) for key, body in zip(blocks[::2], blocks[1::2])}
     for key, path in (("app.py", "aws-assist-ui/app.py"), ("graph.py", "aws-assist-ui/graph.py"),
                       ("index.html", "aws-assist-ui/index.html"), ("aws.py", "pod-inspector/aws.py")):
-        assert data[key] == _read(path), key  # byte for byte
+        assert values[key] == _read(path), key
 
 
 def test_aws_assist_ui_up_replaces_regions_and_checksum(tmp_path):
@@ -378,3 +376,13 @@ def test_settings_doc_rows_and_allowed_users():
     for name in ("ASSIST_UI_TOKEN", "REGIONS", "LITELLM_MASTER_KEY", "DEPLOY_PROFILE", "PORT"):
         assert "aws-assist-ui" in rows[name], name
     assert '"aws-assist-ui"' in re.search(r"ALLOWED_USERS = \{.*?\}", _read("tests/test_settings_doc.py"), re.S).group(0)
+
+
+
+def test_aws_assist_ui_up_public_poll_reads_sixty_times_without_a_last_sleep(tmp_path):
+    bin_dir, record, _ = _fake_kubectl(tmp_path, "")
+    (bin_dir / "sleep").write_text('#!/usr/bin/env bash\necho x >> "$RECORD/sleeps"\n')
+    proc = _run_script("scripts/aws-assist-ui-up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"}, bin_dir, record)
+    reads = [c for c in _calls(record) if c["args"][:3] == ["get", "service", "aws-assist-ui-public"]]
+    assert proc.returncode == 1 and len(reads) == 60
+    assert len((record / "sleeps").read_text().split()) == 59
