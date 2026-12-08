@@ -8,7 +8,7 @@
 #      AUDIT_REGIONS (regions of the AWS cost audit, comma-separated; eu-west-1 when unset). The audit's AWS
 #      access is the read-only Pod Identity role in terraform/iam.tf: no AWS keys go into the cluster.
 #
-#   dev + token        -> internet-facing NLB (kubernetes/pod-inspector-public.yaml), URL printed, warning
+#   dev + token        -> internet-facing NLB (pod-inspector/deploy/public.yaml), URL printed, warning
 #   production / none  -> no load balancer: kubectl port-forward -n pod-inspector svc/pod-inspector 8080:80
 #
 # Run from the repository root. Never prints the token, and never passes it as a command-line argument.
@@ -53,7 +53,7 @@ token_b64="$(printf '%s' "$POD_INSPECTOR_TOKEN" | base64 | tr -d '\n')"
 } | kubectl apply -f -
 
 app_checksum="$(cat "${APP_FILES[@]}" | sha256sum | awk '{print $1}')"
-sed -e "s/__APP_CHECKSUM__/${app_checksum}/g" -e "s/__AUDIT_REGIONS__/${AUDIT_REGIONS}/g" kubernetes/pod-inspector.yaml \
+sed -e "s/__APP_CHECKSUM__/${app_checksum}/g" -e "s/__AUDIT_REGIONS__/${AUDIT_REGIONS}/g" pod-inspector/deploy/pod-inspector.yaml \
   | kubectl apply -f -
 kubectl rollout status deployment/pod-inspector -n pod-inspector --timeout=180s
 
@@ -65,7 +65,7 @@ if [ -z "$DEPLOY_PROFILE" ] || [ "$DEPLOY_PROFILE" = "dev" ]; then
 fi
 
 if [ "$public" = true ]; then
-  kubectl apply -f kubernetes/pod-inspector-public.yaml
+  kubectl apply -f pod-inspector/deploy/public.yaml
   host=""
   # Every 10 s, for at most 300 s. Tests replace sleep with a no-op.
   for _ in $(seq 1 30); do

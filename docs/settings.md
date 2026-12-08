@@ -64,7 +64,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 ## Service environment
 
 Set in `kubernetes/deploy.yaml`; the deploy renders the `S3_*` values from the GitHub settings above. The pod
-inspector's are set in `kubernetes/pod-inspector.yaml` (see `pod-inspector/README.md`).
+inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspector/README.md`).
 
 | Name | Required | Default | Used by | What it does |
 | :-- | :-- | :-- | :-- | :-- |
