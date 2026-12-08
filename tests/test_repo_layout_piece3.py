@@ -3,6 +3,7 @@ calls a script through them. Old names are built from fragments, so tests/test_r
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,3 +19,11 @@ def test_no_workflow_names_the_relative_old_scripts_directory() -> None:
     found = [path.name for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
              if OLD_RELATIVE_SCRIPTS in path.read_text(encoding="utf-8")]
     assert found == []
+
+
+def test_moved_scripts_run_from_the_repository_root() -> None:
+    # The plan's Verify grep for this was an invalid regex; this is the check it meant.
+    pattern = re.compile(r'(^|[\s;&|(])cd(\s|$)|\$\(dirname')
+    offenders = [str(path.relative_to(ROOT)) for folder in ("flixtube/deploy", "platform")
+                 for path in sorted((ROOT / folder).glob("*.sh")) if pattern.search(path.read_text(encoding="utf-8"))]
+    assert offenders == []
