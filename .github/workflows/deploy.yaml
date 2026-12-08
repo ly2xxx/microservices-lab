@@ -329,7 +329,7 @@ jobs:
           POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
           DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
           AUDIT_REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
-        run: bash ./scripts/pod-inspector-up.sh
+        run: bash pod-inspector/deploy/up.sh
 
       # The AWS assist UI (aws-assist-ui/README.md): a read-only diagram of the AWS resources and their links,
       # to open beside the pod inspector. Same login and exposure; AWS access through its own Pod Identity role.
@@ -338,7 +338,7 @@ jobs:
           AWS_ASSIST_UI_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
           DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
           REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
-        run: bash ./scripts/aws-assist-ui-up.sh
+        run: bash aws-assist-ui/deploy/up.sh
 
       - name: Seed database fixture (idempotent)
         run: bash ./scripts/seed-db.sh
@@ -422,10 +422,10 @@ jobs:
 
       # Deleting the namespace waits until the AWS Load Balancer Controller has removed the public NLB.
       - name: Delete pod inspector (releases its load balancer)
-        run: bash ./scripts/pod-inspector-down.sh || echo "No pod inspector to delete."
+        run: bash pod-inspector/deploy/down.sh || echo "No pod inspector to delete."
 
       - name: Delete AWS assist UI (releases its load balancer)
-        run: bash ./scripts/aws-assist-ui-down.sh || echo "No AWS assist UI to delete."
+        run: bash aws-assist-ui/deploy/down.sh || echo "No AWS assist UI to delete."
 
       - name: Sweep orphaned Kubernetes Classic ELBs
         if: always()

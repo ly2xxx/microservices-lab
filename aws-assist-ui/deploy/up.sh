@@ -7,7 +7,7 @@
 # Env: AWS_ASSIST_UI_TOKEN (the deploy passes LITELLM_MASTER_KEY; empty means no login and no load balancer),
 #      DEPLOY_PROFILE (dev when unset or empty, or production), REGIONS (comma-separated; eu-west-1 when unset).
 #
-#   dev + token        -> internet-facing NLB (kubernetes/aws-assist-ui-public.yaml), URL printed
+#   dev + token        -> internet-facing NLB (aws-assist-ui/deploy/public.yaml), URL printed
 #   production / none  -> no load balancer: kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80
 #
 # Run from the repository root. Never prints the token, and never passes it as a command-line argument.
@@ -61,11 +61,11 @@ EOF
 } | kubectl apply -f - >/dev/null
 
 checksum="$(sha256sum "${files[@]}" | sha256sum | awk '{print $1}')"
-sed -e "s|__REGIONS__|${regions}|g" -e "s|__CHECKSUM__|${checksum}|g" kubernetes/aws-assist-ui.yaml | kubectl apply -f - >/dev/null
+sed -e "s|__REGIONS__|${regions}|g" -e "s|__CHECKSUM__|${checksum}|g" aws-assist-ui/deploy/aws-assist-ui.yaml | kubectl apply -f - >/dev/null
 kubectl rollout status deployment/aws-assist-ui -n "$namespace" --timeout=180s
 
 if [[ "$profile" != "production" && -n "$token" ]]; then
-  kubectl apply -f kubernetes/aws-assist-ui-public.yaml >/dev/null
+  kubectl apply -f aws-assist-ui/deploy/public.yaml >/dev/null
   host=""
   # Every 5 s, for at most 300 s. Tests replace sleep with a no-op.
   for attempt in $(seq 1 60); do

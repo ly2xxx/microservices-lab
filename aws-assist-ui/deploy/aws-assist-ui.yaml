@@ -1,10 +1,10 @@
 #
 # The AWS assist UI (aws-assist-ui/README.md): a read-only diagram of the cluster's AWS resources and their links.
-# scripts/aws-assist-ui-up.sh applies the Secret aws-assist-ui (token = LITELLM_MASTER_KEY) and the ConfigMap
+# aws-assist-ui/deploy/up.sh applies the Secret aws-assist-ui (token = LITELLM_MASTER_KEY) and the ConfigMap
 # aws-assist-ui-app (aws-assist-ui/app.py, graph.py, index.html and pod-inspector/aws.py), then this file with
 # __CHECKSUM__ (the code's sha256, so a code change rolls the pod) and __REGIONS__ replaced. Its AWS access is the
 # read-only Pod Identity role aws-assist-ui (terraform/iam.tf); it never calls the Kubernetes API, so no RBAC. The
-# public load balancer is kubernetes/aws-assist-ui-public.yaml (dev with a token only). Without it:
+# public load balancer is aws-assist-ui/deploy/public.yaml (dev with a token only). Without it:
 #   kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80
 #
 ---

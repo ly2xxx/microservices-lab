@@ -63,7 +63,7 @@ Classic ELBs, unattached EBS volumes, Elastic IPs (idle ones flagged), NAT gatew
 charges **$0.01 per request** and a run makes 3 Cost Explorer requests ($0.03), so a report is kept for an hour
 unless you click **Refresh audit**. In the cluster
 the audit uses the read-only EKS Pod Identity role `aws_iam_role.pod_inspector` (`terraform/iam.tf`); there are no
-AWS keys in the pod. The same checks as a PowerShell script: copy `scripts/aws-cost-audit.ps1` and run it on your own machine
+AWS keys in the pod. The same checks as a PowerShell script: copy `tools/aws-cost-audit.ps1` and run it on your own machine
 (it uses your AWS CLI login).
 Dates are inclusive: every day in a section's window gets a column, `–` means no amount for that day, and today is
 labelled **so far**; Cost Explorer updates a few times a day, so today's figures fill in.
@@ -91,8 +91,8 @@ volumes, load balancers with no targets, unhealthy targets and stopped instances
 details and connections. It is the `aws-assist-ui/` module: see [aws-assist-ui/README.md](aws-assist-ui/README.md).
 An `aws-assist-mcp` module for admins comes next.
 
-Every **Deploy** run installs it in namespace `aws-assist` (`scripts/aws-assist-ui-up.sh`) and **Destroy** removes it
-(`scripts/aws-assist-ui-down.sh`). Its AWS access is its own read-only EKS Pod Identity role
+Every **Deploy** run installs it in namespace `aws-assist` (`aws-assist-ui/deploy/up.sh`) and **Destroy** removes it
+(`aws-assist-ui/deploy/down.sh`). Its AWS access is its own read-only EKS Pod Identity role
 (`aws_iam_role.aws_assist_ui`); it never calls the Kubernetes API. Login and exposure are the pod inspector's: with
 `DEPLOY_PROFILE` `dev` (the default) and `LITELLM_MASTER_KEY` set, it gets an internet-facing NLB and the run prints
 `AWS assist UI: http://<host>/` (log in with any user name and `LITELLM_MASTER_KEY`), with a warning that it is public
