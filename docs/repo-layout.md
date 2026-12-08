@@ -18,6 +18,10 @@ obvious place. It is a **pure move**: no behaviour changes, only paths. Built in
   changes (tests pin them); only its `run:` path does.
 - **History stays as written**: the epic design documents under `docs/` (all but `docs/settings.md` and this file),
   everything under `sdlc/`, and the gco repository describe the code as it was. Don't edit them.
+- **A move and every edit of a file that names the moved path are in the same phase**, whichever component that
+  file belongs to (a test of one component can read another's manifest), and no phase freezes a file that names a
+  path it moves. Plan the moves of a piece as one phase, then the README and docs edits; the guard runs in every
+  phase's Verify.
 - **`tests/test_repo_paths.py`** (piece 1) fails when a scanned file names a path under a component, `kubernetes/` or
   `scripts/` that doesn't exist. Every piece keeps it passing.
 - **Tests**: pytest, offline. Change existing tests only to update paths; never weaken an assertion.
@@ -45,6 +49,15 @@ Read from the code on 2026-12-08 (commit 9ec7938). Use these exactly.
   `test_aws_load_balancer_controller.py`, `test_wait_for_endpoint.py`, `test_s3_storage_demo.py`. Some copy scripts and
   manifests into a temporary repository at the same relative paths (e.g.
   `test_up_configmap_survives_a_last_line_without_newline`).
+- Files that name another component's paths (they move with that component's piece): `test_aws_assist_ui_deploy.py`
+  reads `kubernetes/pod-inspector.yaml` and `kubernetes/pod-inspector-public.yaml` (image and annotation
+  comparisons); `test_cluster_autoscaler.py` reads `kubernetes/gco-dev.yaml` and `kubernetes/deploy.yaml`;
+  `test_litellm_db.py` and `kubernetes/litellm-db.yaml` name `scripts/gco-dev-db.sh`; `test_gco_dev_checkpoint_db.py`
+  reads `kubernetes/litellm-db.yaml`; `kubernetes/storage-class.yaml` names `scripts/sweep-ebs-volumes.sh`;
+  `test_litellm_ui.py` and `test_pod_inspector_deploy.py` name `scripts/sweep-litellm-ui-lb.sh` (and its workflow
+  `run:` line); `pod-inspector/audit.py`, `test_pod_inspector_aws.py` and both READMEs name `scripts/aws-cost-audit.ps1`.
+- `tests/test_repo_paths.py` exists (written for piece 1's first run, feature 033, which was stopped): its
+  `find_missing_paths(repo_root)` and `missing_paths_message(missing)` are as Piece 1 says. Piece 1 adds it as is.
 - `pod-inspector/deploy/up.sh` must keep shipping `pod-inspector/*.py` and `index.html` only: the glob stays
   `pod-inspector/*.py` (it does not reach into `deploy/`).
 
