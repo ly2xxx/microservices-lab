@@ -37,4 +37,11 @@
 - Deviations: the same invalid last `grep`; the corrected check on `platform/` finds nothing. `docs/settings.md`,
   `gco-dev.yaml`, `gco-dev-sweep.yaml`, `test_gco_dev_sweep.py`, `test_deploy_workflow.py`, `test_settings_doc.py`,
   `test_readme_personal_instances.py` and `test_gco_dev_workflow.py` named none of the sweep paths (unchanged).
+- Follow-up after the first verification (PR #277): the run's verify passed; its review asked for a test of the
+  no-`cd`/`$(dirname` rule (the plan's grep could not check it) and for the README tree to name `sdlc.yml`, `docs/`
+  and `sdlc/`. `tests/test_repo_layout_piece3.py` gains `test_moved_scripts_run_from_the_repository_root`. Whole suite:
+  871.
+- Security scan: its only blocking findings are KSV-0014 and KSV-0118 on `flixtube/deploy/flixtube.yaml`, the same two
+  the base reports on `kubernetes/deploy.yaml`; the scan keys findings by path, so a 100% rename counts as new. The
+  manifest is unchanged (a pure move); fixing its security context is a behaviour change, out of this epic's scope.
 - Not testable here: a real Deploy, Destroy, gco dev run and sweep with the moved scripts (closing checklist).
