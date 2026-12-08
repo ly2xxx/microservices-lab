@@ -215,6 +215,7 @@ def test_api_graph_does_not_collect_concurrently(server):
     for t in threads:
         t.join(timeout=10)
     assert statuses == [200, 200] and counter.max_active == 1
+    assert counter.calls == 1  # the refresh that waited got the result that had just been collected
 
 
 def test_api_graph_collect_failure_is_502(server):
