@@ -248,7 +248,7 @@ def test_script_passes_bash_syntax_check():
 
 # ---------------------------------------------------------------- the NLB sweep and the workflows
 
-SWEEP = REPO_ROOT / "scripts" / "sweep-litellm-ui-lb.sh"
+SWEEP = REPO_ROOT / "platform" / "sweep-service-nlb.sh"
 CIDR_LINE = "LITELLM_UI_ALLOWED_CIDRS: ${{ vars.LITELLM_UI_ALLOWED_CIDRS }}"
 FAKE_AWS = r"""#!/usr/bin/env bash
 n=$(( $(cat "$RECORD_DIR/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$RECORD_DIR/count"
@@ -373,7 +373,7 @@ def test_destroy_sweep_step_is_immediately_after_classic_elb_and_runs_script():
     names = _step_names(block)
     assert names[names.index("Sweep orphaned Kubernetes Classic ELBs") + 1] == "Sweep orphaned LiteLLM UI load balancer"
     step = _step_block(block, "Sweep orphaned LiteLLM UI load balancer")
-    assert "scripts/sweep-litellm-ui-lb.sh" in step and "if: always()" in step
+    assert "platform/sweep-service-nlb.sh" in step and "if: always()" in step
 
 
 def test_sweep_script_passes_bash_syntax_check():

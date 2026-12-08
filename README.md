@@ -22,25 +22,40 @@ that Terraform for you; `destroy` tears it down again.
 ## Layout
 
 ```
-microservices-lab/
-├── .github/workflows/deploy.yaml   # GitHub Actions pipeline (setup/deploy/destroy)
+microservices-lab/                  # one folder per component; scripts run from this root
+├── .github/workflows/              # deploy.yaml (setup/deploy/destroy), gco-dev.yaml, gco-dev-sweep.yaml, sdlc.yml
 ├── terraform/                      # vendored copy of chapter-7/example-3/aws
 │   ├── backend.tf                  # partial S3 backend (state shared by all jobs)
 │   ├── backend.hcl                 # bucket/key/region for that backend
 │   └── *.tf                        # cluster, IAM, ECR repos, network tags
-├── scripts/
+├── flixtube/deploy/                # the FlixTube app's deploy files
+│   ├── flixtube.yaml               # envsubst template: 3 Deployments + 3 Services
 │   ├── build-images.sh             # builds video-streaming + s3-storage
 │   ├── push-images.sh              # pushes both images to ECR
-│   ├── deploy.sh                   # envsubst + kubectl apply, waits for rollout
+│   ├── up.sh                       # envsubst + kubectl apply, waits for rollout
 │   ├── seed-db.sh                  # imports db-fixture/videos.json into Mongo
-│   ├── verify-cluster.sh           # fails unless cluster + ECR repos exist
-│   └── delete.sh                   # tears down the app
-├── kubernetes/
-│   └── deploy.yaml                 # envsubst template: 3 Deployments + 3 Services
+│   └── down.sh                     # tears down the app
 ├── video-streaming/                # app source (copied from chapter-4)
 ├── s3-storage/                     # app source (copied from chapter-4/azure-storage)
-└── db-fixture/
-    └── videos.json                 # Mongo fixture imported by seed-db.sh
+├── db-fixture/
+│   └── videos.json                 # Mongo fixture imported by flixtube/deploy/seed-db.sh
+├── litellm/deploy/                 # LiteLLM gateway: litellm*.yaml, up.sh, down.sh
+├── gco-dev/deploy/                 # gco dev instances: gco-dev.yaml, up/down/namespace/db/smoke/sweep.sh
+├── pod-inspector/                  # pod inspector app; deploy/ holds its manifests, up.sh, down.sh
+├── aws-assist-ui/                  # AWS assist UI app; deploy/ holds its manifests, up.sh, down.sh
+├── platform/                       # cluster-wide pieces every component relies on
+│   ├── verify-cluster.sh           # fails unless cluster + ECR repos exist
+│   ├── wait-for-endpoint.sh        # waits for a Service's load balancer address
+│   ├── cluster-autoscaler.yaml     # + cluster-autoscaler-up.sh
+│   ├── aws-load-balancer-controller-up.sh
+│   ├── preflight-node-type.sh, reconcile-nodegroups.sh, delete-nodegroups.sh, eks-diagnostics.sh
+│   ├── storage-class.yaml          # gp3 StorageClass (applied by litellm/deploy/up.sh)
+│   └── sweep-ebs-volumes.sh, sweep-legacy-lbc-iam.sh, sweep-service-nlb.sh   # destroy-time clean-up
+├── tools/aws-cost-audit.ps1        # the cost audit as a PowerShell script, for your own machine
+├── e2e/                            # Playwright checks run after a deploy
+├── docs/                           # settings.md and the design documents
+├── sdlc/                           # the SDLC pipeline's feature and epic records
+└── tests/                          # pytest, offline
 ```
 
 ## S3 outage demo
@@ -222,22 +237,22 @@ No verification happens here — that lives at the start of `deploy`.
 2. **Configure AWS credentials** — `aws-actions/configure-aws-credentials`
    injects the static access-key secrets into the job environment for the AWS
    CLI and SDK calls.
-3. **Preflight** — `scripts/verify-cluster.sh` re-checks the cluster and both ECR
+3. **Preflight** — `platform/verify-cluster.sh` re-checks the cluster and both ECR
    repositories before anything is built, so a deploy can never run against a
    missing stack (safeguard in case the stack was deleted after `setup`).
 4. **Login to Amazon ECR** — `aws-actions/amazon-ecr-login` authenticates Docker
    and exposes the registry hostname as `steps.login-ecr.outputs.registry`.
-5. **Build images** — `scripts/build-images.sh` runs `docker build` for both
+5. **Build images** — `flixtube/deploy/build-images.sh` runs `docker build` for both
    services, tagging each as `<registry>/<name>:${GITHUB_SHA}` plus `:latest`.
-6. **Push images** — `scripts/push-images.sh` pushes all four tags to ECR.
+6. **Push images** — `flixtube/deploy/push-images.sh` pushes all four tags to ECR.
 7. **Update kubeconfig** — `aws eks update-kubeconfig --name flixtube` points
    `kubectl` at the cluster.
-8. **Deploy** — `scripts/deploy.sh`:
+8. **Deploy** — `flixtube/deploy/up.sh`:
    - creates/updates the `s3-storage-secrets` Secret (AWS creds for S3 access),
-   - renders `kubernetes/deploy.yaml` with `envsubst` (registry, version, and S3
+   - renders `flixtube/deploy/flixtube.yaml` with `envsubst` (registry, version, and S3
      config injected),
    - `kubectl apply`s it, then waits for the three rollouts.
-9. **Seed database** — `scripts/seed-db.sh` copies `db-fixture/videos.json` into
+9. **Seed database** — `flixtube/deploy/seed-db.sh` copies `db-fixture/videos.json` into
    the Mongo pod and `mongoimport`s it (idempotent upsert).
 
 ### `destroy` — manual only, last in the chain
@@ -247,7 +262,7 @@ No verification happens here — that lives at the start of `deploy`.
 2. **Environment** — the job waits on the `aws-destroy` environment; add
    required reviewers there for the pause.
 3. **Release the load balancer** — `aws eks update-kubeconfig` (tolerating an
-   already-deleted cluster), then `scripts/delete.sh` removes the workloads and
+   already-deleted cluster), then `flixtube/deploy/down.sh` removes the workloads and
    the `video-streaming` Service, which deletes the classic ELB.
 4. **Terraform destroy** — `terraform destroy -auto-approve`, removing the EKS
    cluster, node group, IAM roles and both ECR repositories (`force_delete`).
@@ -289,15 +304,15 @@ $env:ECR_REGISTRY = "940104440342.dkr.ecr.eu-west-1.amazonaws.com"
 aws ecr get-login-password --region $env:AWS_REGION |
   docker login --username AWS --password-stdin $env:ECR_REGISTRY
 
-bash ./scripts/build-images.sh
-bash ./scripts/push-images.sh
+bash ./flixtube/deploy/build-images.sh
+bash ./flixtube/deploy/push-images.sh
 aws eks update-kubeconfig --region $env:AWS_REGION --name flixtube
-bash ./scripts/deploy.sh
-bash ./scripts/seed-db.sh
+bash ./flixtube/deploy/up.sh
+bash ./flixtube/deploy/seed-db.sh
 ```
 
-> On Windows PowerShell 5, call the scripts with `bash ./scripts/...` (as shown)
-> rather than `./scripts/...`, and never pass `-out=...` with a bare `=` to
+> On Windows PowerShell 5, call the scripts with `bash ./flixtube/deploy/...` (as shown)
+> rather than `./flixtube/deploy/...`, and never pass `-out=...` with a bare `=` to
 > terraform — use the space form `-out flixtube.tfplan`.
 
 ## Teardown
@@ -311,7 +326,7 @@ repositories. A normal push never runs this job.
 Remove only the application from the cluster (keeps the cluster and ECR images):
 
 ```powershell
-bash ./scripts/delete.sh
+bash ./flixtube/deploy/down.sh
 ```
 
 To remove **everything** from your machine instead, point Terraform at the same
@@ -329,14 +344,14 @@ terraform destroy
 |---|---|
 | Pod `ImagePullBackOff` | ECR repo missing, wrong image tag, or the EKS node role lacks `ecr:BatchCheckLayerAvailability`. Re-run `terraform apply` to ensure repos exist; chapter-7 attaches `AmazonEC2ContainerRegistryReadOnly` to the node role. |
 | `video-streaming` Service stays `<pending>` | Load balancer can't find subnets. Chapter-7 tags the default-VPC public subnets with `kubernetes.io/role/elb=1`; verify with `kubectl get events --field-selector involvedObject.name=video-streaming`. |
-| `/video` returns 500 | Mongo isn't seeded (run `seed-db.sh`) or the S3 object/path doesn't exist. Check `kubectl logs deploy/video-streaming` and `deploy/s3-storage`. |
+| `/video` returns 500 | Mongo isn't seeded (run `flixtube/deploy/seed-db.sh`) or the S3 object/path doesn't exist. Check `kubectl logs deploy/video-streaming` and `deploy/s3-storage`. |
 | `/video` returns 404 | The id isn't in the `videos` collection or the S3 key (`S3_KEY_PREFIX + videoPath`) is missing. |
 | `kubectl rollout status` times out for `s3-storage` | Invalid/missing AWS creds or S3 bucket region; the pod crashes because `AWS_REGION`/`S3_BUCKET` are required. |
 | `setup` fails: "cluster already exists" / "already exists" on IAM roles | Terraform state in S3 is empty while the stack exists from a local `apply`. Run the one-time state migration in Prerequisites. |
 | `setup` fails at `terraform init`: AccessDenied on the backend | The access key lacks `s3:GetObject`/`PutObject`/`ListBucket` on `tfstate-940104440342-ap-east-1`, or `terraform/backend.hcl` points at the wrong bucket/region. |
-| `destroy` ends with `DependencyViolation` / subnet or ELB still in use | The classic load balancer was not released yet. Re-run the `destroy` job after a few minutes; `scripts/delete.sh` deletes the Service that owns the ELB. |
+| `destroy` ends with `DependencyViolation` / subnet or ELB still in use | The classic load balancer was not released yet. Re-run the `destroy` job after a few minutes; `flixtube/deploy/down.sh` deletes the Service that owns the ELB. |
 | Push images fails with "repository with name 'video-streaming' does not exist" | The ECR repositories are gone (stack destroyed or never provisioned). `setup` now runs before `deploy` on every push, so re-run the workflow; if it persists, read the `setup` job log. |
-| `deploy` at "Preflight — cluster and ECR repositories must exist" | The stack is missing even though `setup` succeeded (deleted afterwards?), or the `aws-setup` environment has no reviewers and `setup` was skipped. Re-run and approve `setup`; the preflight runs `scripts/verify-cluster.sh`. |
+| `deploy` at "Preflight — cluster and ECR repositories must exist" | The stack is missing even though `setup` succeeded (deleted afterwards?), or the `aws-setup` environment has no reviewers and `setup` was skipped. Re-run and approve `setup`; the preflight runs `platform/verify-cluster.sh`. |
 | Run shows *Waiting for approval* | The `setup` (or `destroy`) job is paused on its environment. Open the run → **Review deployments** → approve. This is intentional: pushes never provision on their own. |
 | `deploy` is skipped | `setup` did not succeed — open the `setup` job and fix that failure first (the dependency is intentional). |
 | `destroy` reports there is no state to remove | The stack was never applied through this repo's S3 backend — nothing to destroy, or the migration step was skipped. |

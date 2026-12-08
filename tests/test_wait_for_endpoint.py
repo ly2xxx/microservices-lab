@@ -1,4 +1,4 @@
-"""Tests for scripts/wait-for-endpoint.sh.
+"""Tests for platform/wait-for-endpoint.sh.
 
 The script polls kubectl for a LoadBalancer ingress host, waits until the host
 resolves and answers HTTP below 500, and then prints http://<host>. We drive it
@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = REPO_ROOT / "scripts" / "wait-for-endpoint.sh"
+SCRIPT = REPO_ROOT / "platform" / "wait-for-endpoint.sh"
 
 
 def _posix_path(p: Path) -> str:

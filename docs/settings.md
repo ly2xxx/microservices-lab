@@ -40,7 +40,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 | `S3_AWS_REGION` | no | `ap-east-1` | deploy, s3-storage | May be a variable or a secret. Region of the bucket s3-storage serves videos from. |
 | `S3_BUCKET` | no | `tfstate-940104440342-ap-east-1` | deploy, s3-storage | May be a variable or a secret. Bucket s3-storage serves videos from. |
 | `S3_KEY_PREFIX` | no | `ai-agents-on-eks/` | deploy, s3-storage | May be a variable or a secret. Key prefix of the videos in the bucket. |
-| `FREE_TIER_ONLY` | no | `true` | infrastructure, deploy | Unless `false`, the setup job's preflight (`scripts/preflight-node-type.sh`) refuses a node instance type that isn't free-tier eligible (an AWS Free plan account can launch nothing else). |
+| `FREE_TIER_ONLY` | no | `true` | infrastructure, deploy | Unless `false`, the setup job's preflight (`platform/preflight-node-type.sh`) refuses a node instance type that isn't free-tier eligible (an AWS Free plan account can launch nothing else). |
 | `DEPLOY_PROFILE` | no | `dev` | deploy, litellm, gco-dev, pod-inspector, aws-assist-ui | `dev` or `production`. Decides the LiteLLM console's default: dev opens it to the internet (with a warning), production fails closed. See README `## LiteLLM console`. Also the pod inspector's: dev (with `LITELLM_MASTER_KEY`) gets a public load balancer, production none (README `## Pod inspector`). |
 | `LITELLM_UI_ALLOWED_CIDRS` | no | blank | deploy, litellm, gco-dev | Who reaches the LiteLLM console: blank (dev: open to `0.0.0.0/0`; production: removed), `off` (removed), or comma-separated CIDRs (restricted). |
 | `GCO_OLLAMA_MODEL` | no | none | gco-dev | Model for an instance started with `llm: direct`. |
@@ -63,7 +63,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 
 ## Service environment
 
-Set in `kubernetes/deploy.yaml`; the deploy renders the `S3_*` values from the GitHub settings above. The pod
+Set in `flixtube/deploy/flixtube.yaml`; the deploy renders the `S3_*` values from the GitHub settings above. The pod
 inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspector/README.md`).
 
 | Name | Required | Default | Used by | What it does |
@@ -76,7 +76,7 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `CB_RESET_TIMEOUT_MS` | no | `15000` (manifest) | s3-storage | How long the open circuit breaker waits before trying S3 again. |
 | `S3_CONNECTION_TIMEOUT_MS` | no | `1000` (manifest) | s3-storage | Timeout for connecting to S3. |
 | `S3_REQUEST_TIMEOUT_MS` | no | `3000` (manifest) | s3-storage | Timeout for one S3 request. |
-| `AWS_ACCESS_KEY_ID` | yes | from Secret `s3-storage-secrets` | s3-storage | The key s3-storage reads the bucket with; `scripts/deploy.sh` makes the Secret from the deploy's AWS credentials. |
+| `AWS_ACCESS_KEY_ID` | yes | from Secret `s3-storage-secrets` | s3-storage | The key s3-storage reads the bucket with; `flixtube/deploy/up.sh` makes the Secret from the deploy's AWS credentials. |
 | `AWS_SECRET_ACCESS_KEY` | yes | from Secret `s3-storage-secrets` | s3-storage | Secret for that key, from the same Secret. |
 | `DBHOST` | yes | `mongodb://db:27017` (manifest) | video-streaming, db | MongoDB address. |
 | `DBNAME` | yes | `video-streaming` (manifest) | video-streaming, db | MongoDB database. |

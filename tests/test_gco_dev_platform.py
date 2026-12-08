@@ -31,7 +31,7 @@ def run_verify_cluster(tmp_path: Path, env: dict[str, str]) -> tuple[subprocess.
     log = tmp_path / "aws.log"
     full = {k: v for k, v in os.environ.items() if k != "ECR_REPOSITORIES"}
     full.update(env, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", AWS_LOG=str(log))
-    proc = subprocess.run(["bash", "scripts/verify-cluster.sh"], cwd=REPO_ROOT, env=full, text=True, capture_output=True)
+    proc = subprocess.run(["bash", "platform/verify-cluster.sh"], cwd=REPO_ROOT, env=full, text=True, capture_output=True)
     return proc, (log.read_text().splitlines() if log.exists() else [])
 
 

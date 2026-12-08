@@ -243,7 +243,7 @@ resource "aws_eks_pod_identity_association" "ebs_csi" {
 
 # The AWS Load Balancer Controller's AWS permissions, given to its pod through
 # EKS Pod Identity. The controller itself is installed from its Helm chart by
-# scripts/aws-load-balancer-controller-up.sh (the deploy job) and dies with the
+# platform/aws-load-balancer-controller-up.sh (the deploy job) and dies with the
 # cluster; everything AWS-side below is Terraform-managed so `terraform destroy`
 # removes it instead of leaving orphan IAM behind.
 #
@@ -260,7 +260,7 @@ resource "aws_eks_pod_identity_association" "ebs_csi" {
 # (Get the current association id with `aws eks list-pod-identity-associations
 # --cluster-name flixtube` if it differs.) The legacy, broken
 # `aws-load-balancer-controller` role (an earlier IRSA attempt with a `:aud`
-# trust condition) is removed by scripts/sweep-legacy-lbc-iam.sh during destroy;
+# trust condition) is removed by platform/sweep-legacy-lbc-iam.sh during destroy;
 # it must be gone before Terraform deletes the shared policy above.
 resource "aws_iam_role" "aws_load_balancer_controller" {
   name        = "${var.app_name}-aws-load-balancer-controller"
