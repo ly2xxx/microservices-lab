@@ -377,3 +377,61 @@ def test_eks_list_clusters_pages(fake):
                                               ("Interface for NAT Gateway nat-1", ""), ("primary", ""), ("", "")])
 def test_lb_name_from_eni_description(description, name):
     assert graph._lb_name_from_eni_description(description) == name
+
+
+# ---------------------------------------------------------------- phase 4: collect and the whole account
+
+def test_approved_fake_account_exact_edges_flags_and_unique_ids(fake):
+    g = _build(fake)
+    assert g["errors"] == []
+    ids = [n["id"] for n in g["nodes"]]
+    assert len(ids) == len(set(ids))
+    assert set(ids) == {
+        "internet", "eip:eipalloc-1", "eip:eipalloc-2", "eip:eipalloc-3", "eip:eipalloc-4", "eip:eipalloc-nat",
+        "eip:eipalloc-instance", "nat:nat-1", "nat:nat-pending", "i:i-healthy", "i:i-unhealthy", "i:i-stopped",
+        "i:i-classic", "vol:vol-pvc", "vol:vol-free", "lb:nlb-a", "lb:alb-internal", "lb:nlb-no-targets", "lb:classic-a",
+        "lb:classic-empty", "svc:default/web", "svc:default/classic", "eks:cluster-a"}
+    assert _edges(g) == {
+        ("internet", "eip:eipalloc-1", ""), ("internet", "eip:eipalloc-2", ""), ("internet", "eip:eipalloc-3", ""),
+        ("internet", "eip:eipalloc-4", ""), ("internet", "eip:eipalloc-nat", ""), ("internet", "eip:eipalloc-instance", ""),
+        ("eip:eipalloc-1", "lb:nlb-a", ""), ("eip:eipalloc-2", "lb:nlb-a", ""), ("eip:eipalloc-3", "lb:nlb-a", ""),
+        ("eip:eipalloc-nat", "nat:nat-1", ""), ("eip:eipalloc-instance", "i:i-healthy", ""),
+        ("internet", "lb:nlb-no-targets", ""), ("internet", "lb:classic-a", ""),
+        ("lb:nlb-a", "svc:default/web", ""), ("lb:classic-a", "svc:default/classic", ""),
+        ("lb:nlb-a", "i:i-healthy", "8080 healthy"), ("lb:nlb-a", "i:i-unhealthy", "8081 unhealthy"),
+        ("lb:classic-a", "i:i-classic", "registered"), ("i:i-healthy", "vol:vol-pvc", ""),
+        ("i:i-healthy", "eks:cluster-a", ""), ("i:i-unhealthy", "eks:cluster-a", "")}
+    assert len(g["edges"]) == len(_edges(g))  # no edge twice
+    assert {n["id"]: n["flags"] for n in g["nodes"] if n["flags"]} == {
+        "eip:eipalloc-4": ["idle"], "vol:vol-free": ["unattached"], "lb:alb-internal": ["no targets"],
+        "lb:nlb-no-targets": ["no targets"], "lb:classic-empty": ["no targets"], "i:i-unhealthy": ["unhealthy"],
+        "i:i-stopped": ["stopped"]}
+    json.dumps(g)  # the route sends it as JSON
+
+
+class _NoCallAccount:
+    def __call__(self, request):
+        raise AssertionError(f"unexpected AWS call {request['path']}")
+
+
+def test_collect_empty_regions_makes_no_aws_calls(fake):
+    fake.respond = _NoCallAccount()
+    result = graph.collect(_client(fake), [])
+    assert result["regions"] == [] and result["graphs"] == []
+    assert datetime.fromisoformat(result["generated"]).tzinfo is not None
+    assert fake.requests == []
+
+
+def test_collect_returns_one_graph_per_region_in_order(fake):
+    result = graph.collect(_client(fake), ["eu-west-1", "us-east-1"])
+    assert set(result) == {"generated", "regions", "graphs"} and result["regions"] == ["eu-west-1", "us-east-1"]
+    assert [g["region"] for g in result["graphs"]] == ["eu-west-1", "us-east-1"]
+    assert datetime.fromisoformat(result["generated"]).tzinfo is not None
+
+
+def test_collect_isolates_region_errors(fake):
+    fake.respond.fail_region = "us-east-1"
+    first, second = graph.collect(_client(fake), ["eu-west-1", "us-east-1"])["graphs"]
+    assert first["errors"] == []
+    assert [e["step"] for e in second["errors"]] == ["DescribeAddresses"] and isinstance(second["errors"][0]["error"], str)
+    assert "i:i-healthy" in _nodes(second) and not [n for n in second["nodes"] if n["kind"] == "eip"]

@@ -8,6 +8,7 @@ from __future__ import annotations
 import pathlib
 import re
 import sys
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 try:
@@ -352,3 +353,9 @@ def build_graph(client, region: str) -> dict:
         for instance_id in lb["instances"]:
             _add_edge(nodes, edges, seen, f"lb:{lb['name']}", f"i:{instance_id}", "registered")
     return {"region": region, "nodes": list(nodes.values()), "edges": edges, "errors": errors}
+
+
+def collect(client, regions: list) -> dict:
+    """One graph per region, in order; a failing call only adds to that region's errors."""
+    return {"generated": datetime.now(timezone.utc).isoformat(), "regions": list(regions),
+            "graphs": [build_graph(client, region) for region in regions]}
