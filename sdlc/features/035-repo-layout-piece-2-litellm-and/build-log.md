@@ -14,8 +14,8 @@ working tree only (#267), and the plan was re-written (issue #268) before anythi
   `tests/test_repo_layout_piece2.py` (PR #269).
 - Verify: the plan's block — passed (449 tests; 13 renames; frozen files, out-of-scope folders, step names and
   `.gitleaksignore` fingerprints unchanged). Whole suite: 863.
-- Deviations: `tests/test_deploy_workflow.py` and `tests/test_litellm_storage.py` named none of the moved paths
-  (unchanged). Beyond literal paths and joins: `tests/test_litellm_ui.py` found the LiteLLM steps by the substring
+- Deviations: `tests/test_deploy_workflow.py` named none of the moved paths (unchanged); `tests/test_litellm_storage.py`
+  is changed (it named `litellm/deploy/down.sh`'s old path). Beyond literal paths and joins: `tests/test_litellm_ui.py` found the LiteLLM steps by the substring
   `"litellm-up.sh"`, now `"litellm/deploy/up.sh"` (else the check would match nothing); `tests/test_gco_dev_llm.py`'s
   `run:` regex escapes the new path; `tests/test_litellm_gateway.py`'s temporary repository creates `litellm/deploy/`
   instead of `scripts/`; `gco-dev/deploy/smoke.sh`'s usage comment names its new path.
