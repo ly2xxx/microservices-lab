@@ -101,8 +101,71 @@ class _GraphAccount:
             return xml(f"<DescribeNatGatewaysResponse{EC2}><natGatewaySet>{NATS}</natGatewaySet></DescribeNatGatewaysResponse>")
         return self.more(action, form, request)
 
-    def more(self, action, form, request):  # later phases answer the rest
+    def more(self, action, form, request):
+        if action in ("DescribeLoadBalancers", "DescribeTags", "DescribeTargetGroups", "DescribeTargetHealth"):
+            return 200, self.elb(action, form), "text/xml"
+        return self.later(action, form, request)
+
+    def later(self, action, form, request):  # phase 3 answers network interfaces and EKS
         return _error("Unknown", f"unexpected call {action}")
+
+    # ---- load balancers
+    V2 = [[("nlb-a", "network", "internet-facing"), ("nlb-no-targets", "network", "internet-facing")],
+          [("alb-internal", "application", "internal")]]
+    V2_TAGS = {"nlb-a": {"kubernetes.io/service-name": "default/web", "elbv2.k8s.aws/cluster": "cluster-a"}}
+    CLASSIC = [("classic-a", "internet-facing", ["i-classic"]), ("classic-empty", "internal", [])]
+    CLASSIC_TAGS = {"classic-a": {"kubernetes.io/service-name": "default/classic"}}
+    TARGET_GROUPS = [("tg-healthy", "nlb-a", "30080")]
+    HEALTH = {"tg-healthy": [("i-healthy", "8080", "healthy"), ("i-unhealthy", "8081", "unhealthy")]}
+
+    @staticmethod
+    def arn(kind, name):
+        return f"arn:aws:elasticloadbalancing:eu-west-1:1:{kind}/{name}"
+
+    def elb(self, action, form):
+        v2 = form["Version"] == "2015-12-01"
+        ns = ' xmlns="http://elasticloadbalancing.amazonaws.com/doc/%s/"' % form["Version"]
+        wrap = lambda inner: f"<{action}Response{ns}><{action}Result>{inner}</{action}Result></{action}Response>"  # noqa: E731
+        if action == "DescribeLoadBalancers" and v2:
+            page = 1 if form.get("Marker") == "lb-page-2" else 0
+            members = "".join(
+                f"<member><LoadBalancerArn>{self.arn('loadbalancer/net', n)}</LoadBalancerArn><LoadBalancerName>{n}"
+                f"</LoadBalancerName><Type>{kind}</Type><Scheme>{scheme}</Scheme><DNSName>{n}.elb.local</DNSName>"
+                f"<State><Code>active</Code></State></member>" for n, kind, scheme in self.V2[page])
+            marker = "" if page or len(self.V2) == 1 else "<NextMarker>lb-page-2</NextMarker>"
+            return wrap(f"<LoadBalancers>{members}</LoadBalancers>{marker}")
+        if action == "DescribeLoadBalancers":
+            members = "".join(
+                f"<member><LoadBalancerName>{n}</LoadBalancerName><DNSName>{n}.elb.local</DNSName><Scheme>{scheme}</Scheme>"
+                "<Instances>" + "".join(f"<member><InstanceId>{i}</InstanceId></member>" for i in instances)
+                + "</Instances></member>" for n, scheme, instances in self.CLASSIC)
+            return wrap(f"<LoadBalancerDescriptions>{members}</LoadBalancerDescriptions>")
+        if action == "DescribeTags":
+            if v2:
+                keys = [v for k, v in sorted(form.items()) if k.startswith("ResourceArns.member.")]
+                pairs = [(k, self.V2_TAGS.get(k.rsplit("/", 1)[-1], {})) for k in keys]
+                field = "ResourceArn"
+            else:
+                keys = [v for k, v in sorted(form.items()) if k.startswith("LoadBalancerNames.member.")]
+                pairs = [(k, self.CLASSIC_TAGS.get(k, {})) for k in keys]
+                field = "LoadBalancerName"
+            members = "".join(f"<member><{field}>{k}</{field}><Tags>" + "".join(
+                f"<member><Key>{tk}</Key><Value>{tv}</Value></member>" for tk, tv in tags.items()) + "</Tags></member>"
+                for k, tags in pairs)
+            return wrap(f"<TagDescriptions>{members}</TagDescriptions>")
+        if action == "DescribeTargetGroups":
+            members = "".join(
+                f"<member><TargetGroupArn>{self.arn('targetgroup', tg)}</TargetGroupArn><TargetGroupName>{tg}"
+                f"</TargetGroupName><Port>{port}</Port><TargetType>instance</TargetType><LoadBalancerArns><member>"
+                f"{self.arn('loadbalancer/net', lb)}</member></LoadBalancerArns></member>"
+                for tg, lb, port in self.TARGET_GROUPS)
+            return wrap(f"<TargetGroups>{members}</TargetGroups>")
+        if action == "DescribeTargetHealth":
+            tg = form["TargetGroupArn"].rsplit("/", 1)[-1]
+            members = "".join(f"<member><Target><Id>{i}</Id><Port>{port}</Port></Target><TargetHealth><State>{state}"
+                              f"</State></TargetHealth></member>" for i, port, state in self.HEALTH.get(tg, []))
+            return wrap(f"<TargetHealthDescriptions>{members}</TargetHealthDescriptions>")
+        raise AssertionError(action)
 
 
 @pytest.fixture
@@ -177,3 +240,55 @@ def test_error_isolation_keeps_other_ec2_nodes(fake):
     assert len(errors) == 1 and isinstance(errors[0]["error"], str)
     kinds = {n["kind"] for n in g["nodes"]}
     assert "eip" in kinds and "volume" in kinds and "instance" not in kinds
+
+
+# ---------------------------------------------------------------- phase 2: load balancers, tags and targets
+
+def test_load_balancer_nodes_details_and_targets(fake):
+    g = _build(fake)
+    nodes, edges = _nodes(g), _edges(g)
+    assert nodes["lb:nlb-a"]["detail"] == {"type": "network", "scheme": "internet-facing", "dns": "nlb-a.elb.local",
+                                           "state": "active"}
+    assert nodes["lb:classic-a"]["detail"] == {"type": "classic", "scheme": "internet-facing",
+                                               "dns": "classic-a.elb.local", "state": ""}
+    for lb in ("lb:alb-internal", "lb:nlb-no-targets", "lb:classic-empty"):
+        assert nodes[lb]["flags"] == ["no targets"], lb
+    assert nodes["i:i-unhealthy"]["flags"] == ["unhealthy"] and nodes["lb:nlb-a"]["flags"] == []
+    for edge in (("lb:nlb-a", "svc:default/web", ""), ("lb:classic-a", "svc:default/classic", ""),
+                 ("lb:nlb-a", "i:i-healthy", "8080 healthy"), ("lb:nlb-a", "i:i-unhealthy", "8081 unhealthy"),
+                 ("lb:classic-a", "i:i-classic", "registered")):
+        assert edge in edges, edge
+    assert nodes["svc:default/web"]["kind"] == "k8s_service" and nodes["svc:default/web"]["label"] == "default/web"
+
+
+def test_load_balancer_paging(fake):
+    nodes = _nodes(_build(fake))
+    v2 = [form for action, form in fake.respond.calls if action == "DescribeLoadBalancers" and form["Version"] == "2015-12-01"]
+    assert "lb:alb-internal" in nodes and len(v2) == 2 and v2[1]["Marker"] == "lb-page-2"
+
+
+class _TagBatchAccount(_GraphAccount):
+    V2 = [[(f"v2-{n}", "network", "internal") for n in range(25)]]
+    V2_TAGS = {f"v2-{n}": {"kubernetes.io/service-name": f"default/v2-{n}"} for n in range(25)}
+    CLASSIC = [(f"classic-{n}", "internal", []) for n in range(25)]
+    CLASSIC_TAGS = {f"classic-{n}": {"kubernetes.io/service-name": f"default/classic-{n}"} for n in range(25)}
+    TARGET_GROUPS = []
+
+
+def test_tag_batches_do_not_exceed_twenty(fake):
+    fake.respond = _TagBatchAccount()
+    g = _build(fake)
+    nodes, edges = _nodes(g), _edges(g)
+    tag_forms = [form for action, form in fake.respond.calls if action == "DescribeTags"]
+    v2 = [f for f in tag_forms if f["Version"] == "2015-12-01"]
+    classic = [f for f in tag_forms if f["Version"] == "2012-06-01"]
+    for forms, prefix in ((v2, "ResourceArns.member."), (classic, "LoadBalancerNames.member.")):
+        assert [sum(k.startswith(prefix) for k in f) for f in forms] == [20, 5]
+        for f in forms:
+            numbers = sorted(int(k[len(prefix):]) for k in f if k.startswith(prefix))
+            assert numbers == list(range(1, len(numbers) + 1))
+            assert set(f) - {"Action", "Version"} == {k for k in f if k.startswith(prefix)}
+    for n in range(25):
+        assert (f"lb:v2-{n}", f"svc:default/v2-{n}", "") in edges
+        assert (f"lb:classic-{n}", f"svc:default/classic-{n}", "") in edges
+    assert len([i for i in nodes if i.startswith("svc:")]) == 50
