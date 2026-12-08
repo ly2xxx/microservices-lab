@@ -174,6 +174,6 @@ def test_deploy_manifest_container_requests():
 
 
 def test_gco_dev_pod_template_has_safe_to_evict_annotation():
-    manifest = read("kubernetes/gco-dev.yaml")
+    manifest = read("gco-dev/deploy/gco-dev.yaml")
     template = manifest[manifest.index("  template:\n"):manifest.index("    spec:\n")]
     assert 'cluster-autoscaler.kubernetes.io/safe-to-evict: "true"' in template

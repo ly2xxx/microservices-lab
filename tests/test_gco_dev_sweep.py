@@ -14,7 +14,7 @@ def read(path: str) -> str:
 
 
 FAKE_KUBECTL = """#!/usr/bin/env bash
-# The checkpoint-database drop's probes (scripts/gco-dev-db.sh) find no Postgres and aren't logged.
+# The checkpoint-database drop's probes (gco-dev/deploy/db.sh) find no Postgres and aren't logged.
 case "$*" in
   "get namespace llm"*|"get statefulset litellm-db"*) exit 1 ;;
 esac
@@ -41,7 +41,7 @@ def run_sweep(tmp_path: Path, namespace_lines: list[str], env: dict[str, str] | 
                 FAKE_KUBECTL_NAMESPACES=str(tmp_path / "namespaces"), **(env or {}))
     if now is not None:
         full["NOW"] = now
-    return subprocess.run(["bash", "scripts/gco-dev-sweep.sh"], cwd=repo_root(), env=full, text=True,
+    return subprocess.run(["bash", "gco-dev/deploy/sweep.sh"], cwd=repo_root(), env=full, text=True,
                           capture_output=True, check=False)
 
 
@@ -98,7 +98,7 @@ def test_sweep_default_now_uses_date_plus_s(tmp_path):
 
 
 def test_sweep_script_passes_bash_syntax_check():
-    subprocess.run(["bash", "-n", "scripts/gco-dev-sweep.sh"], cwd=repo_root(), check=True)
+    subprocess.run(["bash", "-n", "gco-dev/deploy/sweep.sh"], cwd=repo_root(), check=True)
 
 
 # ---------------------------------------------------------------- the hourly sweep workflow
@@ -151,7 +151,7 @@ def test_sweep_workflow_missing_cluster_notice_and_success():
 def test_sweep_workflow_success_path_updates_kubeconfig_and_runs_sweep():
     text = workflow_text()
     assert 'aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"' in text
-    assert "bash ./scripts/gco-dev-sweep.sh" in text
+    assert "bash ./gco-dev/deploy/sweep.sh" in text
     assert text.count("if: steps.cluster.outputs.exists == 'true'") == 2
 
 
@@ -190,7 +190,7 @@ def test_destroy_job_has_gco_dev_step_between_existing_steps():
 
 def test_destroy_gco_dev_step_has_exact_run_text():
     run = step_run_line(read(".github/workflows/deploy.yaml"), "Delete gco dev instances (releases their load balancers)")
-    assert run == 'ALL=1 bash ./scripts/gco-dev-sweep.sh || echo "No gco dev instances to delete."'
+    assert run == 'ALL=1 bash ./gco-dev/deploy/sweep.sh || echo "No gco dev instances to delete."'
 
 
 def test_readme_has_personal_gco_instances_section():

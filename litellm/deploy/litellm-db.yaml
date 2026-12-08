@@ -1,8 +1,8 @@
 #
 # Postgres for LiteLLM (docs/litellm-console.md): spend logs, and models edited in the admin UI.
 # One replica on a 1 GiB gp3 volume. The password comes from the Secret litellm-db, which
-# scripts/litellm-up.sh creates once and then reuses. Only the LiteLLM pods and gco dev namespaces (each with its
-# own database and role, scripts/gco-dev-db.sh) may connect.
+# litellm/deploy/up.sh creates once and then reuses. Only the LiteLLM pods and gco dev namespaces (each with its
+# own database and role, gco-dev/deploy/db.sh) may connect.
 #
 ---
 apiVersion: apps/v1
@@ -127,7 +127,7 @@ spec:
             matchLabels:
               app: litellm
         # gco dev instances use their own database here for scorecard approval checkpoints
-        # (scripts/gco-dev-db.sh, docs/scorecard-approval.md).
+        # (gco-dev/deploy/db.sh, docs/scorecard-approval.md).
         - namespaceSelector:
             matchLabels:
               app.kubernetes.io/part-of: gco-dev

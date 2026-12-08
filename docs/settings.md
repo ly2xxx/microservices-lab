@@ -23,7 +23,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 | `AWS_ACCESS_KEY_ID` | yes | none | infrastructure, deploy, gco-dev | AWS access key for Terraform, EKS, ECR and the gco dev workflows. |
 | `AWS_SECRET_ACCESS_KEY` | yes | none | infrastructure, deploy, gco-dev | Secret for `AWS_ACCESS_KEY_ID`. |
 | `LITELLM_MASTER_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev, pod-inspector, aws-assist-ui | The gateway's master key, also the console login (`admin` + this key) and the pod inspector's password (any user name). Without it the deploy skips the gateway and `gco dev` needs `llm: direct`. Use a long random value. |
-| `LITELLM_OLLAMA_API_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev | ollama.com key the gateway uses upstream. `scripts/litellm-up.sh` exits without it. |
+| `LITELLM_OLLAMA_API_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev | ollama.com key the gateway uses upstream. `litellm/deploy/up.sh` exits without it. |
 | `GCO_DEV_ADMIN_TOKEN` | for gco dev instances | none | gco-dev | Admin token written to each instance's `secrets.toml` (open the instance with `?admin=<token>`). |
 | `GCO_OLLAMA_API_KEY` | no | none | gco-dev | ollama.com key for an instance started with `llm: direct`. |
 | `GCO_LEAGUE_UPLOAD_CODE` | no | none | gco-dev | League upload code for gco's scorecard submissions on an `llm: litellm` instance; without it the feature stays off. |
@@ -93,7 +93,7 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 
 ## gco dev instance settings
 
-Written by `scripts/gco-dev-up.sh` into each instance's `secrets.toml` (Secret `gco-secrets`), from the GitHub
+Written by `gco-dev/deploy/up.sh` into each instance's `secrets.toml` (Secret `gco-secrets`), from the GitHub
 settings above; only non-empty values are written. Read them back with
 `kubectl get secret gco-secrets -n gco-<user> -o jsonpath='{.data.secrets\.toml}' | base64 -d`.
 
@@ -104,5 +104,5 @@ settings above; only non-empty values are written. Read them back with
 | `OLLAMA_MODEL` | no | none | gco-dev | From `GCO_OLLAMA_MODEL` (`llm: direct` only). |
 | `LITELLM_API_KEY` | for the LiteLLM route | none | gco-dev, litellm | From `LITELLM_MASTER_KEY` (`llm: litellm`): the key gco presents to the gateway. |
 | `LITELLM_BASE_URL` | for the LiteLLM route | none | gco-dev, litellm | `http://litellm.llm.svc.cluster.local:4000` on `llm: litellm`. |
-| `GCO_CHECKPOINT_DB_URL` | for scorecard submissions | none | gco-dev, litellm | The instance's own database in the shared Postgres (`scripts/gco-dev-db.sh`), made by each `llm: litellm` run. |
+| `GCO_CHECKPOINT_DB_URL` | for scorecard submissions | none | gco-dev, litellm | The instance's own database in the shared Postgres (`gco-dev/deploy/db.sh`), made by each `llm: litellm` run. |
 | `LEAGUE_UPLOAD_CODE` | for scorecard submissions | none | gco-dev | From `GCO_LEAGUE_UPLOAD_CODE`; with `GCO_CHECKPOINT_DB_URL` it turns scorecard submissions on. |

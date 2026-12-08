@@ -1,6 +1,6 @@
 #
 # Encrypted gp3 EBS volumes through the EBS CSI driver (Terraform aws_eks_addon.ebs_csi). Rendered by
-# scripts/litellm-up.sh with envsubst restricted to ${EKS_CLUSTER_NAME}: every volume carries the tag
+# litellm/deploy/up.sh with envsubst restricted to ${EKS_CLUSTER_NAME}: every volume carries the tag
 # microservices-lab/cluster=<cluster>, which scripts/sweep-ebs-volumes.sh uses after a destroy.
 #
 ---

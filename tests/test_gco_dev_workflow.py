@@ -7,7 +7,7 @@ import subprocess
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SMOKE = REPO_ROOT / "scripts" / "gco-dev-smoke.sh"
+SMOKE = REPO_ROOT / "gco-dev" / "deploy" / "smoke.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "gco-dev.yaml"
 FAKE_CURL = """#!/usr/bin/env bash
 url="${@: -1}"
@@ -121,7 +121,7 @@ def test_common_steps_run_in_order():
 
 def test_namespace_step_writes_github_env():
     block = steps(workflow_text())["Resolve namespace"]
-    for part in ('scripts/gco-dev-namespace.sh "${{ github.actor }}"', "NAMESPACE=", '>> "$GITHUB_ENV"'):
+    for part in ('gco-dev/deploy/namespace.sh "${{ github.actor }}"', "NAMESPACE=", '>> "$GITHUB_ENV"'):
         assert part in block
 
 
@@ -147,7 +147,7 @@ def test_down_runs_script_and_one_line_summary():
     all_steps = steps(workflow_text())
     destroy, summary = all_steps["Destroy instance"], all_steps["Summarise destroy"]
     assert "if: inputs.action == 'down'" in destroy and "NAMESPACE: ${{ env.NAMESPACE }}" in destroy
-    assert "run: bash scripts/gco-dev-down.sh" in destroy
+    assert "run: bash gco-dev/deploy/down.sh" in destroy
     assert "if: inputs.action == 'down'" in summary and summary.count("echo ") == 1
     assert "gco dev instance destroyed: ${NAMESPACE}" in summary and "$GITHUB_STEP_SUMMARY" in summary
     assert "secrets." not in summary
@@ -214,7 +214,7 @@ def test_up_script_env_contains_required_and_optional_values():
     for line in ("if: inputs.action == 'up'", "NAMESPACE: ${{ env.NAMESPACE }}", "OWNER: ${{ env.OWNER }}",
                  "EXPIRES_AT: ${{ env.EXPIRES_AT }}", "GCO_IMAGE: ${{ env.GCO_IMAGE }}",
                  "ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}", "OLLAMA_API_KEY: ${{ secrets.GCO_OLLAMA_API_KEY }}",
-                 "OLLAMA_MODEL: ${{ vars.GCO_OLLAMA_MODEL }}", "run: bash scripts/gco-dev-up.sh"):
+                 "OLLAMA_MODEL: ${{ vars.GCO_OLLAMA_MODEL }}", "run: bash gco-dev/deploy/up.sh"):
         assert line in block
     assert "OLLAMA" not in block.split("env:")[0]  # the condition doesn't need the Ollama settings
 
@@ -225,7 +225,7 @@ def test_wait_for_endpoint_before_smoke():
     for part in ("SERVICE: gco", "NAMESPACE: ${{ env.NAMESPACE }}", 'TIMEOUT_SECONDS: "600"',
                  "bash scripts/wait-for-endpoint.sh", "INSTANCE_URL=", '"$GITHUB_ENV"'):
         assert part in wait
-    assert 'run: bash scripts/gco-dev-smoke.sh "$INSTANCE_URL"' in smoke
+    assert 'run: bash gco-dev/deploy/smoke.sh "$INSTANCE_URL"' in smoke
     assert text.index("name: Wait for LoadBalancer endpoint") < text.index("name: Smoke test instance")
 
 

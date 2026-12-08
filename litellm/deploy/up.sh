@@ -118,7 +118,7 @@ render_ui_manifest() {
     /__LITELLM_UI_SOURCE_RANGES__/ { printf "%s", ranges; next }
     /__LITELLM_UI_IP_BLOCKS__/ { printf "%s", blocks; next }
     { print }
-  ' kubernetes/litellm-ui.yaml
+  ' litellm/deploy/litellm-ui.yaml
 }
 
 # The runner is outside the allowed CIDRs, so this waits for the hostname, not for an answer.
@@ -183,7 +183,7 @@ export LITELLM_CONFIG_CHECKSUM
 kubectl create namespace llm --dry-run=client -o yaml | kubectl apply -f -
 
 # Volumes from this class carry microservices-lab/cluster=<cluster>, for the destroy job's sweep.
-envsubst '${EKS_CLUSTER_NAME}' < kubernetes/storage-class.yaml | kubectl apply -f -
+envsubst '${EKS_CLUSTER_NAME}' < platform/storage-class.yaml | kubectl apply -f -
 
 kubectl create secret generic litellm-secrets \
   --namespace llm \
@@ -205,10 +205,10 @@ if ! kubectl get secret litellm-db --namespace llm >/dev/null 2>&1; then
   unset db_password db_url
 fi
 
-kubectl apply -f kubernetes/litellm-db.yaml
+kubectl apply -f litellm/deploy/litellm-db.yaml
 kubectl rollout status statefulset/litellm-db -n llm --timeout=300s
 
-envsubst '${LITELLM_SCORECARD_MODEL} ${LITELLM_SUMMARY_MODEL} ${LITELLM_CONFIG_CHECKSUM}' < kubernetes/litellm.yaml | kubectl apply -f -
+envsubst '${LITELLM_SCORECARD_MODEL} ${LITELLM_SUMMARY_MODEL} ${LITELLM_CONFIG_CHECKSUM}' < litellm/deploy/litellm.yaml | kubectl apply -f -
 
 kubectl rollout status deployment/litellm -n llm --timeout=300s
 

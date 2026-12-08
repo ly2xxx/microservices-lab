@@ -4,7 +4,7 @@
 # HTTP 200, retrying for up to SMOKE_TIMEOUT_SECONDS (default 120). Otherwise it fails
 # with the last health body and status it saw.
 #
-# Usage: gco-dev-smoke.sh <base url>
+# Usage: gco-dev/deploy/smoke.sh <base url>
 #
 set -euo pipefail
 

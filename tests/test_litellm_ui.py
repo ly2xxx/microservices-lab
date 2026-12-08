@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = REPO_ROOT / "scripts" / "litellm-up.sh"
+SCRIPT = REPO_ROOT / "litellm" / "deploy" / "up.sh"
 UI_DELETE = "delete service,networkpolicy litellm-ui -n llm --ignore-not-found"
 HOST_LOOKUP = "get service litellm-ui -n llm -o jsonpath={.status.loadBalancer.ingress[0].hostname}"
 
@@ -78,9 +78,9 @@ def _ui_apply_stdin(calls: list[dict[str, str]]) -> str:
 # ---------------------------------------------------------------- the manifest and the script
 
 def test_ui_manifest_template_keeps_the_gateway_manifest_private():
-    template = (REPO_ROOT / "kubernetes" / "litellm-ui.yaml").read_text()
+    template = (REPO_ROOT / "litellm" / "deploy" / "litellm-ui.yaml").read_text()
     assert "__LITELLM_UI_SOURCE_RANGES__" in template and "__LITELLM_UI_IP_BLOCKS__" in template
-    assert "LoadBalancer" not in (REPO_ROOT / "kubernetes" / "litellm.yaml").read_text()
+    assert "LoadBalancer" not in (REPO_ROOT / "litellm" / "deploy" / "litellm.yaml").read_text()
 
 
 def test_ui_manifest_service_and_networkpolicy_render_from_cidrs(tmp_path):
@@ -348,23 +348,23 @@ PROFILE_LINE = "DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}"
 def test_deploy_workflow_passes_ui_cidrs():
     text = _workflow_text()
     step = _step_block(_job_block(text, "deploy"), "Deploy LiteLLM gateway")
-    assert CIDR_LINE in step and PROFILE_LINE in step and "scripts/litellm-up.sh" in step
-    # Every step that runs litellm-up.sh passes both, or that run would decide differently.
+    assert CIDR_LINE in step and PROFILE_LINE in step and "litellm/deploy/up.sh" in step
+    # Every step that runs litellm/deploy/up.sh passes both, or that run would decide differently.
     for job in ("deploy", "destroy"):
         block = _job_block(text, job)
         for name in _step_names(block):
-            if "litellm-up.sh" in _step_block(block, name):
+            if "litellm/deploy/up.sh" in _step_block(block, name):
                 assert CIDR_LINE in _step_block(block, name) and PROFILE_LINE in _step_block(block, name), name
 
 
 def test_gco_dev_workflow_passes_ui_cidrs():
     text = _workflow_text("gco-dev.yaml")
     step = _step_block(text, "Deploy LiteLLM gateway")
-    assert CIDR_LINE in step and PROFILE_LINE in step and "scripts/litellm-up.sh" in step
-    # Every step that runs litellm-up.sh passes both, or that run would decide differently.
+    assert CIDR_LINE in step and PROFILE_LINE in step and "litellm/deploy/up.sh" in step
+    # Every step that runs litellm/deploy/up.sh passes both, or that run would decide differently.
     for name in _step_names(text):
         block = _step_block(text, name)
-        if "litellm-up.sh" in block:
+        if "litellm/deploy/up.sh" in block:
             assert CIDR_LINE in block and PROFILE_LINE in block, name
 
 
@@ -388,13 +388,13 @@ def _operator_docs_parts():
 
 
 def test_script_header_documents_console_settings():
-    header = (REPO_ROOT / "scripts" / "litellm-up.sh").read_text().split("set -euo pipefail", 1)[0]
+    header = (REPO_ROOT / "litellm" / "deploy" / "up.sh").read_text().split("set -euo pipefail", 1)[0]
     for part in _operator_docs_parts():
         assert part in header, part
 
 
 def test_ui_manifest_header_documents_console_settings():
-    header = (REPO_ROOT / "kubernetes" / "litellm-ui.yaml").read_text().split("\n---", 1)[0]
+    header = (REPO_ROOT / "litellm" / "deploy" / "litellm-ui.yaml").read_text().split("\n---", 1)[0]
     for part in _operator_docs_parts():
         assert part in header, part
 
