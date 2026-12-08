@@ -749,3 +749,44 @@ def test_render_audit_passes_report_today():
     render = _js_function(_index(), "renderAudit")
     assert "renderCostByService(report.cost_by_service, report.today)" in render
     assert "renderCostByUsage(report.cost_by_usage_type, report.today)" in render
+
+
+
+def test_tables_for_a_section_without_rows_keep_their_day_columns():
+    section = {"days": ["2026-12-07", "2026-12-08"], "rows": []}
+    service, usage = _node(_table_js() + f"""
+console.log(JSON.stringify([serviceTable({json.dumps(section)}, "2026-12-08"), usageTable({json.dumps(section)}, "2026-12-08")]));""")
+    assert service == {"head": ["Service", "12-07", "12-08 so far", "Total"], "rows": [], "hasToday": False}
+    assert usage == {"head": ["Usage type", "12-07", "12-08 so far"], "rows": [], "hasToday": False}
+
+
+def test_today_note_goes_right_after_the_table_once_and_only_without_today():
+    note = _js_function(_index(), "_setTodayNote")
+    script = note + r"""
+// A minimal DOM: a table and the element that follows it.
+const table = {nextElementSibling: null, insertAdjacentElement(where, el) { if (where === "afterend") table.nextElementSibling = el; }};
+globalThis.document = {createElement: () => {
+  const el = {className: "", textContent: ""};
+  el.classList = {contains: (c) => el.className.split(" ").includes(c)};
+  el.remove = () => { table.nextElementSibling = null; };
+  return el;
+}};
+const seen = [];
+_setTodayNote(table, false); seen.push(table.nextElementSibling && [table.nextElementSibling.className, table.nextElementSibling.textContent]);
+const first = table.nextElementSibling;
+_setTodayNote(table, false); seen.push(table.nextElementSibling !== first && table.nextElementSibling.className === "today-note");
+_setTodayNote(table, true); seen.push(table.nextElementSibling);
+console.log(JSON.stringify(seen));"""
+    first, replaced, cleared = _node(script)
+    assert first == ["today-note", "No data for today yet: Cost Explorer updates a few times a day."]
+    assert replaced is True  # the old note is removed, not stacked
+    assert cleared is None
+
+
+def test_render_functions_paint_the_builders_and_the_note():
+    html = _index()
+    for name, builder in (("renderCostByService", "serviceTable"), ("renderCostByUsage", "usageTable")):
+        body = _js_function(html, name)
+        assert f"{builder}(section, today)" in body and "paintTable(table, built)" in body
+        assert "_setTodayNote(table, built.hasToday || Boolean(section.error))" in body
+        assert "periodText(section, today)" in body

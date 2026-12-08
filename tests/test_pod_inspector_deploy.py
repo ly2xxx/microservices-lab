@@ -633,6 +633,6 @@ def test_readmes_document_inclusive_dates_and_today_so_far():
     for path in (ROOT / "README.md", ROOT / "pod-inspector" / "README.md"):
         text = path.read_text(encoding="utf-8")
         for part in ("side-by-side usage-type table for yesterday and today so far", "Dates are inclusive",
-                     "Cost Explorer updates a few times a day", "–"):
+                     "Cost Explorer updates a few times a day", "`–` means no amount"):
             assert part in text, (path.name, part)
         assert "yesterday's usage by usage type" not in text

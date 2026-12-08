@@ -47,7 +47,11 @@ Read from the code on 2026-12-08. Use these exactly.
 
 ## Done
 
-Empty.
+- Piece 1 (#226, follow-up #227): `_costs` adds `days` (inclusive); `cost_by_usage_type` covers yesterday and today
+  (`today-1` to `today+1`); the report has `today`. Page: `dayLabel`, `periodText`, `groupRows`, `serviceTable`,
+  `usageTable` (pure, tested in Node), `paintTable` (day columns show even with no rows), `_setTodayNote` (the note
+  is left out when the section shows an error), heading "By usage type: yesterday and today so far". Script `[2]`
+  covers `$y` to `$end`. Whole suite: 678.
 
 ## Piece 1: Today so far, and honest dates
 

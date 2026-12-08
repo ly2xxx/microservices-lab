@@ -382,8 +382,7 @@ function _setTodayNote(table, hasToday) {
 function paintTable(table, built) {
   table.tHead.replaceChildren();
   table.tBodies[0].replaceChildren();
-  if (!built.rows.length) return;
-  headRow(table, built.head, true);
+  if (built.head.length > 1) headRow(table, built.head, true);  // the day columns show even with no rows
   for (const values of built.rows) {
     const row = table.tBodies[0].insertRow();
     values.forEach((value, index) => cell(row, value, index ? "num" : ""));
