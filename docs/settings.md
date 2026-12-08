@@ -40,7 +40,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 | `S3_AWS_REGION` | no | `ap-east-1` | deploy, s3-storage | May be a variable or a secret. Region of the bucket s3-storage serves videos from. |
 | `S3_BUCKET` | no | `tfstate-940104440342-ap-east-1` | deploy, s3-storage | May be a variable or a secret. Bucket s3-storage serves videos from. |
 | `S3_KEY_PREFIX` | no | `ai-agents-on-eks/` | deploy, s3-storage | May be a variable or a secret. Key prefix of the videos in the bucket. |
-| `FREE_TIER_ONLY` | no | `true` | infrastructure, deploy | Unless `false`, the setup job's preflight (`scripts/preflight-node-type.sh`) refuses a node instance type that isn't free-tier eligible (an AWS Free plan account can launch nothing else). |
+| `FREE_TIER_ONLY` | no | `true` | infrastructure, deploy | Unless `false`, the setup job's preflight (`platform/preflight-node-type.sh`) refuses a node instance type that isn't free-tier eligible (an AWS Free plan account can launch nothing else). |
 | `DEPLOY_PROFILE` | no | `dev` | deploy, litellm, gco-dev, pod-inspector, aws-assist-ui | `dev` or `production`. Decides the LiteLLM console's default: dev opens it to the internet (with a warning), production fails closed. See README `## LiteLLM console`. Also the pod inspector's: dev (with `LITELLM_MASTER_KEY`) gets a public load balancer, production none (README `## Pod inspector`). |
 | `LITELLM_UI_ALLOWED_CIDRS` | no | blank | deploy, litellm, gco-dev | Who reaches the LiteLLM console: blank (dev: open to `0.0.0.0/0`; production: removed), `off` (removed), or comma-separated CIDRs (restricted). |
 | `GCO_OLLAMA_MODEL` | no | none | gco-dev | Model for an instance started with `llm: direct`. |

@@ -88,7 +88,7 @@ def test_deploy_job_runs_playwright_e2e_checks_after_seed():
     assert "SERVICE: video-streaming" in resolve_block
     assert 'TIMEOUT_SECONDS: "600"' in resolve_block
     assert (
-        'run: echo "BASE_URL=$(bash ./scripts/wait-for-endpoint.sh)" >> "$GITHUB_ENV"'
+        'run: echo "BASE_URL=$(bash ./platform/wait-for-endpoint.sh)" >> "$GITHUB_ENV"'
         in resolve_block
     )
 

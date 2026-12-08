@@ -30,7 +30,7 @@ def run_preflight(tmp_path: Path, *, subnets: str = "A\\tB", offerings: str = "A
     full = {k: v for k, v in os.environ.items() if k not in ("AWS_REGION", "NODE_INSTANCE_TYPE", "FREE_TIER_ONLY")}
     full.update(env or {}, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_AWS_LOG=str(log),
                 FAKE_SUBNETS=subnets, FAKE_OFFERINGS=offerings, FAKE_FREE_TIER=free_tier)
-    proc = subprocess.run(["bash", "scripts/preflight-node-type.sh"], cwd=REPO_ROOT, env=full, text=True,
+    proc = subprocess.run(["bash", "platform/preflight-node-type.sh"], cwd=REPO_ROOT, env=full, text=True,
                           capture_output=True)
     return proc, (log.read_text().splitlines() if log.exists() else [])
 
@@ -94,7 +94,7 @@ def test_preflight_accepts_lowercase_true(tmp_path):
 
 
 def test_preflight_script_passes_bash_syntax_check():
-    subprocess.run(["bash", "-n", "scripts/preflight-node-type.sh"], cwd=REPO_ROOT, check=True)
+    subprocess.run(["bash", "-n", "platform/preflight-node-type.sh"], cwd=REPO_ROOT, check=True)
 
 
 # ---------------------------------------------------------------- Terraform guards
@@ -175,5 +175,5 @@ def test_resolve_node_instance_type_ignores_console_state_lock_notice():
 
 def test_preflight_step_run_and_free_tier_env():
     block = step_block(workflow_text(), "Preflight node instance type")
-    assert "run: bash ../scripts/preflight-node-type.sh" in block
+    assert "run: bash ../platform/preflight-node-type.sh" in block
     assert "FREE_TIER_ONLY: ${{ vars.FREE_TIER_ONLY || 'true' }}" in block

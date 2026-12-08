@@ -35,8 +35,13 @@ microservices-lab/
 │   ├── up.sh                       # envsubst + kubectl apply, waits for rollout
 │   ├── seed-db.sh                  # imports db-fixture/videos.json into Mongo
 │   └── down.sh                     # tears down the app
-├── scripts/
-│   └── verify-cluster.sh           # fails unless cluster + ECR repos exist
+├── platform/                       # cluster-wide pieces every component relies on
+│   ├── verify-cluster.sh           # fails unless cluster + ECR repos exist
+│   ├── wait-for-endpoint.sh        # waits for a Service's load balancer address
+│   ├── cluster-autoscaler.yaml     # + cluster-autoscaler-up.sh
+│   ├── aws-load-balancer-controller-up.sh
+│   ├── preflight-node-type.sh, reconcile-nodegroups.sh, delete-nodegroups.sh, eks-diagnostics.sh
+│   └── storage-class.yaml          # gp3 StorageClass (applied by litellm/deploy/up.sh)
 ├── video-streaming/                # app source (copied from chapter-4)
 ├── s3-storage/                     # app source (copied from chapter-4/azure-storage)
 └── db-fixture/
@@ -222,7 +227,7 @@ No verification happens here — that lives at the start of `deploy`.
 2. **Configure AWS credentials** — `aws-actions/configure-aws-credentials`
    injects the static access-key secrets into the job environment for the AWS
    CLI and SDK calls.
-3. **Preflight** — `scripts/verify-cluster.sh` re-checks the cluster and both ECR
+3. **Preflight** — `platform/verify-cluster.sh` re-checks the cluster and both ECR
    repositories before anything is built, so a deploy can never run against a
    missing stack (safeguard in case the stack was deleted after `setup`).
 4. **Login to Amazon ECR** — `aws-actions/amazon-ecr-login` authenticates Docker
@@ -336,7 +341,7 @@ terraform destroy
 | `setup` fails at `terraform init`: AccessDenied on the backend | The access key lacks `s3:GetObject`/`PutObject`/`ListBucket` on `tfstate-940104440342-ap-east-1`, or `terraform/backend.hcl` points at the wrong bucket/region. |
 | `destroy` ends with `DependencyViolation` / subnet or ELB still in use | The classic load balancer was not released yet. Re-run the `destroy` job after a few minutes; `flixtube/deploy/down.sh` deletes the Service that owns the ELB. |
 | Push images fails with "repository with name 'video-streaming' does not exist" | The ECR repositories are gone (stack destroyed or never provisioned). `setup` now runs before `deploy` on every push, so re-run the workflow; if it persists, read the `setup` job log. |
-| `deploy` at "Preflight — cluster and ECR repositories must exist" | The stack is missing even though `setup` succeeded (deleted afterwards?), or the `aws-setup` environment has no reviewers and `setup` was skipped. Re-run and approve `setup`; the preflight runs `scripts/verify-cluster.sh`. |
+| `deploy` at "Preflight — cluster and ECR repositories must exist" | The stack is missing even though `setup` succeeded (deleted afterwards?), or the `aws-setup` environment has no reviewers and `setup` was skipped. Re-run and approve `setup`; the preflight runs `platform/verify-cluster.sh`. |
 | Run shows *Waiting for approval* | The `setup` (or `destroy`) job is paused on its environment. Open the run → **Review deployments** → approve. This is intentional: pushes never provision on their own. |
 | `deploy` is skipped | `setup` did not succeed — open the `setup` job and fix that failure first (the dependency is intentional). |
 | `destroy` reports there is no state to remove | The stack was never applied through this repo's S3 backend — nothing to destroy, or the migration step was skipped. |

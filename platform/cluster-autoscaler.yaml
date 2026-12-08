@@ -2,7 +2,7 @@
 # Cluster Autoscaler for the EKS default node group, from the upstream example
 # kubernetes/autoscaler cluster-autoscaler/cloudprovider/aws/examples/cluster-autoscaler-autodiscover.yaml
 # (tag cluster-autoscaler-1.37.0), with these changes: image v1.37.0 (the example still says v1.32.1);
-# the cluster name as ${EKS_CLUSTER_NAME} (rendered by scripts/cluster-autoscaler-up.sh); and no
+# the cluster name as ${EKS_CLUSTER_NAME} (rendered by platform/cluster-autoscaler-up.sh); and no
 # write access to Endpoints (Trivy KSV-0056): the old Endpoints leader-election lock is gone, v1.37
 # elects its leader with the Leases granted below. AWS credentials come from EKS Pod Identity
 # (terraform/iam.tf), so the ServiceAccount has no IRSA annotation.

@@ -243,7 +243,7 @@ resource "aws_eks_pod_identity_association" "ebs_csi" {
 
 # The AWS Load Balancer Controller's AWS permissions, given to its pod through
 # EKS Pod Identity. The controller itself is installed from its Helm chart by
-# scripts/aws-load-balancer-controller-up.sh (the deploy job) and dies with the
+# platform/aws-load-balancer-controller-up.sh (the deploy job) and dies with the
 # cluster; everything AWS-side below is Terraform-managed so `terraform destroy`
 # removes it instead of leaving orphan IAM behind.
 #

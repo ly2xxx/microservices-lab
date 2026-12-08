@@ -10,6 +10,6 @@ if [ -z "${EKS_CLUSTER_NAME:-}" ]; then
   exit 2
 fi
 
-envsubst '${EKS_CLUSTER_NAME}' < kubernetes/cluster-autoscaler.yaml | kubectl apply -f -
+envsubst '${EKS_CLUSTER_NAME}' < platform/cluster-autoscaler.yaml | kubectl apply -f -
 
 kubectl rollout status deployment/cluster-autoscaler -n kube-system --timeout=300s

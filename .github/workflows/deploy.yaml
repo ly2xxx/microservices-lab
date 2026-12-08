@@ -12,7 +12,7 @@ name: Deploy microservices to AWS (EKS + ECR)
 #            provisions (or pays for) anything by itself. If the stack already
 #            exists, apply is a fast no-op.
 #   deploy   Starts only when setup succeeded. Its first check is a read-only
-#            preflight (scripts/verify-cluster.sh) that the EKS cluster and both
+#            preflight (platform/verify-cluster.sh) that the EKS cluster and both
 #            ECR repositories exist; then build, push, deploy, seed.
 #   destroy  Last link of the chain. Manual only (action=destroy + confirm),
 #            skipped stages above it are tolerated via `always()`, and it
@@ -110,7 +110,7 @@ jobs:
           echo "NODE_INSTANCE_TYPE=$NODE_INSTANCE_TYPE" >> "$GITHUB_ENV"
 
       - name: Preflight node instance type
-        run: bash ../scripts/preflight-node-type.sh
+        run: bash ../platform/preflight-node-type.sh
         env:
           FREE_TIER_ONLY: ${{ vars.FREE_TIER_ONLY || 'true' }}
 
@@ -128,7 +128,7 @@ jobs:
             exit 1
           fi
           export STATE_NODEGROUPS
-          bash ../scripts/reconcile-nodegroups.sh
+          bash ../platform/reconcile-nodegroups.sh
 
       - name: Terraform plan
         run: terraform plan -out=tfplan
@@ -165,7 +165,7 @@ jobs:
       - name: Diagnostics
         if: failure() || cancelled()
         run: |
-          bash ../scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
+          bash ../platform/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # 1) setup — Terraform only. Pauses on the `aws-setup` environment until a
@@ -225,7 +225,7 @@ jobs:
       - name: Diagnostics
         if: failure() || cancelled()
         run: |
-          bash ../scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
+          bash ../platform/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # 2) deploy — hard dependency on setup (no `always()`): it cannot start
@@ -264,7 +264,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Preflight — cluster and ECR repositories must exist
-        run: bash ./scripts/verify-cluster.sh
+        run: bash ./platform/verify-cluster.sh
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -289,7 +289,7 @@ jobs:
       - name: Deploy cluster autoscaler
         env:
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
-        run: bash ./scripts/cluster-autoscaler-up.sh
+        run: bash ./platform/cluster-autoscaler-up.sh
 
       - name: Deploy to EKS
         env:
@@ -303,7 +303,7 @@ jobs:
         env:
           AWS_REGION: ${{ env.AWS_REGION }}
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
-        run: bash ./scripts/aws-load-balancer-controller-up.sh
+        run: bash ./platform/aws-load-balancer-controller-up.sh
 
       # Optional: without the LITELLM_MASTER_KEY repo secret there is no gateway, and gco dev
       # instances use Ollama directly.
@@ -347,7 +347,7 @@ jobs:
         env:
           SERVICE: video-streaming
           TIMEOUT_SECONDS: "600"
-        run: echo "BASE_URL=$(bash ./scripts/wait-for-endpoint.sh)" >> "$GITHUB_ENV"
+        run: echo "BASE_URL=$(bash ./platform/wait-for-endpoint.sh)" >> "$GITHUB_ENV"
 
       - name: Install end-to-end dependencies
         working-directory: e2e
@@ -487,7 +487,7 @@ jobs:
         run: bash scripts/sweep-litellm-ui-lb.sh
 
       - name: Delete node groups (EKS refuses to delete a cluster that has them)
-        run: bash ./scripts/delete-nodegroups.sh
+        run: bash ./platform/delete-nodegroups.sh
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -519,4 +519,4 @@ jobs:
       - name: Diagnostics
         if: failure() || cancelled()
         run: |
-          bash ./scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
+          bash ./platform/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
