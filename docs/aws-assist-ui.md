@@ -68,7 +68,12 @@ Read on 2026-12-08. Use these exactly.
 
 ## Done
 
-Empty.
+- Piece 1 (#235, follow-up #236): `aws-assist-ui/graph.py` — `build_graph(client, region)` → `{"region", "nodes",
+  "edges", "errors"}` and `collect(client, regions)` → `{"generated", "regions", "graphs"}`; node kinds and ids as in
+  Piece 1; an EIP's label is its public IP (`detail.allocation` holds the id); a Classic ELB failure is step
+  `DescribeLoadBalancers (Classic)`; "no targets" only when targets were read. Tests:
+  `tests/test_aws_assist_ui_graph.py` (`_GraphAccount` fake account; `from test_pod_inspector_aws import KEYS,
+  _client, _FakeAws`). Whole suite: 707.
 
 ## Piece 1: The infrastructure graph
 

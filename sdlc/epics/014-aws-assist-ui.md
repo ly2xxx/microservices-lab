@@ -4,7 +4,7 @@ Design: [`docs/aws-assist-ui.md`](../../docs/aws-assist-ui.md) · Base branch: `
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1: The infrastructure graph | microservices-lab | | | | planned |
+| 1: The infrastructure graph | microservices-lab | 030-aws-assist-ui-piece-1-infrastructure | #230 | #235 | merged |
 | 2: The diagram page | microservices-lab | | | | planned |
 | 3: Deploy and destroy with the cluster | microservices-lab | | | | planned |
 
@@ -26,4 +26,11 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 1: open its `sdlc` issue with the design lines.
+Piece 2: open its `sdlc` issue with the design lines (including `#done`).
+
+## Deviations and follow-ups
+
+- Piece 1: EIP label is the public IP (allocation id in detail); one `_guarded` helper per fetch; shared tag fetcher.
+  After the Ollama review (#236): target health follows pages, "no targets" is never set when a target call failed,
+  only `<ns>/<name>` tags make Services, stricter type checks. Not testable here: the real account (whether NLB
+  public IPs show in `DescribeAddresses`; if not, the NLBs link straight to the internet).

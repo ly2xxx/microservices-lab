@@ -213,6 +213,9 @@ def test_build_graph_shape_and_ec2_nodes(fake):
     for node in g["nodes"]:
         assert set(node) == {"id", "kind", "label", "detail", "flags"}
         assert isinstance(node["detail"], dict) and isinstance(node["flags"], list)
+        assert all(isinstance(node[k], str) for k in ("id", "kind", "label"))
+        assert all(isinstance(k, str) and isinstance(v, str) for k, v in node["detail"].items())
+        assert all(isinstance(f, str) for f in node["flags"])
     ids = [n["id"] for n in g["nodes"]]
     assert len(ids) == len(set(ids))
     for edge in g["edges"]:
@@ -435,3 +438,44 @@ def test_collect_isolates_region_errors(fake):
     assert first["errors"] == []
     assert [e["step"] for e in second["errors"]] == ["DescribeAddresses"] and isinstance(second["errors"][0]["error"], str)
     assert "i:i-healthy" in _nodes(second) and not [n for n in second["nodes"] if n["kind"] == "eip"]
+
+
+# ---------------------------------------------------------------- review follow-ups
+
+@pytest.mark.parametrize("failing", ["DescribeTargetGroups", "DescribeTargetHealth"])
+def test_failed_target_calls_never_flag_no_targets(fake, failing):
+    fake.respond.fail = {failing}
+    g = _build(fake)
+    nodes = _nodes(g)
+    assert [e["step"] for e in g["errors"]] == [failing]
+    assert "no targets" not in nodes["lb:nlb-a"]["flags"]
+    if failing == "DescribeTargetGroups":  # no target group is known, so no v2 load balancer can be called empty
+        assert "no targets" not in nodes["lb:nlb-no-targets"]["flags"]
+    assert nodes["lb:classic-empty"]["flags"] == ["no targets"]  # Classic targets come from their own call
+
+
+class _PagedHealthAccount(_GraphAccount):
+    def elb(self, action, form):
+        if action == "DescribeTargetHealth":
+            second = form.get("Marker") == "h2"
+            target = ("i-unhealthy", "8081", "unhealthy") if second else ("i-healthy", "8080", "healthy")
+            marker = "" if second else "<NextMarker>h2</NextMarker>"
+            return (f"<{action}Response><{action}Result><TargetHealthDescriptions><member><Target><Id>{target[0]}</Id>"
+                    f"<Port>{target[1]}</Port></Target><TargetHealth><State>{target[2]}</State></TargetHealth></member>"
+                    f"</TargetHealthDescriptions>{marker}</{action}Result></{action}Response>")
+        return super().elb(action, form)
+
+
+def test_target_health_follows_pages(fake):
+    fake.respond = _PagedHealthAccount()
+    edges = _edges(_build(fake))
+    assert ("lb:nlb-a", "i:i-healthy", "8080 healthy") in edges and ("lb:nlb-a", "i:i-unhealthy", "8081 unhealthy") in edges
+
+
+class _OddTagAccount(_GraphAccount):
+    V2_TAGS = {"nlb-a": {"kubernetes.io/service-name": "a/b/c"}, "nlb-no-targets": {"kubernetes.io/service-name": "nons"}}
+
+
+def test_only_namespace_slash_name_tags_make_services(fake):
+    fake.respond = _OddTagAccount()
+    assert not [n for n in _build(fake)["nodes"] if n["kind"] == "k8s_service" and not n["id"] == "svc:default/classic"]
