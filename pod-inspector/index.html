@@ -59,6 +59,7 @@
   .section-error { color: #b00; }
   .section-error:empty { display: none; }
   #audit-credit-summary { font-weight: 600; }
+  .today-note { color: var(--muted); font-style: italic; margin: 0; padding: 6px 12px 10px; }
   #audit-credit-summary:empty { display: none; }
   .region { margin: 4px 0 0; padding: 8px 12px 0; font-size: 13px; }
   details { border-top: 1px solid var(--line); }
@@ -136,7 +137,7 @@
       </div>
     </section>
     <section>
-      <h2>Yesterday by usage type <span id="audit-cost-usage-period" class="muted"></span></h2>
+      <h2>By usage type: yesterday and today so far <span id="audit-cost-usage-period" class="muted"></span></h2>
       <p id="audit-cost-usage-error" class="section-error"></p>
       <table id="audit-cost-usage"><thead></thead><tbody></tbody></table>
     </section>
@@ -317,46 +318,94 @@ function headRow(table, labels, numeric) {
   });
 }
 
-// One row per service, one column per date and a total, sorted by total.
-function renderCostByService(section) {
-  const table = $("audit-cost-service");
+// Dates are inclusive and UTC, like Cost Explorer's; today is "so far" (it fills in as Cost Explorer updates).
+function dayLabel(day, today) {
+  return day === today ? day.slice(5) + " so far" : day.slice(5);
+}
+
+function periodText(section, today) {
+  const days = section.days || [];
+  if (!days.length) return "";
+  const text = days.length === 1 ? days[0] : days[0] + " to " + days[days.length - 1];
+  return days[days.length - 1] === today ? text + " (today so far)" : text;
+}
+
+const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+
+// Rows grouped by key: [{key, amounts: {date: number}, total}], in first-seen order.
+function groupRows(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const entry = groups.get(row.key) || { key: row.key, amounts: {}, total: 0 };
+    entry.amounts[row.date] = (entry.amounts[row.date] || 0) + Number(row.amount);
+    entry.total += Number(row.amount);
+    groups.set(row.key, entry);
+  }
+  return [...groups.values()];
+}
+
+// One row per service, one column per day of the window ("–" for no amount) and a total, sorted by total.
+function serviceTable(section, today) {
+  const days = section.days || [];
+  const entries = groupRows(section.rows).sort((a, b) => b.total - a.total);
+  return {
+    head: ["Service", ...days.map((day) => dayLabel(day, today)), "Total"],
+    rows: entries.map((e) => [e.key, ...days.map((day) => hasOwn(e.amounts, day) ? money(e.amounts[day]) : "–"),
+                              money(e.total)]),
+    hasToday: entries.some((e) => hasOwn(e.amounts, today)),
+  };
+}
+
+// Yesterday and today so far side by side, sorted by yesterday's amount, then today's.
+function usageTable(section, today) {
+  const days = section.days || [];
+  const amount = (e, day) => (hasOwn(e.amounts, day) ? e.amounts[day] : 0);
+  const entries = groupRows(section.rows)
+    .sort((a, b) => (amount(b, days[0]) - amount(a, days[0])) || (amount(b, today) - amount(a, today)));
+  return {
+    head: ["Usage type", ...days.map((day) => dayLabel(day, today))],
+    rows: entries.map((e) => [e.key, ...days.map((day) => hasOwn(e.amounts, day) ? money(e.amounts[day]) : "–")]),
+    hasToday: entries.some((e) => hasOwn(e.amounts, today)),
+  };
+}
+
+function _setTodayNote(table, hasToday) {
+  const next = table.nextElementSibling;
+  if (next && next.classList.contains("today-note")) next.remove();
+  if (hasToday) return;
+  const p = document.createElement("p");
+  p.className = "today-note";
+  p.textContent = "No data for today yet: Cost Explorer updates a few times a day.";
+  table.insertAdjacentElement("afterend", p);
+}
+
+function paintTable(table, built) {
   table.tHead.replaceChildren();
   table.tBodies[0].replaceChildren();
-  $("audit-cost-service-period").textContent = section.start + " to " + section.end;
-  $("audit-cost-service-error").textContent = section.error || "";
-  const dates = [...new Set(section.rows.map((row) => row.date))].sort();
-  const services = new Map();
-  for (const row of section.rows) {
-    const amounts = services.get(row.key) || {};
-    amounts[row.date] = (amounts[row.date] || 0) + Number(row.amount);
-    services.set(row.key, amounts);
-  }
-  const total = (amounts) => Object.values(amounts).reduce((a, b) => a + b, 0);
-  const sorted = [...services.entries()].sort((a, b) => total(b[1]) - total(a[1]));
-  if (!sorted.length) return;
-  headRow(table, ["Service", ...dates.map((d) => d.slice(5)), "Total"], true);
-  for (const [service, amounts] of sorted) {
+  if (!built.rows.length) return;
+  headRow(table, built.head, true);
+  for (const values of built.rows) {
     const row = table.tBodies[0].insertRow();
-    cell(row, service);
-    for (const day of dates) cell(row, day in amounts ? money(amounts[day]) : "", "num");
-    cell(row, money(total(amounts)), "num");
+    values.forEach((value, index) => cell(row, value, index ? "num" : ""));
   }
 }
 
-function renderCostByUsage(section) {
+function renderCostByService(section, today) {
+  const table = $("audit-cost-service");
+  $("audit-cost-service-period").textContent = periodText(section, today);
+  $("audit-cost-service-error").textContent = section.error || "";
+  const built = serviceTable(section, today);
+  paintTable(table, built);
+  _setTodayNote(table, built.hasToday || Boolean(section.error));
+}
+
+function renderCostByUsage(section, today) {
   const table = $("audit-cost-usage");
-  table.tHead.replaceChildren();
-  table.tBodies[0].replaceChildren();
-  $("audit-cost-usage-period").textContent = section.start;
+  $("audit-cost-usage-period").textContent = periodText(section, today);
   $("audit-cost-usage-error").textContent = section.error || "";
-  const rows = [...section.rows].sort((a, b) => Number(b.amount) - Number(a.amount));
-  if (!rows.length) return;
-  headRow(table, ["Usage type", "Cost"], true);
-  for (const item of rows) {
-    const row = table.tBodies[0].insertRow();
-    cell(row, item.key);
-    cell(row, money(item.amount), "num");
-  }
+  const built = usageTable(section, today);
+  paintTable(table, built);
+  _setTodayNote(table, built.hasToday || Boolean(section.error));
 }
 
 // Any check renders the same way: a <details> with its count, then a table of its items.
@@ -416,8 +465,8 @@ function renderAudit(report) {
   $("audit-identity-account").textContent = identity.account || "";
   $("audit-identity-arn").textContent = identity.arn || "";
   $("audit-identity-error").textContent = identity.error !== null ? identity.error : "";
-  renderCostByService(report.cost_by_service);
-  renderCostByUsage(report.cost_by_usage_type);
+  renderCostByService(report.cost_by_service, report.today);
+  renderCostByUsage(report.cost_by_usage_type, report.today);
   renderCreditSummary(report.credit_summary);
   renderInventory(report.inventory);
   $("audit-status").textContent = "Generated " + report.generated.slice(0, 16).replace("T", " ") + " UTC" + (report.cached
