@@ -508,7 +508,7 @@ def test_script_copy_is_the_owners_script_after_two_comment_lines():
 def test_script_has_usage_only_filter_and_summary_commands():
     text = (ROOT / "scripts" / "aws-cost-audit.ps1").read_text(encoding="utf-8")
     for call in ('Show-CostBy "SERVICE"    $start $end  "[1] Daily usage by service (before credits)" $true',
-                 'Show-CostBy "USAGE_TYPE" $y     $today "[2] Yesterday usage by usage type (before credits)" $true',
+                 'Show-CostBy "USAGE_TYPE" $y     $end  "[2] Yesterday and today so far by usage type (before credits)" $true',
                  'Show-CostBy "RECORD_TYPE" $start $end "[3] Usage, credits and refunds" $false',
                  "function Show-CostBy($groupKey, $from, $to, $title, $usageOnly)"):
         assert call in text, call
@@ -613,3 +613,12 @@ def test_run_audit_asks_for_yesterday_and_today_in_three_requests(fake, account)
     [usage] = [b for b in client.bodies if b["GroupBy"][0]["Key"] == "USAGE_TYPE"]
     assert usage["TimePeriod"] == {"Start": "2026-12-07", "End": "2026-12-09"}
     assert report["cost_by_usage_type"]["days"] == ["2026-12-07", "2026-12-08"] and report["today"] == "2026-12-08"
+
+
+def test_script_usage_type_call_covers_yesterday_and_today():
+    raw = (ROOT / "scripts" / "aws-cost-audit.ps1").read_bytes()
+    text = raw.decode("utf-8")
+    assert "[2] Yesterday usage by usage type (before credits)" not in text
+    assert '$end   = (Get-Date).AddDays(1).ToString("yyyy-MM-dd")' in text
+    assert '$y     = (Get-Date).AddDays(-1).ToString("yyyy-MM-dd")' in text
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
