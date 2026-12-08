@@ -28,6 +28,10 @@ obvious place. It is a **pure move**: no behaviour changes, only paths. Built in
 - **A test never writes a moved-away path as a literal**: the guard reads `tests/*.py`, so old paths are built from
   fragments (`"/".join(("scripts", "litellm-up.sh"))`). Piece N's own move checks go in a new
   `tests/test_repo_layout_piece<N>.py`; earlier pieces' `test_repo_layout_*.py` files stay unchanged.
+- **Tests read the working tree only**: no test runs `git` or compares with a tag, branch or commit (an `sdlc/*`
+  tag is gone from a later clone, and a later piece changes files on purpose, e.g. piece 3 edits `terraform/iam.tf`
+  comments). That a file is a rename, and that history files and step names are unchanged, is shown by the Verify
+  block's commands (`git diff --find-renames`), not by a test.
 - **Verify blocks never fail on the feature's own records**: a check that history files are untouched excludes
   `docs/settings.md`, `docs/repo-layout.md` and the whole `sdlc/features/<this feature>/` folder (its `build-log.md`
   is added at hand-back, after the phases).
