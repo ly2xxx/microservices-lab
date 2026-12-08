@@ -436,7 +436,11 @@ def test_cost_rows_pages_and_omits_zero(fake, account):
 def test_run_audit_report_shape_and_dates(fake, account):
     report = audit.run_audit(_client(fake), ["eu-west-1", "ap-east-1"], date(2026, 12, 8))
     assert set(report) == {"generated", "regions", "identity", "cost_by_service", "cost_by_usage_type",
-                           "credit_summary", "inventory"}
+                           "credit_summary", "inventory", "today"}
+    assert report["today"] == "2026-12-08"
+    assert report["cost_by_service"]["days"] == ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04",
+                                                 "2026-12-05", "2026-12-06", "2026-12-07", "2026-12-08"]
+    assert report["cost_by_usage_type"]["days"] == ["2026-12-07", "2026-12-08"]
     summary = report["credit_summary"]
     assert (summary["start"], summary["end"], summary["error"]) == ("2026-11-30", "2026-12-09", None)
     assert all(isinstance(summary[key], float) for key in ("usage", "credits", "refunds", "net"))
@@ -445,7 +449,7 @@ def test_run_audit_report_shape_and_dates(fake, account):
                                   "arn": "arn:aws:sts::123456789012:assumed-role/flixtube-pod-inspector-role/eks-x",
                                   "error": None}
     assert (report["cost_by_service"]["start"], report["cost_by_service"]["end"]) == ("2026-11-30", "2026-12-09")
-    assert (report["cost_by_usage_type"]["start"], report["cost_by_usage_type"]["end"]) == ("2026-12-07", "2026-12-08")
+    assert (report["cost_by_usage_type"]["start"], report["cost_by_usage_type"]["end"]) == ("2026-12-07", "2026-12-09")
     assert report["cost_by_service"]["error"] is None and len(report["cost_by_service"]["rows"]) == 2
     assert [r["region"] for r in report["inventory"]] == ["eu-west-1", "ap-east-1"]
     checks = report["inventory"][0]["checks"]
@@ -504,7 +508,7 @@ def test_script_copy_is_the_owners_script_after_two_comment_lines():
 def test_script_has_usage_only_filter_and_summary_commands():
     text = (ROOT / "scripts" / "aws-cost-audit.ps1").read_text(encoding="utf-8")
     for call in ('Show-CostBy "SERVICE"    $start $end  "[1] Daily usage by service (before credits)" $true',
-                 'Show-CostBy "USAGE_TYPE" $y     $today "[2] Yesterday usage by usage type (before credits)" $true',
+                 'Show-CostBy "USAGE_TYPE" $y     $end  "[2] Yesterday and today so far by usage type (before credits)" $true',
                  'Show-CostBy "RECORD_TYPE" $start $end "[3] Usage, credits and refunds" $false',
                  "function Show-CostBy($groupKey, $from, $to, $title, $usageOnly)"):
         assert call in text, call
@@ -582,3 +586,39 @@ def test_an_error_without_a_message_still_reads_as_an_error(fake, account):
     report = audit.run_audit(Silent([], other=_client(fake)), ["eu-west-1"], date(2026, 12, 8))
     assert report["credit_summary"]["error"] == "RuntimeError"
     assert report["cost_by_service"]["error"] == "RuntimeError"
+
+
+# ---------------------------------------------------------------- today so far, and inclusive days
+
+def test_costs_days_are_inclusive_and_empty_when_not_increasing(monkeypatch):
+    monkeypatch.setattr(audit, "cost_rows", lambda *args, **kwargs: [])
+    section = audit._costs(object(), "SERVICE", date(2026, 11, 30), date(2026, 12, 9), None)
+    assert section["days"] == ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05",
+                               "2026-12-06", "2026-12-07", "2026-12-08"]
+    assert audit._costs(object(), "SERVICE", date(2026, 12, 9), date(2026, 12, 9), None)["days"] == []
+
+
+def test_costs_error_path_still_has_days(monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("denied")
+    monkeypatch.setattr(audit, "cost_rows", boom)
+    section = audit._costs(object(), "USAGE_TYPE", date(2026, 12, 7), date(2026, 12, 9), None)
+    assert section["days"] == ["2026-12-07", "2026-12-08"] and section["error"] == "denied" and section["rows"] == []
+
+
+def test_run_audit_asks_for_yesterday_and_today_in_three_requests(fake, account):
+    client = _CeClient([], other=_client(fake))
+    report = audit.run_audit(client, ["eu-west-1"], date(2026, 12, 8))
+    assert len(client.bodies) == 3  # still three Cost Explorer requests a run
+    [usage] = [b for b in client.bodies if b["GroupBy"][0]["Key"] == "USAGE_TYPE"]
+    assert usage["TimePeriod"] == {"Start": "2026-12-07", "End": "2026-12-09"}
+    assert report["cost_by_usage_type"]["days"] == ["2026-12-07", "2026-12-08"] and report["today"] == "2026-12-08"
+
+
+def test_script_usage_type_call_covers_yesterday_and_today():
+    raw = (ROOT / "scripts" / "aws-cost-audit.ps1").read_bytes()
+    text = raw.decode("utf-8")
+    assert "[2] Yesterday usage by usage type (before credits)" not in text
+    assert '$end   = (Get-Date).AddDays(1).ToString("yyyy-MM-dd")' in text
+    assert '$y     = (Get-Date).AddDays(-1).ToString("yyyy-MM-dd")' in text
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")

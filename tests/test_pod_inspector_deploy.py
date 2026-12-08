@@ -627,3 +627,12 @@ def test_readmes_document_before_credits_summary_and_three_requests():
         for part in ("Usage … · credits … · refunds … · you pay …", "3 Cost Explorer requests", "$0.03"):
             assert part in text, part
         assert "before credits" in text.lower() and "refunds only when non-zero" in text.lower()
+
+
+def test_readmes_document_inclusive_dates_and_today_so_far():
+    for path in (ROOT / "README.md", ROOT / "pod-inspector" / "README.md"):
+        text = path.read_text(encoding="utf-8")
+        for part in ("side-by-side usage-type table for yesterday and today so far", "Dates are inclusive",
+                     "Cost Explorer updates a few times a day", "`–` means no amount"):
+            assert part in text, (path.name, part)
+        assert "yesterday's usage by usage type" not in text
