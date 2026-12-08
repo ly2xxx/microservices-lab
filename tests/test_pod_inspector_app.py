@@ -589,3 +589,32 @@ def test_audit_that_raises_returns_502(client):
     with _run_app(client, _settings(), audit=broken) as url:
         status, _, body = _get(url + "/api/audit")
     assert status == 502 and "boom" in json.loads(body)["error"]
+
+
+# ---------------------------------------------------------------- the audit view in the page
+
+def test_index_has_audit_view_controls_and_note():
+    text = _index()
+    for element_id in ("view-pods", "view-audit", "audit", "run-audit", "refresh-audit", "audit-note",
+                       "audit-identity-account", "audit-identity-arn", "audit-cost-service", "audit-cost-usage",
+                       "audit-inventory", "audit-error"):
+        assert f'id="{element_id}"' in text, element_id
+    assert "$0.01" in text and "cached for one hour" in text
+
+
+def test_index_audit_requests_api_and_refresh():
+    text = _index()
+    assert '"/api/audit"' in text and '"/api/audit?refresh=1"' in text
+    assert 'location.hash = "audit"' in text and 'location.hash === "#audit"' in text
+
+
+def test_index_audit_rendering_uses_textcontent_details_and_tables():
+    text = _index()
+    assert "<details>" in text and "<summary>" in text and "textContent" in text
+    for part in ("cost_by_service", "cost_by_usage_type", "inventory", "check.error", "check.items", "identity.error"):
+        assert part in text, part
+
+
+def test_index_audit_has_no_alert_or_html_injection():
+    text = _index()
+    assert "alert(" not in text and "innerHTML" not in text and "insertAdjacentHTML" not in text
