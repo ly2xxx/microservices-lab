@@ -196,6 +196,11 @@ def cost_rows(client, group_by, start, end, filter=None) -> list:
         body = {**body, "NextPageToken": token}
 
 
+def _message(exc) -> str:
+    """A section's error text: never empty, so the page always shows it as an error."""
+    return str(exc) or type(exc).__name__
+
+
 def credit_summary(client, start, end) -> dict:
     """Usage (every record type but Credit and Refund), credits, refunds, and net (what is paid) for the window."""
     totals = {"usage": 0.0, "credits": 0.0, "refunds": 0.0, "net": 0.0}
@@ -211,7 +216,7 @@ def _costs(client, group_by, start: date, end: date, filter=None) -> dict:
     try:
         section["rows"] = cost_rows(client, group_by, start, end, filter)
     except Exception as exc:  # noqa: BLE001 - one failing section never stops the report
-        section["error"] = str(exc)
+        section["error"] = _message(exc)
     return section
 
 
@@ -221,7 +226,7 @@ def run_audit(client, regions, today) -> dict:
         root = client.query("sts", "us-east-1", {"Action": "GetCallerIdentity", "Version": STS})
         identity.update(account=aws.text(root, "Account"), arn=aws.text(root, "Arn"))
     except Exception as exc:  # noqa: BLE001
-        identity["error"] = str(exc)
+        identity["error"] = _message(exc)
     inventory = []
     for region in regions:
         checks = []
@@ -231,7 +236,7 @@ def run_audit(client, regions, today) -> dict:
                 entry["items"] = check.run(client, region)
                 entry["count"] = len(entry["items"])
             except Exception as exc:  # noqa: BLE001
-                entry["error"] = str(exc)
+                entry["error"] = _message(exc)
             checks.append(entry)
         inventory.append({"region": region, "checks": checks})
     service_start, service_end = today - timedelta(days=8), today + timedelta(days=1)
@@ -242,7 +247,7 @@ def run_audit(client, regions, today) -> dict:
     try:
         summary.update(credit_summary(client, service_start, service_end))
     except Exception as exc:  # noqa: BLE001
-        summary["error"] = str(exc)
+        summary["error"] = _message(exc)
     return {
         "generated": datetime.now(timezone.utc).isoformat(),
         "regions": list(regions),

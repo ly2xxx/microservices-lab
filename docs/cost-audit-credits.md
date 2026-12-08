@@ -52,7 +52,13 @@ Read from the code on 2026-12-08. Use these exactly.
 
 ## Done
 
-Empty.
+- Piece 1 (#216, follow-up #217): `audit.USAGE_ONLY`; `cost_rows(..., filter=None)`; `credit_summary(client, start,
+  end)` (sums `cost_rows` grouped by `RECORD_TYPE`); `run_audit` sends `USAGE_ONLY` for both cost sections and adds
+  `credit_summary` (`start`, `end`, `usage`, `credits`, `refunds`, `net`, `error`); section errors are never empty
+  (`_message`). Page: `money` (`<$0.01`, `-$1.23`, never `$-`), `creditSummaryText`, `renderCreditSummary`,
+  `#audit-credit-summary`, heading "Daily usage by service before credits, USD", the $0.03 note. Script:
+  `Show-CostBy(..., $usageOnly)` with `--filter file://`, calls [1] [2] usage-only and [3] by `RECORD_TYPE`. READMEs
+  updated. Whole suite: 665.
 
 ## Piece 1: Usage before credits
 
