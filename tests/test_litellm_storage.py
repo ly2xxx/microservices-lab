@@ -109,7 +109,7 @@ def _run_script(tmp_path: Path, script: str, fake_scripts: dict[str, str],
 
 
 def _down(tmp_path: Path, mode: str):
-    return _run_script(tmp_path, "scripts/litellm-down.sh", {"kubectl": FAKE_KUBECTL, "sleep": FAKE_SLEEP},
+    return _run_script(tmp_path, "litellm/deploy/down.sh", {"kubectl": FAKE_KUBECTL, "sleep": FAKE_SLEEP},
                        {"FAKE_PV_MODE": mode})
 
 
@@ -197,7 +197,7 @@ def test_sweep_ebs_volumes_requires_cluster_name(tmp_path):
     assert _recorded_calls(record) == []
 
 
-@pytest.mark.parametrize("script", ["scripts/litellm-down.sh", "scripts/sweep-ebs-volumes.sh"])
+@pytest.mark.parametrize("script", ["litellm/deploy/down.sh", "scripts/sweep-ebs-volumes.sh"])
 def test_cleanup_scripts_pass_bash_syntax_check(script):
     result = subprocess.run(["bash", "-n", str(REPO_ROOT / script)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -232,7 +232,7 @@ def test_destroy_job_deletes_litellm_immediately_after_application_resources():
     index = names.index("Delete application resources (releases the LoadBalancer)")
     assert names[index + 1] == "Delete LiteLLM (releases its volume and load balancer)"
     step = _step_block(block, "Delete LiteLLM (releases its volume and load balancer)")
-    assert 'run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."' in [line.strip() for line in step.splitlines()]
+    assert 'run: bash ./litellm/deploy/down.sh || echo "No LiteLLM to delete."' in [line.strip() for line in step.splitlines()]
 
 
 def test_destroy_job_deletes_litellm_before_node_groups():

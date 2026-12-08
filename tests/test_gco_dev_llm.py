@@ -1,4 +1,4 @@
-"""gco dev instances and the LiteLLM gateway: scripts/gco-dev-up.sh settings and the gco dev workflow route.
+"""gco dev instances and the LiteLLM gateway: gco-dev/deploy/up.sh settings and the gco dev workflow route.
 
 Runs with fake kubectl and envsubst on PATH; no cluster, network or secrets.
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-UP_SCRIPT = "scripts/gco-dev-up.sh"
+UP_SCRIPT = "gco-dev/deploy/up.sh"
 GATEWAY_URL = "http://litellm.llm.svc.cluster.local:4000"
 # Made-up key values, built at runtime so secret scanners do not read them as real keys.
 KEY_VALUE = "-".join(("not", "a", "real", "key"))
@@ -129,7 +129,7 @@ def test_litellm_start_step_env():
     for part in ("NAMESPACE: ${{ env.NAMESPACE }}", "OWNER: ${{ env.OWNER }}", "EXPIRES_AT: ${{ env.EXPIRES_AT }}",
                  "GCO_IMAGE: ${{ env.GCO_IMAGE }}", "ADMIN_TOKEN: ${{ secrets.GCO_DEV_ADMIN_TOKEN }}",
                  "LITELLM_API_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
-                 f"LITELLM_BASE_URL: {GATEWAY_URL}", "run: bash scripts/gco-dev-up.sh"):
+                 f"LITELLM_BASE_URL: {GATEWAY_URL}", "run: bash gco-dev/deploy/up.sh"):
         assert part in block
     assert "OLLAMA_API_KEY" not in block and "OLLAMA_MODEL" not in block
 
@@ -228,7 +228,7 @@ def test_deploy_litellm_gateway_step_env_and_run():
     for part in ("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
                  "LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}"):
         assert part in block
-    assert re.search(r"(?m)^\s+run: bash \./scripts/litellm-up\.sh$", block)
+    assert re.search(r"(?m)^\s+run: bash \./litellm/deploy/up\.sh$", block)
 
 
 @pytest.mark.parametrize("exit_code", [0, 1])

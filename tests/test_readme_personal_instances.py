@@ -15,7 +15,7 @@ def personal_instances_section() -> str:
 
 def test_readme_personal_instances_documents_litellm_route():
     section = personal_instances_section()
-    for part in ("`llm`", "`litellm`", "deploys the LiteLLM gateway", "`scripts/litellm-up.sh`",
+    for part in ("`llm`", "`litellm`", "deploys the LiteLLM gateway", "`litellm/deploy/up.sh`",
                  "http://litellm.llm.svc.cluster.local:4000/health/liveliness", "`LITELLM_MASTER_KEY`",
                  "`LITELLM_OLLAMA_API_KEY`"):
         assert part in section, part

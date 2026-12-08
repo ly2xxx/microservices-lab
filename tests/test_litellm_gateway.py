@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MANIFEST = REPO_ROOT / "kubernetes" / "litellm.yaml"
+MANIFEST = REPO_ROOT / "litellm" / "deploy" / "litellm.yaml"
 IMAGE = "ghcr.io/berriai/litellm@sha256:3c608333c550304e7fbfa2bcfc0cb9d6a901bba99d9b797d0ea1e3dcb268ed6f"
 
 
@@ -110,9 +110,9 @@ def test_manifest_has_no_public_service():
     assert "LoadBalancer" not in text and "NodePort" not in text and "kind: Ingress" not in text
 
 
-# ---------------------------------------------------------------- scripts/litellm-up.sh with a fake kubectl
+# ---------------------------------------------------------------- litellm/deploy/up.sh with a fake kubectl
 
-SCRIPT = REPO_ROOT / "scripts" / "litellm-up.sh"
+SCRIPT = REPO_ROOT / "litellm" / "deploy" / "up.sh"
 FAKE_KUBECTL = r'''#!/usr/bin/env bash
 # Records each call; in `create ... | apply`, stdin is read first and the number taken under a lock.
 data=""
@@ -187,7 +187,7 @@ def test_script_applies_namespace_secret_manifest_rollout_then_healthcheck(tmp_p
     assert secret["args"] == "apply -f -" and "kind: Secret" in secret["stdin"] and "name: litellm-secrets" in secret["stdin"]
     assert db_get["args"] == "get secret litellm-db --namespace llm"
     assert db_create["args"].startswith("create secret generic litellm-db --namespace llm")
-    assert db_apply["args"] == "apply -f kubernetes/litellm-db.yaml"
+    assert db_apply["args"] == "apply -f litellm/deploy/litellm-db.yaml"
     assert db_rollout["args"] == "rollout status statefulset/litellm-db -n llm --timeout=300s"
     assert manifest is _manifest_call(calls)
     assert re.search(r"kind: Namespace\nmetadata:\n\s+name: llm", manifest["stdin"])
@@ -303,15 +303,15 @@ def test_deploy_workflow_has_litellm_step_after_eks():
     assert names.index("Deploy LiteLLM gateway") == names.index("Install AWS Load Balancer Controller") + 1
     block = steps["Deploy LiteLLM gateway"]
     for part in ("LITELLM_MASTER_KEY: ${{ secrets.LITELLM_MASTER_KEY }}",
-                 "LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}", "bash ./scripts/litellm-up.sh"):
+                 "LITELLM_OLLAMA_API_KEY: ${{ secrets.LITELLM_OLLAMA_API_KEY }}", "bash ./litellm/deploy/up.sh"):
         assert part in block
     assert "secrets." not in _run_block(block)
 
 
 def _run_step(tmp_path: Path, master_key: str):
-    (tmp_path / "scripts").mkdir()
+    (tmp_path / "litellm" / "deploy").mkdir(parents=True)
     marker = tmp_path / "invoked"
-    (tmp_path / "scripts" / "litellm-up.sh").write_text('echo once >> "$MARKER"\n')
+    (tmp_path / "litellm" / "deploy" / "up.sh").write_text('echo once >> "$MARKER"\n')
     proc = subprocess.run(["bash", "-e", "-c", _run_block(_deploy_job_steps()["Deploy LiteLLM gateway"])],
                           cwd=tmp_path, env={**os.environ, "LITELLM_MASTER_KEY": master_key, "MARKER": str(marker)},
                           text=True, capture_output=True)

@@ -365,10 +365,10 @@ variable `GCO_OLLAMA_MODEL`.
 Choose how the instance reaches the LLM with the `llm` input:
 
 - `llm`: set to `litellm` (default) or `direct`. With `litellm`, the run deploys the LiteLLM gateway before starting the instance; with `direct`, gco calls Ollama itself with `GCO_OLLAMA_API_KEY`.
-- A `litellm` run deploys or updates the gateway with `scripts/litellm-up.sh` after checking out the `gco` source, then checks the instance can reach `http://litellm.llm.svc.cluster.local:4000/health/liveliness`.
+- A `litellm` run deploys or updates the gateway with `litellm/deploy/up.sh` after checking out the `gco` source, then checks the instance can reach `http://litellm.llm.svc.cluster.local:4000/health/liveliness`.
 - Gateway runs require the repository secrets `LITELLM_MASTER_KEY` and `LITELLM_OLLAMA_API_KEY`; a missing secret fails the run with actionable guidance.
 - The `gco_ref` must include gco's `llm_route.py` (gco's LiteLLM support); an older ref fails with a message to build a newer one or use `llm: direct`.
-- A `litellm` run also gives the instance its own checkpoint database in the gateway's Postgres (`scripts/gco-dev-db.sh`), for gco's scorecard submissions; `down` and the hourly sweep drop it.
+- A `litellm` run also gives the instance its own checkpoint database in the gateway's Postgres (`gco-dev/deploy/db.sh`), for gco's scorecard submissions; `down` and the hourly sweep drop it.
 - `GCO_LEAGUE_UPLOAD_CODE`: repository secret holding the league upload code written to each instance's `secrets.toml` (as `LEAGUE_UPLOAD_CODE`). With it, players can submit scorecards on the instance's League page and admins approve them there.
 
 The EKS cluster must be up before you start an instance. An hourly sweep

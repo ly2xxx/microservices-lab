@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Starts or updates one developer's gco dev instance on the cluster kubectl points at:
-# renders kubernetes/gco-dev.yaml, applies it, applies the gco-secrets Secret (its
+# renders gco-dev/deploy/gco-dev.yaml, applies it, applies the gco-secrets Secret (its
 # secrets.toml holds ADMIN_TOKEN and only the Ollama and LiteLLM settings that are set, never
 # GitHub settings), then waits for the rollout. Running it again updates the image
 # and the expiry. Secret values are never printed.
@@ -49,7 +49,7 @@ if [ -n "${LEAGUE_UPLOAD_CODE:-}" ]; then
   secrets_toml="${secrets_toml}"$'\n'"LEAGUE_UPLOAD_CODE = \"${LEAGUE_UPLOAD_CODE}\""
 fi
 
-envsubst '${NAMESPACE} ${OWNER} ${EXPIRES_AT} ${GCO_IMAGE}' < kubernetes/gco-dev.yaml | kubectl apply -f -
+envsubst '${NAMESPACE} ${OWNER} ${EXPIRES_AT} ${GCO_IMAGE}' < gco-dev/deploy/gco-dev.yaml | kubectl apply -f -
 
 printf '%s\n' "${secrets_toml}" | kubectl create secret generic gco-secrets \
   --namespace "${NAMESPACE}" \
