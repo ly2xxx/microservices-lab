@@ -212,7 +212,9 @@ def credit_summary(client, start, end) -> dict:
 
 
 def _costs(client, group_by, start: date, end: date, filter=None) -> dict:
-    section = {"start": start.isoformat(), "end": end.isoformat(), "rows": [], "error": None}
+    # "end" is Cost Explorer's exclusive end; "days" lists every day shown, inclusive, so the page never shows "end".
+    days = [(start + timedelta(days=n)).isoformat() for n in range(max(0, (end - start).days))]
+    section = {"start": start.isoformat(), "end": end.isoformat(), "days": days, "rows": [], "error": None}
     try:
         section["rows"] = cost_rows(client, group_by, start, end, filter)
     except Exception as exc:  # noqa: BLE001 - one failing section never stops the report
@@ -241,7 +243,8 @@ def run_audit(client, regions, today) -> dict:
         inventory.append({"region": region, "checks": checks})
     service_start, service_end = today - timedelta(days=8), today + timedelta(days=1)
     service = _costs(client, "SERVICE", service_start, service_end, USAGE_ONLY)
-    usage = _costs(client, "USAGE_TYPE", today - timedelta(days=1), today, USAGE_ONLY)
+    # Yesterday and today so far, in one request (DAILY rows carry their date).
+    usage = _costs(client, "USAGE_TYPE", today - timedelta(days=1), today + timedelta(days=1), USAGE_ONLY)
     summary = {"start": service["start"], "end": service["end"], "usage": 0.0, "credits": 0.0, "refunds": 0.0,
                "net": 0.0, "error": None}
     try:
@@ -250,6 +253,7 @@ def run_audit(client, regions, today) -> dict:
         summary["error"] = _message(exc)
     return {
         "generated": datetime.now(timezone.utc).isoformat(),
+        "today": today.isoformat(),
         "regions": list(regions),
         "identity": identity,
         "cost_by_service": service,
