@@ -77,7 +77,12 @@ Read from the code on 2026-12-08. Use these exactly.
 
 ## Done
 
-Empty.
+- Piece 1 (#201, follow-up #202): `pod-inspector/aws.py` (`Credentials`, `AwsError`, `load_credentials`, `sign`,
+  `AwsClient.query/json/rest`, `find_all`, `text`), `pod-inspector/audit.py` (`Check`, `CHECKS`, `cost_rows`,
+  `run_audit`, `CE_TARGET`), `app.py` (`Settings.audit_regions`, `AUDIT_CACHE_SECONDS`, route `/api/audit`,
+  `make_handler(..., audit=None)`; `main()` imports `audit` and `aws` lazily from the app's directory), the audit view
+  in `index.html`, `scripts/aws-cost-audit.ps1`. Tests: `tests/test_pod_inspector_aws.py` (fake AWS through
+  `AWS_ENDPOINT_URL`), audit cases in `tests/test_pod_inspector_app.py`. Whole suite: 633.
 
 ## Piece 1: The cost audit in the app
 

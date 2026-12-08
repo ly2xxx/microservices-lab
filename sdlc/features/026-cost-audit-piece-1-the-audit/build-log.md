@@ -28,7 +28,7 @@
 
 - Files: `pod-inspector/index.html`, `tests/test_pod_inspector_app.py` (PR #200).
 - Verify: `python -m pytest tests/test_pod_inspector_app.py tests/test_pod_inspector_deploy.py -v` — passed; the
-  whole suite passes (633).
+  whole suite passes (632).
 - Deviations: the namespace controls hide in the audit view; `[hidden]` is forced to `display: none` (the grid
   layout overrode it); the pods table's phone rule is scoped to `#pods`; a status line shows when the report was
   made and whether it came from the cache; idle Elastic IPs are highlighted. Extra test: no `innerHTML`.
