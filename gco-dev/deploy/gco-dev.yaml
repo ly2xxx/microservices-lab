@@ -1,5 +1,5 @@
 #
-# One developer's gco dev instance. Rendered by scripts/gco-dev-up.sh with envsubst
+# One developer's gco dev instance. Rendered by gco-dev/deploy/up.sh with envsubst
 # restricted to NAMESPACE, OWNER, EXPIRES_AT and GCO_IMAGE. The Secret gco-secrets
 # (key secrets.toml) is applied by the same script; it never holds GitHub settings,
 # so the instance cannot write to the real league data.

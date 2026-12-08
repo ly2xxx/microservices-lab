@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DB_SCRIPT = "scripts/gco-dev-db.sh"
+DB_SCRIPT = "gco-dev/deploy/db.sh"
 EXEC = "exec -i -n llm statefulset/litellm-db -c postgres -- psql -v ON_ERROR_STOP=1 -U litellm -d litellm"
 PASSWORD = "0123456789abcdef" * 3
 
@@ -106,14 +106,14 @@ def test_drop_succeeds_when_postgres_is_absent(tmp_path, namespace_exists, state
 
 
 def test_network_policy_admits_gco_dev_namespaces_on_5432_text():
-    text = (REPO_ROOT / "kubernetes" / "litellm-db.yaml").read_text()
+    text = (REPO_ROOT / "litellm" / "deploy" / "litellm-db.yaml").read_text()
     policy = text[text.index("kind: NetworkPolicy"):]
     assert "app.kubernetes.io/part-of: gco-dev" in policy and "app: litellm" in policy and "port: 5432" in policy
 
 
 def test_network_policy_admits_gco_dev_namespaces_on_5432():
     yaml = pytest.importorskip("yaml")  # not installed in every environment; the text test above always runs
-    docs = list(yaml.safe_load_all((REPO_ROOT / "kubernetes" / "litellm-db.yaml").read_text()))
+    docs = list(yaml.safe_load_all((REPO_ROOT / "litellm" / "deploy" / "litellm-db.yaml").read_text()))
     (policy,) = [d for d in docs if d and d["kind"] == "NetworkPolicy" and d["metadata"]["name"] == "litellm-db"]
     (rule,) = policy["spec"]["ingress"]
     assert {"podSelector": {"matchLabels": {"app": "litellm"}}} in rule["from"]
@@ -136,7 +136,7 @@ CODE = "-".join(("league", "code"))
 
 
 def run_up(tmp_path, extra):
-    return _run(tmp_path, ["scripts/gco-dev-up.sh"], {**UP_ENV, **extra})
+    return _run(tmp_path, ["gco-dev/deploy/up.sh"], {**UP_ENV, **extra})
 
 
 def _secret_toml(tmp_path) -> str:
@@ -198,7 +198,7 @@ def test_checkpoint_step_masks_and_exports_url_on_the_gateway_route_only():
     block = steps(workflow_text())["Create gco checkpoint database"]
     assert "if: inputs.action == 'up' && inputs.llm != 'direct'" in block
     run = run_text(block)
-    for part in ('bash scripts/gco-dev-db.sh create "$NAMESPACE"', "::add-mask::", "GCO_CHECKPOINT_DB_URL=",
+    for part in ('bash gco-dev/deploy/db.sh create "$NAMESPACE"', "::add-mask::", "GCO_CHECKPOINT_DB_URL=",
                  '>> "$GITHUB_ENV"'):
         assert part in run, part
     assert run.index("::add-mask::") < run.index('>> "$GITHUB_ENV"')
@@ -219,7 +219,7 @@ def test_up_step_env_has_checkpoint_url_and_league_code():
 # ---------------------------------------------------------------- teardown: down and the sweep
 
 def run_down(tmp_path, extra=None):
-    return _run(tmp_path, ["scripts/gco-dev-down.sh"], {"NAMESPACE": "gco-alice", **(extra or {})})
+    return _run(tmp_path, ["gco-dev/deploy/down.sh"], {"NAMESPACE": "gco-alice", **(extra or {})})
 
 
 def run_sweep(tmp_path, namespaces, *, now=None, all_flag=None, extra=None):
@@ -229,7 +229,7 @@ def run_sweep(tmp_path, namespaces, *, now=None, all_flag=None, extra=None):
         env["NOW"] = now
     if all_flag is not None:
         env["ALL"] = all_flag
-    return _run(tmp_path, ["scripts/gco-dev-sweep.sh"], env)
+    return _run(tmp_path, ["gco-dev/deploy/sweep.sh"], env)
 
 
 def _index(log, prefix):

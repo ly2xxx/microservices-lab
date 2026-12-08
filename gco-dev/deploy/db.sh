@@ -3,9 +3,9 @@
 # A gco dev instance's own checkpoint database in the shared Postgres (StatefulSet litellm-db in
 # namespace llm), for gco's scorecard approval workflow (docs/scorecard-approval.md).
 #
-#   scripts/gco-dev-db.sh create <namespace>   role and database "<namespace with - as _>"; a new password
+#   gco-dev/deploy/db.sh create <namespace>   role and database "<namespace with - as _>"; a new password
 #                                              each time; prints only the connection URL
-#   scripts/gco-dev-db.sh drop <namespace>     drops them; success when Postgres isn't there
+#   gco-dev/deploy/db.sh drop <namespace>     drops them; success when Postgres isn't there
 #
 # SQL goes to psql on stdin through kubectl exec (the superuser on the pod's trusted local socket), so the
 # password never appears in a command line or the log.
