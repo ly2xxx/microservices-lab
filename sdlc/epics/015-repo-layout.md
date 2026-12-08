@@ -4,7 +4,7 @@ Design: [`docs/repo-layout.md`](../../docs/repo-layout.md) · Base branch: `epic
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1: The path guard, and the two modules | microservices-lab | | | | planned |
+| 1: The path guard, and the two modules | microservices-lab | 034-repo-layout-piece-1-guard-and | #255, #259, #262 | #263 | merged |
 | 2: LiteLLM and gco dev | microservices-lab | | | | planned |
 | 3: The original app, the platform, and the old folders gone | microservices-lab | | | | planned |
 
@@ -26,7 +26,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 1: open its `sdlc` issue with the design lines.
+Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-2).
 
 ## Deviations and follow-ups
 
@@ -38,3 +38,11 @@ Piece 1: open its `sdlc` issue with the design lines.
   out, but the run's Verify failed: the plan's history check forbade any change under `sdlc/` except two docs, so the
   required `build-log.md` failed it. The design now says Verify blocks exclude the feature's own folder; the plan is
   rewritten (`start: plan`) on the same feature, keeping the built code.
+- Piece 1, re-plan (issue #259, tag `1424d992a196`): the run went straight to Verify, because `build-log.md` already
+  logged both phases, and failed on the new plan's `tests/test_repo_layout_piece1.py`. The plan's named tests were
+  added on the reused phase branches (#260, #261; the build log unlogged phase 2 meanwhile so neither merge started a
+  run), and a `start: build` issue (#262) passed: whole suite, both Verify blocks, security scan. PR #263 merged.
+  Ollama's one concern (spec behaviour 15: "both module READMEs") misread the design's "both READMEs", which are
+  `README.md` and `pod-inspector/README.md`; both name `tools/aws-cost-audit.ps1`, and `aws-assist-ui/README.md` never
+  named the script. The first build's `tests/test_repo_layout_moves.py` stays beside `tests/test_repo_layout_piece1.py`
+  (they overlap; both pass). Whole suite: 857.
