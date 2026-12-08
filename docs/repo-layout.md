@@ -25,6 +25,9 @@ obvious place. It is a **pure move**: no behaviour changes, only paths. Built in
 - **`tests/test_repo_paths.py`** (piece 1) fails when a scanned file names a path under a component, `kubernetes/` or
   `scripts/` that doesn't exist. Every piece keeps it passing.
 - **Tests**: pytest, offline. Change existing tests only to update paths; never weaken an assertion.
+- **A test never writes a moved-away path as a literal**: the guard reads `tests/*.py`, so old paths are built from
+  fragments (`"/".join(("scripts", "litellm-up.sh"))`). Piece N's own move checks go in a new
+  `tests/test_repo_layout_piece<N>.py`; earlier pieces' `test_repo_layout_*.py` files stay unchanged.
 - **Verify blocks never fail on the feature's own records**: a check that history files are untouched excludes
   `docs/settings.md`, `docs/repo-layout.md` and the whole `sdlc/features/<this feature>/` folder (its `build-log.md`
   is added at hand-back, after the phases).
@@ -60,6 +63,8 @@ Read from the code on 2026-12-08 (commit 9ec7938). Use these exactly.
   `test_litellm_ui.py` and `test_pod_inspector_deploy.py` name `scripts/sweep-litellm-ui-lb.sh` (and its workflow
   `run:` line); `pod-inspector/audit.py`, `test_pod_inspector_aws.py`, `README.md` and `pod-inspector/README.md` name
   `scripts/aws-cost-audit.ps1` (`aws-assist-ui/README.md` does not).
+- `.gitleaksignore` comments name `scripts/litellm-up.sh` and `scripts/gco-dev-db.sh`: update the comment text only;
+  its fingerprint lines name `tests/` files, which don't move, and stay as they are.
 - `tests/test_repo_paths.py` exists (written for piece 1's first run, feature 033, which was stopped): its
   `find_missing_paths(repo_root)` and `missing_paths_message(missing)` are as Piece 1 says. Piece 1 adds it as is.
 - `pod-inspector/deploy/up.sh` must keep shipping `pod-inspector/*.py` and `index.html` only: the glob stays
