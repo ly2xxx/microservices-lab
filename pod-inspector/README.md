@@ -48,7 +48,8 @@ A Kubernetes API answer of 400 to 404 keeps its status; anything else, or an unr
 ## AWS cost audit
 
 The page's second view, **AWS cost audit**, does what `scripts/aws-cost-audit.ps1` does: the account identity,
-daily usage by service for the last 8 days and yesterday's usage by usage type (Cost Explorer), and for each region
+daily usage by service for the last 8 days and today so far, a
+side-by-side usage-type table for yesterday and today so far (Cost Explorer), and for each region
 in `AUDIT_REGIONS` an inventory of what bills by the hour (running EC2, load balancers, Classic ELBs, unattached EBS
 volumes, Elastic IPs, NAT gateways, EKS clusters), each check a collapsible section with its count.
 
@@ -57,6 +58,10 @@ account with credits (the AWS Free plan) each service's usage is cancelled by an
 $0. A summary line above the service table, `Usage … · credits … · refunds … · you pay …`
 (refunds only when non-zero), comes from one more query grouped by `RECORD_TYPE` (`credit_summary`). Amounts under a
 cent show as `<$0.01`.
+
+Dates are inclusive: each section shows one column per day, `–` means no amount for that day, and today is labelled
+**so far**. Cost Explorer updates a few times a day, so today's figures fill in (until it has any, a note says
+so). Dates are UTC, as Cost Explorer's are.
 
 The **Run audit** button calls `GET /api/audit`. Cost Explorer charges $0.01 per request, and a run makes
 3 Cost Explorer requests ($0.03), so a report is cached for 3600 seconds; **Refresh audit** (`/api/audit?refresh=1`)

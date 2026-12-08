@@ -54,9 +54,10 @@ restarts, age, node) and pod logs, current or previous, with a line filter and a
 `pod-inspector/` module: see [pod-inspector/README.md](pod-inspector/README.md).
 
 Its second view, **AWS cost audit**, runs a read-only audit of the account when you click **Run audit**: the
-identity, daily usage by service for the last 8 days and yesterday's usage by usage type (Cost Explorer,
+identity, daily usage by service for the last 8 days and today so far, a
+side-by-side usage-type table for yesterday and today so far (Cost Explorer,
 **before credits**: on the AWS Free plan credits cancel each service's usage, so the bill alone would read $0), a summary line
-`Usage … · credits … · refunds … · you pay …` for the same 8 days (refunds only when non-zero), and for
+`Usage … · credits … · refunds … · you pay …` for the same days (refunds only when non-zero), and for
 each region (the deploy's `AWS_REGION` and `S3_AWS_REGION`) what bills by the hour: running EC2, load balancers,
 Classic ELBs, unattached EBS volumes, Elastic IPs (idle ones flagged), NAT gateways and EKS clusters. Cost Explorer
 charges **$0.01 per request** and a run makes 3 Cost Explorer requests ($0.03), so a report is kept for an hour
@@ -64,6 +65,8 @@ unless you click **Refresh audit**. In the cluster
 the audit uses the read-only EKS Pod Identity role `aws_iam_role.pod_inspector` (`terraform/iam.tf`); there are no
 AWS keys in the pod. The same checks as a PowerShell script: copy `scripts/aws-cost-audit.ps1` and run it on your own machine
 (it uses your AWS CLI login).
+Dates are inclusive: every day in a section's window gets a column, `–` means no amount for that day, and today is
+labelled **so far**; Cost Explorer updates a few times a day, so today's figures fill in.
 
 Every **Deploy** run installs it (namespace `pod-inspector`, read-only RBAC) and **Destroy** removes it.
 With `DEPLOY_PROFILE` `dev` (the default) and `LITELLM_MASTER_KEY` set, the deploy workflow exposes it through an
