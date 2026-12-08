@@ -86,6 +86,8 @@ inspector's are set in `kubernetes/pod-inspector.yaml` (see `pod-inspector/READM
 | `K8S_API_URL` | no | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` | pod-inspector | Kubernetes API base URL for the pod inspector (`http://127.0.0.1:8001` behind `kubectl proxy`). |
 | `K8S_TOKEN_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/token` | pod-inspector | Service-account token file for the Kubernetes API, read on every call; skipped when missing. |
 | `K8S_CA_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | pod-inspector | Service-account CA file for the Kubernetes API; the system CAs when missing. |
+| `AUDIT_REGIONS` | no | `eu-west-1` (the deploy passes `AWS_REGION`,`S3_AWS_REGION`) | pod-inspector | Comma-separated regions of the AWS cost audit's inventory. |
+| `AWS_ENDPOINT_URL` | no | none (real AWS) | pod-inspector | Replaces every AWS host of the cost audit; used by tests with a fake AWS server. In the cluster the audit's credentials come from EKS Pod Identity. |
 
 ## gco dev instance settings
 
