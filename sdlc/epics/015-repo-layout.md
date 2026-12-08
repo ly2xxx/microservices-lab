@@ -1,12 +1,12 @@
 # Repository layout by component: status
 
-Design: [`docs/repo-layout.md`](../../docs/repo-layout.md) · Base branch: `epic/repo-layout` (one pull request into `main` at the end) · State: building
+Design: [`docs/repo-layout.md`](../../docs/repo-layout.md) · Base branch: `epic/repo-layout` (one pull request into `main` at the end) · State: complete (pending the epic pull request into `main`)
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The path guard, and the two modules | microservices-lab | 034-repo-layout-piece-1-guard-and | #255, #259, #262 | #263 | merged |
 | 2: LiteLLM and gco dev | microservices-lab | 035-repo-layout-piece-2-litellm-and | #266, #268 | #271 | merged |
-| 3: The original app, the platform, and the old folders gone | microservices-lab | | | | planned |
+| 3: The original app, the platform, and the old folders gone | microservices-lab | 036-repo-layout-piece-3-flixtube-platform | #273, #278 | #279 | merged |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
 pipeline's pull request is open), `merged` (into the epic branch).
@@ -26,7 +26,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-3).
+Close the epic: merge `main` into `epic/repo-layout`, drop the `base:` line from `sdlc.yml`, open the epic's pull request into `main` (the user merges it).
 
 ## Deviations and follow-ups
 
@@ -53,3 +53,11 @@ Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   (piece 3 moves it); `tests/test_litellm_ui.py` matched steps by the old script name as a substring, now the new path.
   Ollama's concerns: the build log wrongly said `test_litellm_storage.py` was unchanged (corrected before merge); the
   `"cd "` check is literal, as the spec words it. Whole suite: 868.
+- Piece 3 (feature 036): built (#274, #275, #276), verify passed; review follow-up #277 added
+  `test_moved_scripts_run_from_the_repository_root` (each phase's Verify `grep` for `cd`/`$(dirname` was an invalid
+  regex, passing vacuously) and fixed the README tree. The security scan failed on KSV-0014 and KSV-0118 at
+  `flixtube/deploy/flixtube.yaml`: the same findings the base has at `kubernetes/deploy.yaml`, counted as new because
+  the scan keys findings by path and the file was renamed. Not fixed (a behaviour change) and not ignored
+  (`.trivyignore` is repository-wide); step 6 therefore didn't open the PR, so #279 was opened by hand with the
+  run's reports (run 48083781796) and merged. Follow-up outside this repository: the scan in `ly2xxx/.github` could
+  treat a renamed file's findings as already on the base. Whole suite: 871.

@@ -96,6 +96,13 @@ Read from the code on 2026-12-08 (commit 9ec7938). Use these exactly.
   workflows run `bash ./litellm/deploy/up.sh`, `bash ./gco-dev/deploy/sweep.sh` etc. `tests/test_repo_layout_piece2.py`
   pins the moves and scans `tests/*.py` for its old paths. Whole suite: 868.
 
+- **Piece 3** (PR #279): `flixtube/deploy/{flixtube.yaml,up.sh,down.sh,seed-db.sh,build-images.sh,push-images.sh}`;
+  `platform/` holds `cluster-autoscaler.yaml`, `cluster-autoscaler-up.sh`, `aws-load-balancer-controller-up.sh`,
+  `preflight-node-type.sh`, `reconcile-nodegroups.sh`, `delete-nodegroups.sh`, `verify-cluster.sh`, `eks-diagnostics.sh`,
+  `wait-for-endpoint.sh`, `sweep-ebs-volumes.sh`, `sweep-legacy-lbc-iam.sh`, `sweep-service-nlb.sh`, `storage-class.yaml`;
+  `kubernetes/` and `scripts/` are gone. `tests/test_repo_layout_piece3.py` checks they stay gone, that no workflow
+  names `../scripts/`, and that no moved script uses `cd` or `$(dirname`. Whole suite: 871.
+
 ## Piece 1: The path guard, and the two modules
 
 **`tests/test_repo_paths.py`**: scans `.github/workflows/*.y*ml`, `README.md`, `docs/settings.md`, every `README.md`
