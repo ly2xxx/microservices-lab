@@ -674,7 +674,8 @@ def test_render_credit_summary_writes_element_text():
 
 def test_render_audit_wires_credit_summary_and_keeps_cost_sections():
     render = _js_function(_index(), "renderAudit")
-    for call in ("renderCostByService(report.cost_by_service)", "renderCostByUsage(report.cost_by_usage_type)",
+    for call in ("renderCostByService(report.cost_by_service, report.today)",
+                 "renderCostByUsage(report.cost_by_usage_type, report.today)",
                  "renderCreditSummary(report.credit_summary)"):
         assert call in render, call
 
@@ -683,6 +684,68 @@ def test_audit_page_has_credit_summary_heading_and_note():
     html = _index()
     assert html.index('id="audit-credit-summary"') < html.index('id="audit-cost-service"')
     assert "Daily usage by service before credits, USD" in html and 'id="audit-cost-service-period"' in html
+    assert '<h2>By usage type: yesterday and today so far <span id="audit-cost-usage-period"' in html
+    assert "No data for today yet: Cost Explorer updates a few times a day." in html
     note = re.search(r'<p id="audit-note"[^>]*>(.*?)</p>', html, re.S).group(1)
     assert "3 Cost Explorer requests" in note and "$0.03" in note
     assert '"$" + Number(value).toFixed(2)' not in html  # the old formatter that printed $-0.00
+
+
+# ---------------------------------------------------------------- today so far, and inclusive days
+
+def _table_js() -> str:
+    html = _index()
+    has_own = re.search(r"^const hasOwn = .*$", html, re.M).group(0)
+    return "\n".join([has_own] + [_js_function(html, name) for name in
+                                  ("money", "dayLabel", "periodText", "groupRows", "serviceTable", "usageTable")])
+
+
+def test_day_label_and_period_text():
+    script = _table_js() + r"""
+console.log(JSON.stringify([
+  dayLabel("2026-12-08", "2026-12-08"), dayLabel("2026-12-07", "2026-12-08"),
+  periodText({days: ["2026-11-30", "2026-12-08"]}, "2026-12-08"), periodText({days: ["2026-12-08"]}, "2026-12-08"),
+  periodText({days: ["2026-12-06", "2026-12-07"]}, "2026-12-08"), periodText({days: []}, "2026-12-08")]));"""
+    assert _node(script) == ["12-08 so far", "12-07", "2026-11-30 to 2026-12-08 (today so far)",
+                             "2026-12-08 (today so far)", "2026-12-06 to 2026-12-07", ""]
+
+
+NINE_DAYS = ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-05", "2026-12-06",
+             "2026-12-07", "2026-12-08"]
+
+
+def test_service_table_inclusive_days_and_missing_today_note():
+    without_today = {"days": NINE_DAYS, "rows": [{"date": "2026-12-06", "key": "EC2", "amount": "1.00"},
+                                                 {"date": "2026-12-07", "key": "S3", "amount": "0.50"}]}
+    with_today = {"days": NINE_DAYS, "rows": [{"date": "2026-12-08", "key": "EKS", "amount": "0.25"}]}
+    built, built_today = _node(_table_js() + f"""
+console.log(JSON.stringify([serviceTable({json.dumps(without_today)}, "2026-12-08"),
+                            serviceTable({json.dumps(with_today)}, "2026-12-08")]));""")
+    assert built["head"] == ["Service", "11-30", "12-01", "12-02", "12-03", "12-04", "12-05", "12-06", "12-07",
+                             "12-08 so far", "Total"]
+    assert built["hasToday"] is False and [r[0] for r in built["rows"]] == ["EC2", "S3"]
+    assert all(len(r) == 11 for r in built["rows"])
+    assert built["rows"][0][1] == "–" and built["rows"][0][7] == built["rows"][0][10] == "$1.00"
+    assert built["rows"][1][8] == built["rows"][1][10] == "$0.50" and built["rows"][1][9] == "–"
+    assert built_today["hasToday"] is True and built_today["rows"][0][9] == "$0.25"
+
+
+def test_usage_table_two_days_and_sort():
+    days = ["2026-12-07", "2026-12-08"]
+    section = {"days": days, "rows": [{"date": "2026-12-07", "key": "A", "amount": "1.00"},
+                                      {"date": "2026-12-07", "key": "B", "amount": "2.00"},
+                                      {"date": "2026-12-07", "key": "C", "amount": "1.00"},
+                                      {"date": "2026-12-08", "key": "C", "amount": "2.00"}]}
+    yesterday_only = {"days": days, "rows": [{"date": "2026-12-07", "key": "A", "amount": "1.00"}]}
+    built, built_yesterday = _node(_table_js() + f"""
+console.log(JSON.stringify([usageTable({json.dumps(section)}, "2026-12-08"),
+                            usageTable({json.dumps(yesterday_only)}, "2026-12-08")]));""")
+    assert built["head"] == ["Usage type", "12-07", "12-08 so far"] and built["hasToday"] is True
+    assert built["rows"] == [["B", "$2.00", "–"], ["C", "$1.00", "$2.00"], ["A", "$1.00", "–"]]
+    assert built_yesterday["hasToday"] is False
+
+
+def test_render_audit_passes_report_today():
+    render = _js_function(_index(), "renderAudit")
+    assert "renderCostByService(report.cost_by_service, report.today)" in render
+    assert "renderCostByUsage(report.cost_by_usage_type, report.today)" in render
