@@ -12,6 +12,6 @@ set -euo pipefail
 : "${S3_KEY_PREFIX:?set S3_KEY_PREFIX}"
 
 envsubst '${ECR_REGISTRY} ${VERSION} ${S3_AWS_REGION} ${S3_BUCKET} ${S3_KEY_PREFIX}' \
-  < kubernetes/deploy.yaml | kubectl delete -f - || true
+  < flixtube/deploy/flixtube.yaml | kubectl delete -f - || true
 
 kubectl delete secret s3-storage-secrets --ignore-not-found

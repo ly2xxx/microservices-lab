@@ -273,12 +273,12 @@ jobs:
       - name: Build images
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-        run: bash ./scripts/build-images.sh
+        run: bash ./flixtube/deploy/build-images.sh
 
       - name: Push images to ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-        run: bash ./scripts/push-images.sh
+        run: bash ./flixtube/deploy/push-images.sh
 
       - name: Update kubeconfig for EKS
         run: |
@@ -294,7 +294,7 @@ jobs:
       - name: Deploy to EKS
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-        run: bash ./scripts/deploy.sh
+        run: bash ./flixtube/deploy/up.sh
 
       # The AWS Load Balancer Controller provisions the LiteLLM admin UI's internet-facing NLB.
       # Its IAM role and Pod Identity association are Terraform-managed (terraform/iam.tf); this
@@ -341,7 +341,7 @@ jobs:
         run: bash aws-assist-ui/deploy/up.sh
 
       - name: Seed database fixture (idempotent)
-        run: bash ./scripts/seed-db.sh
+        run: bash ./flixtube/deploy/seed-db.sh
 
       - name: Resolve LoadBalancer endpoint
         env:
@@ -413,7 +413,7 @@ jobs:
         run: ALL=1 bash ./gco-dev/deploy/sweep.sh || echo "No gco dev instances to delete."
 
       - name: Delete application resources (releases the LoadBalancer)
-        run: bash ./scripts/delete.sh || echo "Nothing to delete in the cluster."
+        run: bash ./flixtube/deploy/down.sh || echo "Nothing to delete in the cluster."
 
       # Before the nodes and the EBS CSI driver go: deleting the namespace removes Postgres's
       # volume (and the UI load balancer), and the script waits until the volume is released.

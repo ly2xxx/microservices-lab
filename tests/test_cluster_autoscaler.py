@@ -165,7 +165,7 @@ def test_deploy_workflow_has_cluster_autoscaler_step_after_kubeconfig():
 
 
 def test_deploy_manifest_container_requests():
-    manifest = read("kubernetes/deploy.yaml")
+    manifest = read("flixtube/deploy/flixtube.yaml")
     for name, cpu, memory in (("db", "100m", "256Mi"), ("s3-storage", "50m", "128Mi"),
                               ("video-streaming", "50m", "128Mi")):
         container = _container_block(manifest, name)

@@ -12,9 +12,9 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "deploy.yaml"
 
 DEPLOYMENT_SCRIPTS = (
-    "scripts/build-images.sh",
-    "scripts/push-images.sh",
-    "scripts/deploy.sh",
+    "flixtube/deploy/build-images.sh",
+    "flixtube/deploy/push-images.sh",
+    "flixtube/deploy/up.sh",
 )
 
 
@@ -114,7 +114,7 @@ def test_deploy_job_runs_playwright_e2e_checks_after_seed():
     assert "e2e/test-results" in upload_block
     assert "retention-days: 7" in upload_block
 
-    seed_position = text.index("scripts/seed-db.sh")
+    seed_position = text.index("flixtube/deploy/seed-db.sh")
     resolve_position = text.index("name: Resolve LoadBalancer endpoint")
     install_position = text.index("name: Install end-to-end dependencies")
     check_position = text.index("name: Run end-to-end deployment checks")

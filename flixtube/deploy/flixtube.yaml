@@ -1,5 +1,5 @@
 #
-# Rendered by scripts/deploy.sh before `kubectl apply`. envsubst is restricted to
+# Rendered by flixtube/deploy/up.sh before `kubectl apply`. envsubst is restricted to
 # ECR_REGISTRY, VERSION, S3_AWS_REGION, S3_BUCKET, and S3_KEY_PREFIX; values come
 # from the GitHub workflow env.
 #

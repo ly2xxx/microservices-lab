@@ -63,7 +63,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 
 ## Service environment
 
-Set in `kubernetes/deploy.yaml`; the deploy renders the `S3_*` values from the GitHub settings above. The pod
+Set in `flixtube/deploy/flixtube.yaml`; the deploy renders the `S3_*` values from the GitHub settings above. The pod
 inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspector/README.md`).
 
 | Name | Required | Default | Used by | What it does |
@@ -76,7 +76,7 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `CB_RESET_TIMEOUT_MS` | no | `15000` (manifest) | s3-storage | How long the open circuit breaker waits before trying S3 again. |
 | `S3_CONNECTION_TIMEOUT_MS` | no | `1000` (manifest) | s3-storage | Timeout for connecting to S3. |
 | `S3_REQUEST_TIMEOUT_MS` | no | `3000` (manifest) | s3-storage | Timeout for one S3 request. |
-| `AWS_ACCESS_KEY_ID` | yes | from Secret `s3-storage-secrets` | s3-storage | The key s3-storage reads the bucket with; `scripts/deploy.sh` makes the Secret from the deploy's AWS credentials. |
+| `AWS_ACCESS_KEY_ID` | yes | from Secret `s3-storage-secrets` | s3-storage | The key s3-storage reads the bucket with; `flixtube/deploy/up.sh` makes the Secret from the deploy's AWS credentials. |
 | `AWS_SECRET_ACCESS_KEY` | yes | from Secret `s3-storage-secrets` | s3-storage | Secret for that key, from the same Secret. |
 | `DBHOST` | yes | `mongodb://db:27017` (manifest) | video-streaming, db | MongoDB address. |
 | `DBNAME` | yes | `video-streaming` (manifest) | video-streaming, db | MongoDB database. |
