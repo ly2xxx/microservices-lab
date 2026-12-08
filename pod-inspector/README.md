@@ -58,9 +58,9 @@ $0. A summary line above the service table, `Usage … · credits … · refunds
 (refunds only when non-zero), comes from one more query grouped by `RECORD_TYPE` (`credit_summary`). Amounts under a
 cent show as `<$0.01`.
 
-The **Run audit** button calls `GET /api/audit`. Cost Explorer charges $0.01 per request and a run makes 3 Cost
-Explorer requests ($0.03), so a report is cached for 3600 seconds; **Refresh audit** (`/api/audit?refresh=1`) runs it again. Each section reports its own error (access
-denied, a region not enabled) and the rest still shows.
+The **Run audit** button calls `GET /api/audit`. Cost Explorer charges $0.01 per request, and a run makes
+3 Cost Explorer requests ($0.03), so a report is cached for 3600 seconds; **Refresh audit** (`/api/audit?refresh=1`)
+runs it again. Each section reports its own error (access denied, a region not enabled) and the rest still shows.
 
 In the cluster, credentials come from the EKS Pod Identity association `pod-inspector`/`pod-inspector` (role
 `aws_iam_role.pod_inspector` in `terraform/iam.tf`); there are no AWS keys in the pod. Run it locally with read-only
