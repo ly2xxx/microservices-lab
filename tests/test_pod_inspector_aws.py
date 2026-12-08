@@ -422,13 +422,24 @@ def test_cost_rows_pages_and_omits_zero(fake, account):
     first, second = (json.loads(r["body"]) for r in fake.requests)
     assert first == {"TimePeriod": {"Start": "2026-11-30", "End": "2026-12-09"}, "Granularity": "DAILY",
                      "Metrics": ["UnblendedCost"], "GroupBy": [{"Type": "DIMENSION", "Key": "SERVICE"}]}
-    assert second["NextPageToken"] == "t2"
+    assert "Filter" not in first and second["NextPageToken"] == "t2"
     assert all(r["headers"]["X-Amz-Target"] == "AWSInsightsIndexService.GetCostAndUsage" for r in fake.requests)
+    # With the usage-only filter, every page carries it.
+    fake.requests.clear()
+    assert audit.cost_rows(_client(fake), "SERVICE", date(2026, 11, 30), date(2026, 12, 9), audit.USAGE_ONLY) == rows
+    first, second = (json.loads(r["body"]) for r in fake.requests)
+    assert first["Filter"] == second["Filter"] == audit.USAGE_ONLY
+    assert audit.USAGE_ONLY == {"Not": {"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}}
+    assert second["NextPageToken"] == "t2"
 
 
 def test_run_audit_report_shape_and_dates(fake, account):
     report = audit.run_audit(_client(fake), ["eu-west-1", "ap-east-1"], date(2026, 12, 8))
-    assert set(report) == {"generated", "regions", "identity", "cost_by_service", "cost_by_usage_type", "inventory"}
+    assert set(report) == {"generated", "regions", "identity", "cost_by_service", "cost_by_usage_type",
+                           "credit_summary", "inventory"}
+    summary = report["credit_summary"]
+    assert (summary["start"], summary["end"], summary["error"]) == ("2026-11-30", "2026-12-09", None)
+    assert all(isinstance(summary[key], float) for key in ("usage", "credits", "refunds", "net"))
     assert report["generated"].endswith("+00:00") and report["regions"] == ["eu-west-1", "ap-east-1"]
     assert report["identity"] == {"account": "123456789012",
                                   "arn": "arn:aws:sts::123456789012:assumed-role/flixtube-pod-inspector-role/eks-x",
@@ -482,3 +493,92 @@ def test_script_copy_is_the_owners_script_after_two_comment_lines():
                     "aws elb describe-load-balancers", "aws ec2 describe-volumes", "aws ec2 describe-addresses",
                     "aws ec2 describe-nat-gateways", "aws eks list-clusters"):
         assert command in body, command
+    raw = (ROOT / "scripts" / "aws-cost-audit.ps1").read_bytes()
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")  # CRLF only, as the owner's file
+    text = raw.decode("utf-8")
+    assert '{"Not":{"Dimensions":{"Key":"RECORD_TYPE","Values":["Credit","Refund"]}}}' in text
+    assert "$env:TEMP\\ce-filter.json" in text and "Out-File -FilePath $filterFile -Encoding ascii" in text
+    assert '--filter "file://$filterFile"' in text
+
+
+def test_script_has_usage_only_filter_and_summary_commands():
+    text = (ROOT / "scripts" / "aws-cost-audit.ps1").read_text(encoding="utf-8")
+    for call in ('Show-CostBy "SERVICE"    $start $end  "[1] Daily usage by service (before credits)" $true',
+                 'Show-CostBy "USAGE_TYPE" $y     $today "[2] Yesterday usage by usage type (before credits)" $true',
+                 'Show-CostBy "RECORD_TYPE" $start $end "[3] Usage, credits and refunds" $false',
+                 "function Show-CostBy($groupKey, $from, $to, $title, $usageOnly)"):
+        assert call in text, call
+    # The script's filter is the app's.
+    assert json.dumps(audit.USAGE_ONLY, separators=(",", ":")) in text
+
+
+# ---------------------------------------------------------------- usage before credits
+
+class _CeClient:
+    """Answers Cost Explorer calls from a list of pages and records each body; anything else goes to `other`."""
+
+    def __init__(self, pages, other=None, fail_on=None):
+        self.pages, self.bodies, self.other, self.fail_on = list(pages), [], other, fail_on
+
+    def json(self, service, region, target, body):
+        self.bodies.append(body)
+        if self.fail_on == len(self.bodies):
+            raise RuntimeError("denied")
+        return self.pages.pop(0) if self.pages else {"ResultsByTime": []}
+
+    def query(self, *args):
+        return self.other.query(*args)
+
+    def rest(self, *args):
+        return self.other.rest(*args)
+
+
+def test_credit_summary_sums_rounds_and_groups():
+    client = _CeClient([_ce_page([("2026-12-07", [("Usage", "1.23456"), ("Tax", "0.5"), ("Credit", "-0.3"),
+                                                  ("Refund", "-0.2")])])])
+    summary = audit.credit_summary(client, date(2026, 11, 30), date(2026, 12, 9))
+    assert summary == {"usage": 1.7346, "credits": -0.3, "refunds": -0.2, "net": 1.2346}
+    [body] = client.bodies
+    assert "Filter" not in body and body["GroupBy"] == [{"Type": "DIMENSION", "Key": "RECORD_TYPE"}]
+
+
+def test_credit_summary_missing_credit_and_refund():
+    client = _CeClient([_ce_page([("2026-12-07", [("Usage", "1.0"), ("Tax", "0.5")])])])
+    assert audit.credit_summary(client, date(2026, 11, 30), date(2026, 12, 9)) == {
+        "usage": 1.5, "credits": 0.0, "refunds": 0.0, "net": 1.5}
+
+
+def test_credit_summary_on_a_free_plan_account_nets_to_about_zero():
+    # What the owner's account showed: each service's usage cancelled by an equal credit.
+    client = _CeClient([_ce_page([("2026-12-07", [("Usage", "2.9123"), ("Credit", "-2.9123")])])])
+    assert audit.credit_summary(client, date(2026, 11, 30), date(2026, 12, 9)) == {
+        "usage": 2.9123, "credits": -2.9123, "refunds": 0.0, "net": 0.0}
+
+
+def test_run_audit_cost_sections_send_usage_only(fake, account):
+    client = _CeClient([], other=_client(fake))
+    audit.run_audit(client, ["eu-west-1"], date(2026, 12, 8))
+    service, usage, summary = client.bodies
+    assert service["Filter"] == audit.USAGE_ONLY and service["GroupBy"][0]["Key"] == "SERVICE"
+    assert usage["Filter"] == audit.USAGE_ONLY and usage["GroupBy"][0]["Key"] == "USAGE_TYPE"
+    assert "Filter" not in summary and summary["GroupBy"] == [{"Type": "DIMENSION", "Key": "RECORD_TYPE"}]
+    assert summary["TimePeriod"] == service["TimePeriod"] == {"Start": "2026-11-30", "End": "2026-12-09"}
+
+
+def test_run_audit_summary_error_is_local(fake, account):
+    page = _ce_page([("2026-12-07", [("Amazon EC2", "1.25")])])
+    client = _CeClient([page, page], other=_client(fake), fail_on=3)
+    report = audit.run_audit(client, ["eu-west-1"], date(2026, 12, 8))
+    assert report["credit_summary"] == {"start": "2026-11-30", "end": "2026-12-09", "usage": 0.0, "credits": 0.0,
+                                        "refunds": 0.0, "net": 0.0, "error": "denied"}
+    for section in ("cost_by_service", "cost_by_usage_type"):
+        assert report[section]["error"] is None and report[section]["rows"], section
+
+
+def test_an_error_without_a_message_still_reads_as_an_error(fake, account):
+    class Silent(_CeClient):
+        def json(self, service, region, target, body):
+            raise RuntimeError()
+    report = audit.run_audit(Silent([], other=_client(fake)), ["eu-west-1"], date(2026, 12, 8))
+    assert report["credit_summary"]["error"] == "RuntimeError"
+    assert report["cost_by_service"]["error"] == "RuntimeError"
