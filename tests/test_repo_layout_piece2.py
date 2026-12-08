@@ -76,3 +76,50 @@ def test_piece2_gco_up_input() -> None:
 def test_piece2_gco_db_drop_calls() -> None:
     for script in ("gco-dev/deploy/down.sh", "gco-dev/deploy/sweep.sh"):
         assert "bash gco-dev/deploy/db.sh drop" in _read(script), script
+
+
+MANIFESTS = [path for path in NEW_PATHS if path.endswith(".yaml")]
+WORKFLOWS = [".github/workflows/deploy.yaml", ".github/workflows/gco-dev.yaml", ".github/workflows/gco-dev-sweep.yaml"]
+
+
+def _old_paths_in(text: str) -> list[str]:
+    return [path for path in OLD_PATHS if path in text]
+
+
+def test_piece2_manifest_headers_use_new_paths() -> None:
+    assert "litellm/deploy/up.sh" in _read("litellm/deploy/litellm-ui.yaml")
+    assert "gco-dev/deploy/db.sh" in _read("litellm/deploy/litellm-db.yaml")
+    storage_class = _read("platform/storage-class.yaml")
+    assert "litellm/deploy/up.sh" in storage_class
+    # The EBS sweep script moves in piece 3, so only its file name is pinned here.
+    assert "sweep-ebs-volumes.sh" in storage_class
+    for manifest in MANIFESTS:
+        assert not _old_paths_in(_read(manifest)), manifest
+
+
+def test_piece2_workflows_use_new_paths() -> None:
+    for workflow in WORKFLOWS:
+        assert not _old_paths_in(_read(workflow)), workflow
+    deploy = _read(".github/workflows/deploy.yaml")
+    assert "litellm/deploy/up.sh" in deploy and "litellm/deploy/down.sh" in deploy
+    gco_dev = _read(".github/workflows/gco-dev.yaml")
+    assert "gco-dev/deploy/up.sh" in gco_dev and "gco-dev/deploy/down.sh" in gco_dev
+    assert "bash ./gco-dev/deploy/sweep.sh" in _read(".github/workflows/gco-dev-sweep.yaml")
+
+
+def test_piece2_readme_and_settings_doc_have_no_old_paths() -> None:
+    for doc in ("README.md", "docs/settings.md"):
+        assert not _old_paths_in(_read(doc)), doc
+    assert "litellm/deploy/up.sh" in _read("README.md")
+
+
+def test_piece2_gitleaks_comment_uses_new_paths() -> None:
+    text = _read(".gitleaksignore")
+    assert "litellm/deploy/up.sh" in text and "gco-dev/deploy/db.sh" in text
+    assert not _old_paths_in(text)
+
+
+def test_piece2_no_old_path_literals_in_tests() -> None:
+    found = [(test.name, old) for test in sorted((REPO_ROOT / "tests").glob("*.py"))
+             for old in _old_paths_in(test.read_text(encoding="utf-8"))]
+    assert not found, found
