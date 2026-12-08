@@ -199,3 +199,71 @@ def test_every_prefix_and_suffix_is_checked(tmp_path, prefix, suffix):
     target = _p(prefix, "gone" + suffix)
     _write(tmp_path / "README.md", f"see {target} here\n")
     assert find_missing_paths(tmp_path) == [(target, "README.md")]
+
+
+# ---------------------------------------------------------------- the re-planned definition of done (plan tag 1424d992a196)
+
+def _write_guard_sample(repo_root: Path, relative: str, text: str) -> None:
+    path = repo_root.joinpath(*relative.split("/"))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def _quoted_path(*parts: str) -> str:
+    return '"' + "/".join(parts) + '"'
+
+
+def _source_join(*parts: str) -> str:
+    return " / ".join(f'"{part}"' for part in parts)
+
+
+SAMPLE = "tests/test_sample.py"
+
+
+def test_guard_passes_when_scanned_paths_exist(tmp_path: Path) -> None:
+    target = tmp_path.joinpath("pod-inspector", "deploy", "up.sh")
+    target.parent.mkdir(parents=True)
+    target.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+    _write_guard_sample(tmp_path, SAMPLE, f"P = {_quoted_path('pod-inspector', 'deploy', 'up.sh')}\n")
+    assert not find_missing_paths(tmp_path)
+
+
+def test_guard_reports_missing_path_and_naming_file(tmp_path: Path) -> None:
+    _write_guard_sample(tmp_path, SAMPLE, f"P = {_quoted_path('scripts', 'missing.sh')}\n")
+    missing = find_missing_paths(tmp_path)
+    assert missing
+    message = missing_paths_message(missing)
+    assert "/".join(("scripts", "missing.sh")) in message
+    assert SAMPLE in message
+
+
+def test_guard_reports_every_missing_path_and_file_in_one_message(tmp_path: Path) -> None:
+    _write_guard_sample(tmp_path, "tests/test_one.py", f"P = {_quoted_path('scripts', 'missing.sh')}\n")
+    _write_guard_sample(tmp_path, "tests/test_two.py", f"P = {_quoted_path('tools', 'missing.ps1')}\n")
+    message = missing_paths_message(find_missing_paths(tmp_path))
+    for expected in ("/".join(("scripts", "missing.sh")), "/".join(("tools", "missing.ps1")),
+                     "tests/test_one.py", "tests/test_two.py"):
+        assert expected in message
+
+
+def test_guard_passes_with_no_matching_references(tmp_path: Path) -> None:
+    _write_guard_sample(tmp_path, SAMPLE, 'X = "hello"\n')
+    assert not find_missing_paths(tmp_path)
+
+
+def test_guard_passes_when_component_directories_are_absent(tmp_path: Path) -> None:
+    _write_guard_sample(tmp_path, "README.md", "No component paths here.\n")
+    assert not any(tmp_path.joinpath(root).exists() for root in COMPONENT_ROOTS)
+    assert not find_missing_paths(tmp_path)
+
+
+def test_guard_requires_paths_in_test_string_joins(tmp_path: Path) -> None:
+    _write_guard_sample(tmp_path, SAMPLE, "P = ROOT / " + _source_join("pod-inspector", "deploy", "missing.py") + "\n")
+    message = missing_paths_message(find_missing_paths(tmp_path))
+    assert "/".join(("pod-inspector", "deploy", "missing.py")) in message
+    assert SAMPLE in message
+
+
+def test_repo_paths_exist() -> None:
+    missing = find_missing_paths(REPO_ROOT)
+    assert not missing, missing_paths_message(missing)
