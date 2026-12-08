@@ -579,3 +579,25 @@ def test_pod_inspector_manifest_has_no_aws_key_env():
     script = (ROOT / "scripts" / "pod-inspector-up.sh").read_text(encoding="utf-8")
     for key in keys:
         assert key not in manifest and key not in step and key not in script, key
+
+
+# ---------------------------------------------------------------- the audit's docs
+
+def test_readme_pod_inspector_documents_the_audit():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    section = text[text.index("## Pod inspector"):text.index("## Prerequisites")]
+    for part in ("Run audit", "$0.01", "EKS Pod Identity", "aws-cost-audit.ps1", "aws_iam_role.pod_inspector"):
+        assert part in section, part
+
+
+def test_settings_doc_documents_audit_regions_and_endpoint():
+    doc = (ROOT / "docs" / "settings.md").read_text(encoding="utf-8")
+    for name in ("AUDIT_REGIONS", "AWS_ENDPOINT_URL"):
+        assert "pod-inspector" in _row(doc, name), name
+
+
+def test_pod_inspector_readme_documents_audit_routes_and_iam_actions():
+    text = (ROOT / "pod-inspector" / "README.md").read_text(encoding="utf-8")
+    for part in ("/api/audit", "?refresh=1", "AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… python3 pod-inspector/app.py",
+                 "AUDIT_REGIONS", "CHECKS", *AUDIT_ACTIONS):
+        assert part in text, part

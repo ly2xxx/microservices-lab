@@ -27,6 +27,8 @@ K8S_API_URL=http://127.0.0.1:8001 python3 pod-inspector/app.py
 | `K8S_API_URL` | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` | Kubernetes API address; in a pod the default is the cluster's API. |
 | `K8S_TOKEN_FILE` | `/var/run/secrets/kubernetes.io/serviceaccount/token` | Bearer token, read on every call; skipped when the file is missing. |
 | `K8S_CA_FILE` | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | CA for an `https` API; the system CAs when the file is missing. |
+| `AUDIT_REGIONS` | `eu-west-1` | Regions of the AWS cost audit's inventory, comma-separated. |
+| `AWS_ENDPOINT_URL` | none | Sends every AWS call of the audit to this address instead (tests and local fakes). |
 
 ## Routes
 
@@ -39,11 +41,42 @@ All `GET`; any other method gets `405`. Errors are JSON `{"error": "..."}`.
 | `/api/namespaces` | `{"namespaces": [...]}`, sorted |
 | `/api/pods?namespace=...` | `{"pods": [{"name", "status", "ready", "restarts", "node", "created", "containers"}]}`, sorted by name |
 | `/api/logs?namespace=...&pod=...&container=...&tail=...&previous=...` | the log as text; `tail` 1 to 5000 (default 500), `previous` `1`/`true` for the previous container |
+| `/api/audit` (`?refresh=1`) | the AWS cost audit report plus `cached` and `age_seconds`; cached for an hour (see below) |
 
 A Kubernetes API answer of 400 to 404 keeps its status; anything else, or an unreachable API, is `502`.
+
+## AWS cost audit
+
+The page's second view, **AWS cost audit**, does what `scripts/aws-cost-audit.ps1` does: the account identity,
+daily cost by service for the last 8 days and yesterday's cost by usage type (Cost Explorer), and for each region
+in `AUDIT_REGIONS` an inventory of what bills by the hour (running EC2, load balancers, Classic ELBs, unattached EBS
+volumes, Elastic IPs, NAT gateways, EKS clusters), each check a collapsible section with its count.
+
+The **Run audit** button calls `GET /api/audit`. Cost Explorer charges $0.01 per request, so a report is cached for
+3600 seconds; **Refresh audit** (`/api/audit?refresh=1`) runs it again. Each section reports its own error (access
+denied, a region not enabled) and the rest still shows.
+
+In the cluster, credentials come from the EKS Pod Identity association `pod-inspector`/`pod-inspector` (role
+`aws_iam_role.pod_inspector` in `terraform/iam.tf`); there are no AWS keys in the pod. Run it locally with read-only
+keys in the environment:
+
+```bash
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… python3 pod-inspector/app.py   # AWS_SESSION_TOKEN too, for temporary keys
+```
+
+The role's policy allows exactly `sts:GetCallerIdentity`, `ce:GetCostAndUsage`, `ec2:DescribeInstances`,
+`ec2:DescribeVolumes`, `ec2:DescribeAddresses`, `ec2:DescribeNatGateways`,
+`elasticloadbalancing:DescribeLoadBalancers` and `eks:ListClusters`.
+
+**Adding a check:** append a `Check(id, title, run)` to `CHECKS` in `audit.py` (`run(client, region)` returns a list
+of dicts of strings), add its IAM action to the role, and add it to `scripts/aws-cost-audit.ps1` if you keep both.
+The page renders any check without changes. `tests/test_pod_inspector_deploy.py` fails if an action the audit
+calls is missing from the role.
 
 ## Code
 
 `app.py` reads top to bottom: `Settings`/`load_settings`, `KubeClient` (the only code that talks to Kubernetes),
-`summarize_pod`, then `make_handler`, where each route is a small function registered with `@route(path)`. A new
-read-only view is a new route plus a section in `index.html`. Tests: `tests/test_pod_inspector_app.py`.
+`summarize_pod`, then `make_handler`, where each route is a small function registered with `@route(path)`.
+`aws.py` is the AWS client (SigV4, credentials) and `audit.py` the cost audit's checks and report. A new
+read-only view is a new route plus a section in `index.html`. Tests: `tests/test_pod_inspector_app.py`,
+`tests/test_pod_inspector_aws.py`.
