@@ -1,11 +1,11 @@
 # Pod inspector AWS cost audit: status
 
-Design: [`docs/pod-inspector-cost-audit.md`](../../docs/pod-inspector-cost-audit.md) · Base branch: `epic/pod-inspector-cost-audit` (one pull request into `main` at the end) · State: building
+Design: [`docs/pod-inspector-cost-audit.md`](../../docs/pod-inspector-cost-audit.md) · Base branch: `epic/pod-inspector-cost-audit` (one pull request into `main` at the end) · State: complete (awaiting the final pull request)
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The cost audit in the app | microservices-lab | 026-cost-audit-piece-1-the-audit | #196 | #201 | merged |
-| 2: The deployed pod can read AWS | microservices-lab | | | | planned |
+| 2: The deployed pod can read AWS | microservices-lab | 027-cost-audit-piece-2-aws-role | #203 | #207 | merged |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
 pipeline's pull request is open), `merged` (into the epic branch).
@@ -24,7 +24,8 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 2: open its `sdlc` issue with the design lines (including `#done`).
+Both pieces are merged into `epic/pod-inspector-cost-audit`, and the `base:` line is removed. One pull request takes
+the epic into `main`, for the owner to review and merge.
 
 ## Deviations and follow-ups
 
@@ -34,3 +35,9 @@ Piece 2: open its `sdlc` issue with the design lines (including `#done`).
   check's summary keeps its count (`(0) — error`); an empty check shows "None." rather than an empty table. An
   `audit()` that raises answers 502. Checked by hand in Chromium against a fake account. Not testable here: real
   AWS (piece 2).
+- Piece 2: the `docs/settings.md` rows use the table's five columns (the plan had four); the rendered region value is
+  quoted. After the Ollama review (#208): a file with no final newline is shipped exactly (`|-`), the README says to
+  copy the script and run it on your own machine, the IAM test compares full `service:Action` names with every call
+  `audit.py` makes, and the manifest header names every module. Checked by hand: the rendered ConfigMap run with
+  Pod Identity variables against a fake account. Not testable here: real AWS (the role, the Pod Identity agent,
+  Cost Explorer, `ap-east-1` being enabled).

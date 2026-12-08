@@ -43,7 +43,9 @@ token_b64="$(printf '%s' "$POD_INSPECTOR_TOKEN" | base64 | tr -d '\n')"
 {
   printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: pod-inspector-app\n  namespace: pod-inspector\ndata:\n'
   for file in "${APP_FILES[@]}"; do
-    printf '  %s: |\n' "$(basename "$file")"
+    chomp=""  # "|-" keeps a file that has no final newline exactly as it is
+    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then chomp="-"; fi
+    printf '  %s: |%s\n' "$(basename "$file")" "$chomp"
     indent "$file"
   done
   printf -- '---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: pod-inspector\n  namespace: pod-inspector\n'
