@@ -4,7 +4,8 @@ Standard library only. Run it in a pod (service-account token and CA) or locally
 
     K8S_API_URL=http://127.0.0.1:8001 python3 pod-inspector/app.py
 
-It only sends GET requests to the Kubernetes API. See README.md beside this file.
+It only sends GET requests to the Kubernetes API. Its AWS cost audit (/api/audit) is in audit.py and aws.py,
+read-only too. See README.md beside this file.
 """
 from __future__ import annotations
 
@@ -15,16 +16,20 @@ import os
 import re
 import ssl
 import sys
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 TIMEOUT_SECONDS = 15
 _NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$")  # Kubernetes object and namespace names
+_REGION_RE = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]")  # eu-west-1, ap-east-1, us-gov-west-1
+AUDIT_CACHE_SECONDS = 3600  # Cost Explorer charges $0.01 per request
 
 
 # ---------------------------------------------------------------- settings
@@ -36,6 +41,15 @@ class Settings:
     api_url: str
     token_file: str
     ca_file: str
+    audit_regions: list = field(default_factory=lambda: ["eu-west-1"])
+
+
+def _audit_regions(value) -> list:
+    regions = [entry.strip() for entry in (value or "").split(",") if entry.strip()]
+    for entry in regions:
+        if not _REGION_RE.fullmatch(entry):
+            raise ValueError(f"invalid AUDIT_REGIONS entry: {entry}")
+    return regions or ["eu-west-1"]
 
 
 def load_settings(env) -> Settings:
@@ -46,6 +60,7 @@ def load_settings(env) -> Settings:
         api_url=env.get("K8S_API_URL", default_api),
         token_file=env.get("K8S_TOKEN_FILE", f"{SA_DIR}/token"),
         ca_file=env.get("K8S_CA_FILE", f"{SA_DIR}/ca.crt"),
+        audit_regions=_audit_regions(env.get("AUDIT_REGIONS")),
     )
 
 
@@ -146,8 +161,10 @@ def _name(params, key) -> str:
     return value
 
 
-def make_handler(client, settings, page):
+def make_handler(client, settings, page, audit=None):
     routes = {}
+    audit_lock = threading.Lock()
+    audit_cache = {"report": None, "generated_at": None}
 
     def route(path):
         def register(func):
@@ -189,6 +206,29 @@ def make_handler(client, settings, page):
         if previous:
             path += "&previous=true"
         handler._send(200, client.get_text(path).encode("utf-8"), "text/plain; charset=utf-8")
+
+    @route("/api/audit")
+    def audit_route(handler, params):
+        # The AWS cost audit runs only on request, one run at a time, and is kept for an hour (refresh=1 forces).
+        if audit is None:
+            handler._send_json(503, {"error": "audit not configured"})
+            return
+        if any(value != "1" for value in params.get("refresh", [])):
+            raise _BadRequest("refresh must be 1")
+        with audit_lock:
+            report, generated_at = audit_cache["report"], audit_cache["generated_at"]
+            fresh = report is not None and time.time() - generated_at < AUDIT_CACHE_SECONDS
+            if fresh and "refresh" not in params:
+                cached, age = True, max(0, int(time.time() - generated_at))
+            else:
+                try:
+                    report = audit()
+                except Exception as exc:  # noqa: BLE001 - run_audit keeps errors per section; this is a last resort
+                    handler._send_json(502, {"error": f"audit failed: {exc}"})
+                    return
+                audit_cache.update(report=report, generated_at=time.time())
+                cached, age = False, 0
+        handler._send_json(200, {**report, "cached": cached, "age_seconds": age})
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "pod-inspector"
@@ -259,7 +299,17 @@ def main() -> None:
     settings = load_settings(os.environ)
     page = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
     client = KubeClient(settings.api_url, settings.token_file, settings.ca_file)
-    server = ThreadingHTTPServer(("0.0.0.0", settings.port), make_handler(client, settings, page))
+
+    def run_cost_audit():
+        # Imported here, so the page still serves pods and logs if the AWS modules are missing.
+        from datetime import datetime, timezone
+
+        from audit import run_audit
+        from aws import AwsClient
+        return run_audit(AwsClient(os.environ), settings.audit_regions, datetime.now(timezone.utc).date())
+
+    handler = make_handler(client, settings, page, run_cost_audit)
+    server = ThreadingHTTPServer(("0.0.0.0", settings.port), handler)
     print(f"pod-inspector listening on port {settings.port}", flush=True)
     server.serve_forever()
 

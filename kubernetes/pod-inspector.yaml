@@ -1,9 +1,10 @@
 #
 # The pod inspector (pod-inspector/README.md): a read-only page for browsing namespaces, pods and pod logs.
-# scripts/pod-inspector-up.sh applies the Namespace, the ConfigMap pod-inspector-app (pod-inspector/app.py and
+# scripts/pod-inspector-up.sh applies the Namespace, the ConfigMap pod-inspector-app (every pod-inspector/*.py and
 # index.html) and the Secret pod-inspector (token = LITELLM_MASTER_KEY), then this file with __APP_CHECKSUM__
 # replaced by the code's sha256, so a code change rolls the pod. The public load balancer is a separate file,
-# kubernetes/pod-inspector-public.yaml (dev with a token only). Reach the ClusterIP Service with:
+# kubernetes/pod-inspector-public.yaml (dev with a token only). __AUDIT_REGIONS__ becomes the AWS cost audit's
+# regions; its AWS access is the Pod Identity role pod-inspector (terraform/iam.tf), not keys. Reach the ClusterIP Service with:
 #   kubectl port-forward -n pod-inspector svc/pod-inspector 8080:80
 #
 ---
@@ -77,6 +78,8 @@ spec:
                 secretKeyRef:
                   name: pod-inspector
                   key: token
+            - name: AUDIT_REGIONS
+              value: "__AUDIT_REGIONS__"
           volumeMounts:
             - name: app
               mountPath: /app

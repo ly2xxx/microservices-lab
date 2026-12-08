@@ -45,19 +45,48 @@
     main { grid-template-columns: 1fr; padding: 8px; }
     header { padding: 8px; }
     .scroll { max-height: 40vh; }
-    th:nth-child(6), td:nth-child(6) { display: none; }
+    #pods th:nth-child(6), #pods td:nth-child(6) { display: none; }
+  }
+  [hidden] { display: none !important; }
+  nav { display: inline-flex; gap: 4px; }
+  nav button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  #audit { padding: 12px 16px; display: grid; gap: 12px; }
+  .audit-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .audit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+  #audit section { overflow: auto; }
+  #audit section > div, #audit section > p { padding: 8px 12px; margin: 0; }
+  #audit table td.num, #audit table th.num { text-align: right; }
+  .section-error { color: #b00; }
+  .section-error:empty { display: none; }
+  .region { margin: 4px 0 0; padding: 8px 12px 0; font-size: 13px; }
+  details { border-top: 1px solid var(--line); }
+  details > summary { cursor: pointer; padding: 6px 12px; }
+  details.has-items > summary { font-weight: 600; }
+  .audit-check-body { padding: 0 12px 8px; overflow: auto; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  @media (max-width: 640px) {
+    .audit-grid { grid-template-columns: 1fr; }
+    #audit { padding: 8px; }
   }
 </style>
 </head>
 <body>
 <header>
   <h1>Pod Inspector</h1>
-  <label>Namespace <select id="namespace"></select></label>
-  <button id="reload-pods" type="button">Reload pods</button>
-  <span id="pod-count" class="muted"></span>
+  <nav>
+    <button id="view-pods" type="button" aria-pressed="true">Pods</button>
+    <button id="view-audit" type="button" aria-pressed="false">AWS cost audit</button>
+  </nav>
+  <span id="pods-controls">
+    <label>Namespace <select id="namespace"></select></label>
+    <button id="reload-pods" type="button">Reload pods</button>
+    <span id="pod-count" class="muted"></span>
+  </span>
 </header>
 <div id="error" role="alert"></div>
-<main>
+<main id="pods-view">
   <section>
     <h2>Pods</h2>
     <div class="scroll">
@@ -88,6 +117,39 @@
     <pre id="logs"></pre>
   </section>
 </main>
+<div id="audit" hidden>
+  <div class="audit-bar">
+    <button id="run-audit" type="button">Run audit</button>
+    <button id="refresh-audit" type="button">Refresh audit</button>
+    <span id="audit-status" class="muted"></span>
+  </div>
+  <p id="audit-note" class="muted">Cost Explorer charges $0.01 per request. Results are cached for one hour; Refresh audit runs it again.</p>
+  <p id="audit-error" class="section-error" role="alert" hidden></p>
+  <div class="audit-grid">
+    <section>
+      <h2>Identity</h2>
+      <div>
+        <dl><dt>Account</dt><dd id="audit-identity-account"></dd><dt>ARN</dt><dd id="audit-identity-arn"></dd></dl>
+        <p id="audit-identity-error" class="section-error"></p>
+      </div>
+    </section>
+    <section>
+      <h2>Yesterday by usage type <span id="audit-cost-usage-period" class="muted"></span></h2>
+      <p id="audit-cost-usage-error" class="section-error"></p>
+      <table id="audit-cost-usage"><thead></thead><tbody></tbody></table>
+    </section>
+  </div>
+  <section>
+    <h2>Daily cost by service, USD <span id="audit-cost-service-period" class="muted"></span></h2>
+    <p id="audit-cost-service-error" class="section-error"></p>
+    <table id="audit-cost-service"><thead></thead><tbody></tbody></table>
+  </section>
+  <section>
+    <h2>Inventory: what bills by the hour</h2>
+    <div id="audit-inventory"></div>
+  </section>
+  <template id="audit-check-template"><details><summary></summary><div class="audit-check-body"></div></details></template>
+</div>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -222,6 +284,145 @@ $("previous").addEventListener("change", loadLogs);
 $("refresh").addEventListener("click", () => { loadPods(); loadLogs(); });
 $("auto-refresh").addEventListener("change", setAutoRefresh);
 $("filter").addEventListener("input", renderLogs);
+
+// ---------------------------------------------------------------- the AWS cost audit view
+
+function showView(audit) {
+  $("audit").hidden = !audit;
+  $("pods-view").hidden = audit;
+  $("pods-controls").hidden = audit;
+  $("view-audit").setAttribute("aria-pressed", String(audit));
+  $("view-pods").setAttribute("aria-pressed", String(!audit));
+}
+
+function money(value) {
+  return "$" + Number(value).toFixed(2);
+}
+
+function headRow(table, labels, numeric) {
+  const row = table.tHead.insertRow();
+  labels.forEach((label, index) => {
+    const th = document.createElement("th");
+    th.textContent = label;
+    if (numeric && index > 0) th.className = "num";
+    row.appendChild(th);
+  });
+}
+
+// One row per service, one column per date and a total, sorted by total.
+function renderCostByService(section) {
+  const table = $("audit-cost-service");
+  table.tHead.replaceChildren();
+  table.tBodies[0].replaceChildren();
+  $("audit-cost-service-period").textContent = section.start + " to " + section.end;
+  $("audit-cost-service-error").textContent = section.error || "";
+  const dates = [...new Set(section.rows.map((row) => row.date))].sort();
+  const services = new Map();
+  for (const row of section.rows) {
+    const amounts = services.get(row.key) || {};
+    amounts[row.date] = (amounts[row.date] || 0) + Number(row.amount);
+    services.set(row.key, amounts);
+  }
+  const total = (amounts) => Object.values(amounts).reduce((a, b) => a + b, 0);
+  const sorted = [...services.entries()].sort((a, b) => total(b[1]) - total(a[1]));
+  if (!sorted.length) return;
+  headRow(table, ["Service", ...dates.map((d) => d.slice(5)), "Total"], true);
+  for (const [service, amounts] of sorted) {
+    const row = table.tBodies[0].insertRow();
+    cell(row, service);
+    for (const day of dates) cell(row, day in amounts ? money(amounts[day]) : "", "num");
+    cell(row, money(total(amounts)), "num");
+  }
+}
+
+function renderCostByUsage(section) {
+  const table = $("audit-cost-usage");
+  table.tHead.replaceChildren();
+  table.tBodies[0].replaceChildren();
+  $("audit-cost-usage-period").textContent = section.start;
+  $("audit-cost-usage-error").textContent = section.error || "";
+  const rows = [...section.rows].sort((a, b) => Number(b.amount) - Number(a.amount));
+  if (!rows.length) return;
+  headRow(table, ["Usage type", "Cost"], true);
+  for (const item of rows) {
+    const row = table.tBodies[0].insertRow();
+    cell(row, item.key);
+    cell(row, money(item.amount), "num");
+  }
+}
+
+// Any check renders the same way: a <details> with its count, then a table of its items.
+function renderInventory(inventory) {
+  const container = $("audit-inventory");
+  container.replaceChildren();
+  for (const region of inventory) {
+    const heading = document.createElement("h3");
+    heading.className = "region";
+    heading.textContent = region.region;
+    container.appendChild(heading);
+    for (const check of region.checks) {
+      const details = $("audit-check-template").content.firstElementChild.cloneNode(true);
+      details.querySelector("summary").textContent = check.title + " (" + check.count + ")" + (check.error ? " — error" : "");
+      details.classList.toggle("has-items", check.count > 0 || Boolean(check.error));
+      const body = details.querySelector(".audit-check-body");
+      if (check.error) {
+        const message = document.createElement("p");
+        message.className = "section-error";
+        message.textContent = check.error;
+        body.appendChild(message);
+      } else if (!check.items.length) {
+        body.textContent = "None.";
+      } else {
+        const keys = [...new Set(check.items.flatMap((item) => Object.keys(item)))];
+        const table = document.createElement("table");
+        table.createTHead();
+        table.createTBody();
+        headRow(table, keys, false);
+        for (const item of check.items) {
+          const row = table.tBodies[0].insertRow();
+          for (const key of keys) cell(row, item[key] || "", key === "idle" && item[key] === "yes" ? "status-bad" : "");
+        }
+        body.appendChild(table);
+      }
+      container.appendChild(details);
+    }
+  }
+}
+
+function renderAudit(report) {
+  const identity = report.identity;
+  $("audit-identity-account").textContent = identity.account || "";
+  $("audit-identity-arn").textContent = identity.arn || "";
+  $("audit-identity-error").textContent = identity.error !== null ? identity.error : "";
+  renderCostByService(report.cost_by_service);
+  renderCostByUsage(report.cost_by_usage_type);
+  renderInventory(report.inventory);
+  $("audit-status").textContent = "Generated " + report.generated.slice(0, 16).replace("T", " ") + " UTC" + (report.cached
+    ? " · from the cache, " + Math.round(report.age_seconds / 60) + " min old" : "") +
+    " · regions " + report.regions.join(", ");
+}
+
+async function runAudit(refresh) {
+  const buttons = [$("run-audit"), $("refresh-audit")];
+  buttons.forEach((button) => { button.disabled = true; });
+  $("audit-status").textContent = "Running the audit…";
+  try {
+    renderAudit(await api(refresh ? "/api/audit?refresh=1" : "/api/audit", false));
+    $("audit-error").hidden = true;
+  } catch (error) {
+    $("audit-error").textContent = error.message || String(error);
+    $("audit-error").hidden = false;
+    $("audit-status").textContent = "";
+  } finally {
+    buttons.forEach((button) => { button.disabled = false; });
+  }
+}
+
+$("view-audit").addEventListener("click", () => { location.hash = "audit"; showView(true); });
+$("view-pods").addEventListener("click", () => { history.replaceState(null, "", location.pathname); showView(false); });
+$("run-audit").addEventListener("click", () => runAudit(false));
+$("refresh-audit").addEventListener("click", () => runAudit(true));
+if (location.hash === "#audit") showView(true);
 loadNamespaces();
 </script>
 </body>
