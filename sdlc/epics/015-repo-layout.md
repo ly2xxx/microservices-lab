@@ -27,3 +27,10 @@ pipeline's pull request is open), `merged` (into the epic branch).
 ## Next
 
 Piece 1: open its `sdlc` issue with the design lines.
+
+## Deviations and follow-ups
+
+- Piece 1, first run (feature 033, issue #252): stopped after its phase 1 (the path guard, PR #253 into the feature
+  branch). Its plan moved the pod inspector in one phase while freezing `tests/test_aws_assist_ui_deploy.py`, which reads
+  the pod inspector's manifests, so that phase could not pass its own guard. The design now says a move and every file
+  naming it change in the same phase, and lists the cross-references; piece 1 runs again as a new feature.
