@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Renders kubernetes/deploy.yaml with envsubst and applies it to the cluster
+# Renders flixtube/deploy/flixtube.yaml with envsubst and applies it to the cluster
 # that kubectl is currently pointed at (the workflow runs update-kubeconfig
 # first). Also creates/updates the Secret holding the s3-storage AWS creds.
 #
@@ -27,7 +27,7 @@ kubectl create secret generic s3-storage-secrets \
 # 2) Render the manifests. envsubst is restricted to the listed variables so
 #    any stray '$' elsewhere in the YAML is left untouched.
 envsubst '${ECR_REGISTRY} ${VERSION} ${S3_AWS_REGION} ${S3_BUCKET} ${S3_KEY_PREFIX}' \
-  < kubernetes/deploy.yaml | kubectl apply -f -
+  < flixtube/deploy/flixtube.yaml | kubectl apply -f -
 
 # 3) Wait for rollouts. db is best-effort because mongo starts fast but the
 #    collection is empty until seed-db.sh runs.
