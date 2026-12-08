@@ -154,6 +154,60 @@ resource "aws_eks_pod_identity_association" "pod_inspector" {
   depends_on = [aws_eks_addon.pod_identity]
 }
 
+# The AWS assist UI's diagram (aws-assist-ui/graph.py), given through EKS Pod Identity: read-only Describe and List
+# calls only. A new kind of resource in the diagram adds its action here.
+resource "aws_iam_role" "aws_assist_ui" {
+  name = "${var.app_name}-aws-assist-ui-role"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = {
+        Service = "pods.eks.amazonaws.com"
+      }
+      Action = [
+        "sts:AssumeRole",
+        "sts:TagSession"
+      ]
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "aws_assist_ui" {
+  name = "${var.app_name}-aws-assist-ui-policy"
+  role = aws_iam_role.aws_assist_ui.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Action = [
+        "ec2:DescribeAddresses",
+        "ec2:DescribeInstances",
+        "ec2:DescribeNatGateways",
+        "ec2:DescribeNetworkInterfaces",
+        "ec2:DescribeVolumes",
+        "elasticloadbalancing:DescribeLoadBalancers",
+        "elasticloadbalancing:DescribeTags",
+        "elasticloadbalancing:DescribeTargetGroups",
+        "elasticloadbalancing:DescribeTargetHealth",
+        "eks:ListClusters"
+      ]
+      Resource = "*"
+    }]
+  })
+}
+
+resource "aws_eks_pod_identity_association" "aws_assist_ui" {
+  cluster_name    = aws_eks_cluster.cluster.name
+  namespace       = "aws-assist"
+  service_account = "aws-assist-ui"
+  role_arn        = aws_iam_role.aws_assist_ui.arn
+
+  depends_on = [aws_eks_addon.pod_identity]
+}
+
 # The EBS CSI controller's AWS permissions, given through EKS Pod Identity.
 resource "aws_iam_role" "ebs_csi" {
   name = "${var.app_name}-ebs-csi"
