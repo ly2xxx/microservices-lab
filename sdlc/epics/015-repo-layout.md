@@ -34,3 +34,7 @@ Piece 1: open its `sdlc` issue with the design lines.
   branch). Its plan moved the pod inspector in one phase while freezing `tests/test_aws_assist_ui_deploy.py`, which reads
   the pod inspector's manifests, so that phase could not pass its own guard. The design now says a move and every file
   naming it change in the same phase, and lists the cross-references; piece 1 runs again as a new feature.
+- Piece 1, second run (feature 034, issue #255): built (PRs #256, #257); every test passes and the 9 renames check
+  out, but the run's Verify failed: the plan's history check forbade any change under `sdlc/` except two docs, so the
+  required `build-log.md` failed it. The design now says Verify blocks exclude the feature's own folder; the plan is
+  rewritten (`start: plan`) on the same feature, keeping the built code.
