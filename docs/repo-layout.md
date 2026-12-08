@@ -25,6 +25,9 @@ obvious place. It is a **pure move**: no behaviour changes, only paths. Built in
 - **`tests/test_repo_paths.py`** (piece 1) fails when a scanned file names a path under a component, `kubernetes/` or
   `scripts/` that doesn't exist. Every piece keeps it passing.
 - **Tests**: pytest, offline. Change existing tests only to update paths; never weaken an assertion.
+- **Verify blocks never fail on the feature's own records**: a check that history files are untouched excludes
+  `docs/settings.md`, `docs/repo-layout.md` and the whole `sdlc/features/<this feature>/` folder (its `build-log.md`
+  is added at hand-back, after the phases).
 - **Never in scope**: behaviour changes, renaming workflow steps, Kubernetes object names or namespaces, Terraform
   resources, the app code under `video-streaming/`, `s3-storage/`, `db-fixture/`, `e2e/`.
 
