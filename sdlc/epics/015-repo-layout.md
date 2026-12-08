@@ -5,7 +5,7 @@ Design: [`docs/repo-layout.md`](../../docs/repo-layout.md) · Base branch: `epic
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The path guard, and the two modules | microservices-lab | 034-repo-layout-piece-1-guard-and | #255, #259, #262 | #263 | merged |
-| 2: LiteLLM and gco dev | microservices-lab | | | | planned |
+| 2: LiteLLM and gco dev | microservices-lab | 035-repo-layout-piece-2-litellm-and | #266, #268 | #271 | merged |
 | 3: The original app, the platform, and the old folders gone | microservices-lab | | | | planned |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
@@ -26,7 +26,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-2).
+Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-3).
 
 ## Deviations and follow-ups
 
@@ -46,3 +46,10 @@ Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   `README.md` and `pod-inspector/README.md`; both name `tools/aws-cost-audit.ps1`, and `aws-assist-ui/README.md` never
   named the script. The first build's `tests/test_repo_layout_moves.py` stays beside `tests/test_repo_layout_piece1.py`
   (they overlap; both pass). Whole suite: 857.
+- Piece 2 (feature 035): the first plan (issue #266) pinned files to its approval tag in tests (`git diff` against
+  `sdlc/.../approved`), which breaks in a later clone and in piece 3; the run was cancelled before building, the design
+  now says tests read the working tree only (#267), and the re-plan (issue #268) was built (#269, #270). Verify and the
+  security scan passed; PR #271 merged. Deviations: the storage-class header test pins the name `sweep-ebs-volumes.sh`
+  (piece 3 moves it); `tests/test_litellm_ui.py` matched steps by the old script name as a substring, now the new path.
+  Ollama's concerns: the build log wrongly said `test_litellm_storage.py` was unchanged (corrected before merge); the
+  `"cd "` check is literal, as the spec words it. Whole suite: 868.
