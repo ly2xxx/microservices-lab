@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pod Inspector</title>
+<style>
+  :root { --bg: #f6f7f9; --panel: #fff; --text: #1d2430; --muted: #5b6575; --line: #dde1e7; --accent: #2563eb;
+          --log-bg: #0f1419; --log-text: #d6deeb; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11151b; --panel: #181e26; --text: #e3e8ef; --muted: #96a0ae; --line: #2b333e; --accent: #6ea0ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 17px; margin: 0 8px 0 0; }
+  label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+  select, input, button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+                          border-radius: 6px; padding: 4px 8px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  main { display: grid; grid-template-columns: minmax(320px, 2fr) 3fr; gap: 12px; padding: 12px 16px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; min-width: 0; }
+  h2 { font-size: 14px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .scroll { overflow: auto; max-height: calc(100vh - 150px); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { position: sticky; top: 0; background: var(--panel); color: var(--muted); font-weight: 600; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover { background: rgba(37, 99, 235, .08); }
+  tbody tr.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+  td.num { text-align: right; }
+  .status-bad { background: #fee; color: #900; font-weight: 600; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; padding: 8px 12px;
+              border-bottom: 1px solid var(--line); }
+  #filter { flex: 1 1 160px; min-width: 0; }
+  #logs { margin: 0; padding: 10px 12px; min-height: 300px; max-height: calc(100vh - 220px); overflow: auto;
+          background: var(--log-bg); color: var(--log-text); border-radius: 0 0 8px 8px;
+          font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #error { margin: 12px 16px 0; padding: 8px 12px; border-radius: 6px; background: #fee; color: #900; border: 1px solid #f5c2c2; }
+  #error:empty { display: none; }
+  .muted { color: var(--muted); }
+  @media (max-width: 640px) {
+    main { grid-template-columns: 1fr; padding: 8px; }
+    header { padding: 8px; }
+    .scroll { max-height: 40vh; }
+    th:nth-child(6), td:nth-child(6) { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Pod Inspector</h1>
+  <label>Namespace <select id="namespace"></select></label>
+  <button id="reload-pods" type="button">Reload pods</button>
+  <span id="pod-count" class="muted"></span>
+</header>
+<div id="error" role="alert"></div>
+<main>
+  <section>
+    <h2>Pods</h2>
+    <div class="scroll">
+      <table id="pods">
+        <thead><tr><th>Name</th><th>Status</th><th>Ready</th><th>Restarts</th><th>Age</th><th>Node</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+  <section>
+    <h2 id="log-title">Logs <span class="muted">— pick a pod</span></h2>
+    <div class="controls">
+      <label>Container <select id="container"></select></label>
+      <label>Lines
+        <select id="tail">
+          <option value="100">100</option>
+          <option value="500" selected>500</option>
+          <option value="2000">2000</option>
+          <option value="5000">5000</option>
+        </select>
+      </label>
+      <label><input type="checkbox" id="previous"> Previous container</label>
+      <button id="refresh" type="button">Refresh</button>
+      <label><input type="checkbox" id="auto-refresh"> Auto-refresh every 5 s</label>
+      <input type="search" id="filter" placeholder="Filter log lines">
+      <span id="line-count" class="muted"></span>
+    </div>
+    <pre id="logs"></pre>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const OK_STATUSES = ["Running", "Succeeded"];
+let selectedPod = null;
+let logText = "";
+let timer = null;
+
+// Every API error is shown in the page; the server answers {"error": "..."} on failures.
+async function api(path, asText) {
+  const response = await fetch(path, { cache: "no-store" });
+  if (!response.ok) {
+    let message = response.status + " " + response.statusText;
+    try { message = (await response.json()).error || message; } catch (e) { /* not JSON */ }
+    throw new Error(message);
+  }
+  return asText ? response.text() : response.json();
+}
+
+function showError(error) {
+  $("error").textContent = error ? (error.message || String(error)) : "";
+}
+
+function age(created) {
+  const seconds = Math.max(0, (Date.now() - Date.parse(created)) / 1000);
+  if (!created || isNaN(seconds)) return "";
+  if (seconds < 120) return Math.floor(seconds) + "s";
+  if (seconds < 7200) return Math.floor(seconds / 60) + "m";
+  if (seconds < 172800) return Math.floor(seconds / 3600) + "h";
+  return Math.floor(seconds / 86400) + "d";
+}
+
+function cell(row, text, className) {
+  const td = row.insertCell();
+  td.textContent = text;
+  if (className) td.className = className;
+}
+
+async function loadNamespaces() {
+  try {
+    const { namespaces } = await api("/api/namespaces");
+    let saved = null;
+    try { saved = localStorage.getItem("pod-inspector.namespace"); } catch (e) { /* storage blocked */ }
+    const wanted = saved || "default";
+    const select = $("namespace");
+    select.replaceChildren(...namespaces.map((name) => new Option(name, name)));
+    select.value = namespaces.includes(wanted) ? wanted : (namespaces[0] || "");
+    showError(null);
+    await loadPods();
+  } catch (error) { showError(error); }
+}
+
+async function loadPods() {
+  const namespace = $("namespace").value;
+  if (!namespace) return;
+  try {
+    const { pods } = await api("/api/pods?namespace=" + encodeURIComponent(namespace));
+    const body = $("pods").tBodies[0];
+    body.replaceChildren();
+    for (const pod of pods) {
+      const row = body.insertRow();
+      row.dataset.pod = pod.name;
+      cell(row, pod.name);
+      cell(row, pod.status, OK_STATUSES.includes(pod.status) ? "" : "status-bad");
+      cell(row, pod.ready);
+      cell(row, String(pod.restarts), "num");
+      cell(row, age(pod.created));
+      cell(row, pod.node);
+      row.addEventListener("click", () => selectPod(pod));
+      if (selectedPod && selectedPod.name === pod.name) row.classList.add("selected");
+    }
+    $("pod-count").textContent = pods.length + (pods.length === 1 ? " pod" : " pods");
+    showError(null);
+  } catch (error) { showError(error); }
+}
+
+function selectPod(pod) {
+  const keepContainer = selectedPod && selectedPod.name === pod.name ? $("container").value : null;
+  selectedPod = pod;
+  for (const row of $("pods").tBodies[0].rows) row.classList.toggle("selected", row.dataset.pod === pod.name);
+  $("container").replaceChildren(...pod.containers.map((name) => new Option(name, name)));
+  if (keepContainer && pod.containers.includes(keepContainer)) $("container").value = keepContainer;
+  $("log-title").textContent = "Logs — " + pod.name;
+  loadLogs();
+}
+
+async function loadLogs() {
+  if (!selectedPod || !$("container").value) return;
+  const query = "namespace=" + encodeURIComponent($("namespace").value) +
+    "&pod=" + encodeURIComponent(selectedPod.name) +
+    "&container=" + encodeURIComponent($("container").value) +
+    "&tail=" + $("tail").value + ($("previous").checked ? "&previous=true" : "");
+  const view = $("logs");
+  const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 20;
+  try {
+    logText = await api("/api/logs?" + query, true);
+    showError(null);
+  } catch (error) {
+    logText = "";
+    showError(error);
+  }
+  renderLogs();
+  if (atBottom) view.scrollTop = view.scrollHeight;
+}
+
+// The filter shows only the lines that contain its text.
+function renderLogs() {
+  const filter = $("filter").value;
+  const lines = logText.split("\n").filter((line) => line.includes(filter));
+  $("logs").textContent = lines.join("\n");
+  $("line-count").textContent = filter ? lines.length + " matching lines" : "";
+}
+
+function setAutoRefresh() {
+  clearInterval(timer);
+  timer = $("auto-refresh").checked ? setInterval(loadLogs, 5000) : null;
+}
+
+$("namespace").addEventListener("change", () => {
+  try { localStorage.setItem("pod-inspector.namespace", $("namespace").value); } catch (e) { /* storage blocked */ }
+  selectedPod = null;
+  logText = "";
+  renderLogs();
+  $("container").replaceChildren();
+  $("log-title").textContent = "Logs";
+  loadPods();
+});
+$("reload-pods").addEventListener("click", loadPods);
+$("container").addEventListener("change", loadLogs);
+$("tail").addEventListener("change", loadLogs);
+$("previous").addEventListener("change", loadLogs);
+$("refresh").addEventListener("click", () => { loadPods(); loadLogs(); });
+$("auto-refresh").addEventListener("change", setAutoRefresh);
+$("filter").addEventListener("input", renderLogs);
+loadNamespaces();
+</script>
+</body>
+</html>
