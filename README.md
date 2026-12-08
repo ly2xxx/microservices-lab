@@ -23,7 +23,7 @@ that Terraform for you; `destroy` tears it down again.
 
 ```
 microservices-lab/                  # one folder per component; scripts run from this root
-├── .github/workflows/              # deploy.yaml (setup/deploy/destroy), gco-dev.yaml, gco-dev-sweep.yaml, sdlc
+├── .github/workflows/              # deploy.yaml (setup/deploy/destroy), gco-dev.yaml, gco-dev-sweep.yaml, sdlc.yml
 ├── terraform/                      # vendored copy of chapter-7/example-3/aws
 │   ├── backend.tf                  # partial S3 backend (state shared by all jobs)
 │   ├── backend.hcl                 # bucket/key/region for that backend
@@ -53,6 +53,8 @@ microservices-lab/                  # one folder per component; scripts run from
 │   └── sweep-ebs-volumes.sh, sweep-legacy-lbc-iam.sh, sweep-service-nlb.sh   # destroy-time clean-up
 ├── tools/aws-cost-audit.ps1        # the cost audit as a PowerShell script, for your own machine
 ├── e2e/                            # Playwright checks run after a deploy
+├── docs/                           # settings.md and the design documents
+├── sdlc/                           # the SDLC pipeline's feature and epic records
 └── tests/                          # pytest, offline
 ```
 
