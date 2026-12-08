@@ -615,3 +615,15 @@ def test_pod_inspector_readme_documents_audit_routes_and_iam_actions():
     for part in ("/api/audit", "?refresh=1", "AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… python3 pod-inspector/app.py",
                  "AUDIT_REGIONS", "CHECKS", *AUDIT_ACTIONS):
         assert part in text, part
+
+
+def test_readmes_document_before_credits_summary_and_three_requests():
+    root_readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = root_readme.index("## Pod inspector")
+    end = root_readme.find("\n## ", start + 1)
+    section = root_readme[start:end if end != -1 else None]
+    inspector_readme = (ROOT / "pod-inspector" / "README.md").read_text(encoding="utf-8")
+    for text in (section, inspector_readme):
+        for part in ("Usage … · credits … · refunds … · you pay …", "3 Cost Explorer requests", "$0.03"):
+            assert part in text, part
+        assert "before credits" in text.lower() and "refunds only when non-zero" in text.lower()

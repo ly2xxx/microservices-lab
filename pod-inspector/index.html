@@ -58,6 +58,8 @@
   #audit table td.num, #audit table th.num { text-align: right; }
   .section-error { color: #b00; }
   .section-error:empty { display: none; }
+  #audit-credit-summary { font-weight: 600; }
+  #audit-credit-summary:empty { display: none; }
   .region { margin: 4px 0 0; padding: 8px 12px 0; font-size: 13px; }
   details { border-top: 1px solid var(--line); }
   details > summary { cursor: pointer; padding: 6px 12px; }
@@ -123,7 +125,7 @@
     <button id="refresh-audit" type="button">Refresh audit</button>
     <span id="audit-status" class="muted"></span>
   </div>
-  <p id="audit-note" class="muted">Cost Explorer charges $0.01 per request. Results are cached for one hour; Refresh audit runs it again.</p>
+  <p id="audit-note" class="muted">Cost Explorer charges $0.01 per request; a run makes 3 Cost Explorer requests ($0.03). Results are cached for one hour; Refresh audit runs it again.</p>
   <p id="audit-error" class="section-error" role="alert" hidden></p>
   <div class="audit-grid">
     <section>
@@ -140,8 +142,9 @@
     </section>
   </div>
   <section>
-    <h2>Daily cost by service, USD <span id="audit-cost-service-period" class="muted"></span></h2>
+    <h2>Daily usage by service before credits, USD <span id="audit-cost-service-period" class="muted"></span></h2>
     <p id="audit-cost-service-error" class="section-error"></p>
+    <p id="audit-credit-summary"></p>
     <table id="audit-cost-service"><thead></thead><tbody></tbody></table>
   </section>
   <section>
@@ -295,8 +298,13 @@ function showView(audit) {
   $("view-pods").setAttribute("aria-pressed", String(!audit));
 }
 
+// Never "$-0.00": a sub-cent amount (credits cancelling usage leave such remainders) reads "<$0.01".
 function money(value) {
-  return "$" + Number(value).toFixed(2);
+  const n = Number(value);
+  if (n === 0) return "$0.00";
+  if (Math.abs(n) < 0.005) return "<$0.01";
+  const sign = n < 0 ? "-" : "";
+  return sign + "$" + Math.abs(n).toFixed(2);
 }
 
 function headRow(table, labels, numeric) {
@@ -389,6 +397,20 @@ function renderInventory(inventory) {
   }
 }
 
+function creditSummaryText(creditSummary) {
+  if (!creditSummary) return "";
+  if (creditSummary.error) return creditSummary.error;
+  const parts = ["Usage " + money(creditSummary.usage), "credits " + money(creditSummary.credits)];
+  if (creditSummary.refunds !== 0) parts.push("refunds " + money(creditSummary.refunds));
+  parts.push("you pay " + money(creditSummary.net));
+  return parts.join(" · ");
+}
+
+function renderCreditSummary(creditSummary) {
+  const element = document.getElementById("audit-credit-summary");
+  if (element) element.textContent = creditSummaryText(creditSummary);
+}
+
 function renderAudit(report) {
   const identity = report.identity;
   $("audit-identity-account").textContent = identity.account || "";
@@ -396,6 +418,7 @@ function renderAudit(report) {
   $("audit-identity-error").textContent = identity.error !== null ? identity.error : "";
   renderCostByService(report.cost_by_service);
   renderCostByUsage(report.cost_by_usage_type);
+  renderCreditSummary(report.credit_summary);
   renderInventory(report.inventory);
   $("audit-status").textContent = "Generated " + report.generated.slice(0, 16).replace("T", " ") + " UTC" + (report.cached
     ? " · from the cache, " + Math.round(report.age_seconds / 60) + " min old" : "") +

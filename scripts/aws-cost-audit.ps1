@@ -13,13 +13,23 @@ $end   = (Get-Date).AddDays(1).ToString("yyyy-MM-dd")
 $y     = (Get-Date).AddDays(-1).ToString("yyyy-MM-dd")
 $today = (Get-Date).ToString("yyyy-MM-dd")
 
-function Show-CostBy($groupKey, $from, $to, $title) {
+# $usageOnly: leave out Credit and Refund records, so the numbers are usage before credits (on a Free plan
+# account, credits cancel each service's usage and the unfiltered cost is about $0).
+function Show-CostBy($groupKey, $from, $to, $title, $usageOnly) {
   Write-Host ""
   Write-Host "=== $title ($from -> $to) ===" -ForegroundColor Cyan
   $tmp = Join-Path $env:TEMP "ce-$groupKey.json"
-  aws ce get-cost-and-usage --region us-east-1 --no-cli-pager --output json `
-    --time-period "Start=$from,End=$to" --granularity DAILY --metrics UnblendedCost `
-    --group-by "Type=DIMENSION,Key=$groupKey" | Out-File -FilePath $tmp -Encoding utf8
+  if ($usageOnly) {
+    $filterFile = "$env:TEMP\ce-filter.json"
+    '{"Not":{"Dimensions":{"Key":"RECORD_TYPE","Values":["Credit","Refund"]}}}' | Out-File -FilePath $filterFile -Encoding ascii
+    aws ce get-cost-and-usage --region us-east-1 --no-cli-pager --output json `
+      --time-period "Start=$from,End=$to" --granularity DAILY --metrics UnblendedCost `
+      --group-by "Type=DIMENSION,Key=$groupKey" --filter "file://$filterFile" | Out-File -FilePath $tmp -Encoding utf8
+  } else {
+    aws ce get-cost-and-usage --region us-east-1 --no-cli-pager --output json `
+      --time-period "Start=$from,End=$to" --granularity DAILY --metrics UnblendedCost `
+      --group-by "Type=DIMENSION,Key=$groupKey" | Out-File -FilePath $tmp -Encoding utf8
+  }
   $j = Get-Content $tmp -Raw | ConvertFrom-Json
   "{0,-12} {1,-48} {2,10}" -f "DATE", $groupKey, "COST(USD)"
   "{0,-12} {1,-48} {2,10}" -f "----", ("-" * 48), "---------"
@@ -34,8 +44,9 @@ function Show-CostBy($groupKey, $from, $to, $title) {
   }
 }
 
-Show-CostBy "SERVICE"    $start $end  "[1] Daily cost by service"
-Show-CostBy "USAGE_TYPE" $y     $today "[2] Yesterday cost by usage type"
+Show-CostBy "SERVICE"    $start $end  "[1] Daily usage by service (before credits)" $true
+Show-CostBy "USAGE_TYPE" $y     $today "[2] Yesterday usage by usage type (before credits)" $true
+Show-CostBy "RECORD_TYPE" $start $end "[3] Usage, credits and refunds" $false
 
 Write-Host ""
 Write-Host "Done." -ForegroundColor Green

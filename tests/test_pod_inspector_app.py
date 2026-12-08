@@ -7,7 +7,10 @@ import contextlib
 import importlib.util
 import io
 import json
+import re
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -618,3 +621,65 @@ def test_index_audit_rendering_uses_textcontent_details_and_tables():
 def test_index_audit_has_no_alert_or_html_injection():
     text = _index()
     assert "alert(" not in text and "innerHTML" not in text and "insertAdjacentHTML" not in text
+
+
+# ---------------------------------------------------------------- usage before credits: money and the summary line
+
+def _js_function(html: str, name: str) -> str:
+    match = re.search(r"function " + re.escape(name) + r"\([^)]*\) \{.*?\n\}", html, re.S)
+    assert match, name
+    return match.group(0)
+
+
+def _node(script: str):
+    if shutil.which("node") is None:
+        pytest.skip("node is not installed")
+    out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=30)
+    return json.loads(out.stdout)
+
+
+SUMMARIES = [
+    ({"usage": 29.1234, "credits": -29.1, "refunds": -0.02, "net": 0.0034, "error": None},
+     "Usage $29.12 · credits -$29.10 · refunds -$0.02 · you pay <$0.01"),
+    ({"usage": 4.5, "credits": -4.5, "refunds": 0, "net": 0, "error": None},
+     "Usage $4.50 · credits -$4.50 · you pay $0.00"),
+    ({"usage": 0, "credits": 0, "refunds": 0, "net": 0, "error": "403 AccessDeniedException: no ce"},
+     "403 AccessDeniedException: no ce"),
+]
+
+
+def test_money_and_credit_summary_text():
+    html = _index()
+    functions = _js_function(html, "money") + "\n" + _js_function(html, "creditSummaryText")
+    values = [0, 0.004, -0.004, 0.005, -0.005, -1.23, 1.23, "-0.0000003", "0.00000041"]
+    result = _node(functions + f"\nconsole.log(JSON.stringify({{money: {json.dumps(values)}.map(money), "
+                               f"lines: {json.dumps([s for s, _ in SUMMARIES])}.map(creditSummaryText)}}));")
+    assert result["money"] == ["$0.00", "<$0.01", "<$0.01", "$0.01", "-$0.01", "-$1.23", "$1.23", "<$0.01", "<$0.01"]
+    assert not any("$-" in value for value in result["money"])
+    assert result["lines"] == [line for _, line in SUMMARIES]
+
+
+def test_render_credit_summary_writes_element_text():
+    html = _index()
+    functions = "\n".join(_js_function(html, name) for name in ("money", "creditSummaryText", "renderCreditSummary"))
+    script = (functions + '\nconst element = {textContent: ""}; const seen = [];'
+              '\nglobalThis.document = {getElementById: (id) => id === "audit-credit-summary" ? element : null};'
+              f'\nfor (const s of {json.dumps([s for s, _ in SUMMARIES])}) {{ renderCreditSummary(s); seen.push(element.textContent); }}'
+              '\nconsole.log(JSON.stringify(seen));')
+    assert _node(script) == [line for _, line in SUMMARIES]
+
+
+def test_render_audit_wires_credit_summary_and_keeps_cost_sections():
+    render = _js_function(_index(), "renderAudit")
+    for call in ("renderCostByService(report.cost_by_service)", "renderCostByUsage(report.cost_by_usage_type)",
+                 "renderCreditSummary(report.credit_summary)"):
+        assert call in render, call
+
+
+def test_audit_page_has_credit_summary_heading_and_note():
+    html = _index()
+    assert html.index('id="audit-credit-summary"') < html.index('id="audit-cost-service"')
+    assert "Daily usage by service before credits, USD" in html and 'id="audit-cost-service-period"' in html
+    note = re.search(r'<p id="audit-note"[^>]*>(.*?)</p>', html, re.S).group(1)
+    assert "3 Cost Explorer requests" in note and "$0.03" in note
+    assert '"$" + Number(value).toFixed(2)' not in html  # the old formatter that printed $-0.00
