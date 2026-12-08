@@ -69,6 +69,14 @@ Read from the code on 2026-12-08 (commit 9ec7938). Use these exactly.
   `scripts/aws-cost-audit.ps1` (`aws-assist-ui/README.md` does not).
 - `.gitleaksignore` comments name `scripts/litellm-up.sh` and `scripts/gco-dev-db.sh`: update the comment text only;
   its fingerprint lines name `tests/` files, which don't move, and stay as they are.
+- `deploy.yaml` steps with `working-directory: terraform` call `bash ../scripts/preflight-node-type.sh`,
+  `../scripts/reconcile-nodegroups.sh` and `../scripts/eks-diagnostics.sh` (twice); they become `../platform/<name>`.
+  The guard does not read `../` paths, so piece 3's own test checks them. Other steps run from the root
+  (`bash ./scripts/<name>` or `bash scripts/<name>`).
+- `scripts/deploy.sh` and `delete.sh` read `kubernetes/deploy.yaml`; `scripts/cluster-autoscaler-up.sh` reads
+  `kubernetes/cluster-autoscaler.yaml`; `terraform/iam.tf` comments name `scripts/aws-load-balancer-controller-up.sh`
+  and `scripts/sweep-legacy-lbc-iam.sh`; `tests/test_pod_inspector_deploy.py` runs `bash scripts/sweep-litellm-ui-lb.sh`
+  and pins its workflow `run:` line; `tests/test_repo_layout_piece2.py` pins only the name `sweep-ebs-volumes.sh`.
 - `tests/test_repo_paths.py` exists (written for piece 1's first run, feature 033, which was stopped): its
   `find_missing_paths(repo_root)` and `missing_paths_message(missing)` are as Piece 1 says. Piece 1 adds it as is.
 - `pod-inspector/deploy/up.sh` must keep shipping `pod-inspector/*.py` and `index.html` only: the glob stays
@@ -82,6 +90,11 @@ Read from the code on 2026-12-08 (commit 9ec7938). Use these exactly.
   `aws-assist-ui/deploy/{up,down}.sh`, `tools/aws-cost-audit.ps1`; `deploy.yaml` runs `bash pod-inspector/deploy/up.sh`
   etc. Tests `tests/test_repo_layout_piece1.py` and `tests/test_repo_layout_moves.py` pin the moves. Test fixtures
   build paths from fragments (`"/".join(...)`) so the guard never reads a path that should not exist. Whole suite: 857.
+
+- **Piece 2** (PR #271): `litellm/deploy/{litellm,litellm-db,litellm-ui}.yaml`, `litellm/deploy/{up,down}.sh`,
+  `platform/storage-class.yaml`, `gco-dev/deploy/gco-dev.yaml`, `gco-dev/deploy/{up,down,namespace,db,smoke,sweep}.sh`;
+  workflows run `bash ./litellm/deploy/up.sh`, `bash ./gco-dev/deploy/sweep.sh` etc. `tests/test_repo_layout_piece2.py`
+  pins the moves and scans `tests/*.py` for its old paths. Whole suite: 868.
 
 ## Piece 1: The path guard, and the two modules
 
@@ -139,4 +152,5 @@ moved scripts' tests pass unchanged except for paths.
 `kubernetes/` and `scripts/` are then empty and removed. Update their references (all three workflows, the
 scripts, `README.md` — its manual-deploy section too — `docs/settings.md`, `terraform/iam.tf` comments, the tests,
 `test_settings_doc.py` `DEPLOY_YAML`, `test_deploy_workflow.py` `DEPLOYMENT_SCRIPTS`). README `## Layout` describes
-the new tree. Tests: the guard passes and also asserts `kubernetes/` and `scripts/` no longer exist.
+the new tree. Tests: the guard passes; `tests/test_repo_layout_piece3.py` asserts `kubernetes/` and `scripts/` no longer
+exist and that no workflow names `../scripts/`.
