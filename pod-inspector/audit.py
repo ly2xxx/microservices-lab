@@ -1,4 +1,4 @@
-"""The pod inspector's AWS cost audit: what scripts/aws-cost-audit.ps1 shows, as one JSON report.
+"""The pod inspector's AWS cost audit: what tools/aws-cost-audit.ps1 shows, as one JSON report.
 
 To add an inventory check, append one Check to CHECKS (its run(client, region) returns a list of dicts of
 strings), add its IAM action to terraform/iam.tf (aws_iam_role_policy.pod_inspector), and the page shows it.
