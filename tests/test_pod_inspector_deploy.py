@@ -472,3 +472,56 @@ def test_sweep_step_is_immediately_after_litellm_sweep_and_always_runs():
     step = _step_block(block, name)
     for part in ("if: always()", "SERVICE_NAME: pod-inspector/pod-inspector-public", "run: bash scripts/sweep-litellm-ui-lb.sh"):
         assert part in step, part
+
+
+# ---------------------------------------------------------------- the AWS cost audit's role (Terraform)
+
+AUDIT_ACTIONS = ["sts:GetCallerIdentity", "ce:GetCostAndUsage", "ec2:DescribeInstances", "ec2:DescribeVolumes",
+                 "ec2:DescribeAddresses", "ec2:DescribeNatGateways", "elasticloadbalancing:DescribeLoadBalancers",
+                 "eks:ListClusters"]
+
+
+def _block(text: str, header: str) -> str:
+    start = text.index(header)
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+    raise AssertionError(f"unterminated block: {header}")
+
+
+def _terraform() -> str:
+    return (ROOT / "terraform" / "iam.tf").read_text(encoding="utf-8")
+
+
+def test_terraform_pod_inspector_iam_role_and_policy():
+    role = _block(_terraform(), 'resource "aws_iam_role" "pod_inspector"')
+    for part in ('name = "${var.app_name}-pod-inspector-role"', '"pods.eks.amazonaws.com"', '"sts:AssumeRole"',
+                 '"sts:TagSession"'):
+        assert part in role, part
+    policy = _block(_terraform(), 'resource "aws_iam_role_policy" "pod_inspector"')
+    assert "role = aws_iam_role.pod_inspector.id" in policy and 'Resource = "*"' in policy
+    actions = re.search(r"Action\s*=\s*\[(.*?)\]", policy, re.S).group(1)
+    assert re.findall(r'"([^"]+)"', actions) == AUDIT_ACTIONS
+    assert policy.count("Action") == 1  # one statement, nothing that writes
+
+
+def test_terraform_pod_inspector_pod_identity_association():
+    association = _block(_terraform(), 'resource "aws_eks_pod_identity_association" "pod_inspector"')
+    for part in ("cluster_name    = aws_eks_cluster.cluster.name", 'namespace       = "pod-inspector"',
+                 'service_account = "pod-inspector"', "role_arn        = aws_iam_role.pod_inspector.arn",
+                 "depends_on = [aws_eks_addon.pod_identity]"):
+        assert part in association, part
+
+
+def test_audit_actions_match_what_the_audit_calls():
+    # Every Action/Target the audit sends has its IAM action in the role, so a new check can't ship without it.
+    code = (ROOT / "pod-inspector" / "audit.py").read_text(encoding="utf-8")
+    calls = set(re.findall(r'"(Describe\w+|GetCallerIdentity)"', code)) - {"DescribeLoadBalancersResult"}
+    granted = {action.split(":")[1] for action in AUDIT_ACTIONS}
+    assert calls <= granted, calls - granted
+    assert "GetCostAndUsage" in code and '"/clusters"' in code
