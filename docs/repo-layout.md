@@ -58,7 +58,8 @@ Read from the code on 2026-12-08 (commit 9ec7938). Use these exactly.
   `test_litellm_db.py` and `kubernetes/litellm-db.yaml` name `scripts/gco-dev-db.sh`; `test_gco_dev_checkpoint_db.py`
   reads `kubernetes/litellm-db.yaml`; `kubernetes/storage-class.yaml` names `scripts/sweep-ebs-volumes.sh`;
   `test_litellm_ui.py` and `test_pod_inspector_deploy.py` name `scripts/sweep-litellm-ui-lb.sh` (and its workflow
-  `run:` line); `pod-inspector/audit.py`, `test_pod_inspector_aws.py` and both READMEs name `scripts/aws-cost-audit.ps1`.
+  `run:` line); `pod-inspector/audit.py`, `test_pod_inspector_aws.py`, `README.md` and `pod-inspector/README.md` name
+  `scripts/aws-cost-audit.ps1` (`aws-assist-ui/README.md` does not).
 - `tests/test_repo_paths.py` exists (written for piece 1's first run, feature 033, which was stopped): its
   `find_missing_paths(repo_root)` and `missing_paths_message(missing)` are as Piece 1 says. Piece 1 adds it as is.
 - `pod-inspector/deploy/up.sh` must keep shipping `pod-inspector/*.py` and `index.html` only: the glob stays
@@ -66,7 +67,12 @@ Read from the code on 2026-12-08 (commit 9ec7938). Use these exactly.
 
 ## Done
 
-Empty.
+- **Piece 1** (PR #263): `tests/test_repo_paths.py` (`find_missing_paths(repo_root) -> list[tuple[str, str]]`,
+  `missing_paths_message(missing) -> str`, `test_repo_paths_exist`); `pod-inspector/deploy/{pod-inspector,public}.yaml`,
+  `pod-inspector/deploy/{up,down}.sh`, `aws-assist-ui/deploy/{aws-assist-ui,public}.yaml`,
+  `aws-assist-ui/deploy/{up,down}.sh`, `tools/aws-cost-audit.ps1`; `deploy.yaml` runs `bash pod-inspector/deploy/up.sh`
+  etc. Tests `tests/test_repo_layout_piece1.py` and `tests/test_repo_layout_moves.py` pin the moves. Test fixtures
+  build paths from fragments (`"/".join(...)`) so the guard never reads a path that should not exist. Whole suite: 857.
 
 ## Piece 1: The path guard, and the two modules
 
