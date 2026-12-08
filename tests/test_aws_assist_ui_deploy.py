@@ -152,3 +152,151 @@ def test_aws_assist_ui_public_service():
 
 def test_aws_assist_ui_uses_pod_inspector_image():
     assert _line(_read(MANIFEST), "image:") == _line(_read("kubernetes/pod-inspector.yaml"), "image:")
+
+
+# ---------------------------------------------------------------- the up and down scripts (fake kubectl)
+
+FAKE_KUBECTL = r"""#!/usr/bin/env bash
+n=$(find "$RECORD" -maxdepth 1 -name '*.args' -type f | wc -l)
+printf '%s\n' "$@" > "$RECORD/$n.args"
+for arg in "$@"; do
+  if [ "$arg" = "-" ]; then cat > "$RECORD/$n.stdin"; fi
+done
+case "$*" in
+  "get namespace"*) exit 1 ;;
+  "get service aws-assist-ui-public"*) printf '%s' "$FAKE_HOSTNAME" ;;
+esac
+exit 0
+"""
+
+
+def _fake_kubectl(tmp_path: Path, hostname: str = ""):
+    bin_dir, record = tmp_path / "bin", tmp_path / "record"
+    bin_dir.mkdir(exist_ok=True)
+    record.mkdir(exist_ok=True)
+    for name, body in (("kubectl", FAKE_KUBECTL), ("sleep", "#!/usr/bin/env bash\nexit 0\n")):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    return bin_dir, record, hostname
+
+
+def _run_script(script: str, env: dict, bin_dir: Path, record: Path, hostname: str = "") -> subprocess.CompletedProcess:
+    base = {k: v for k, v in os.environ.items()
+            if k not in ("AWS_ASSIST_UI_TOKEN", "DEPLOY_PROFILE", "REGIONS", "GITHUB_STEP_SUMMARY")}
+    base.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", RECORD=str(record), FAKE_HOSTNAME=hostname, **env)
+    return subprocess.run(["bash", script], cwd=REPO_ROOT, env=base, capture_output=True, text=True, timeout=60)
+
+
+def _calls(record: Path) -> list:
+    calls = []
+    for path in sorted(record.glob("*.args"), key=lambda p: int(p.stem)):
+        stdin = record / f"{path.stem}.stdin"
+        calls.append({"args": path.read_text().splitlines(), "stdin": stdin.read_text() if stdin.exists() else ""})
+    return calls
+
+
+def _stdin_docs(record: Path) -> list:
+    return [c["stdin"] for c in _calls(record) if c["stdin"]]
+
+
+def _up(tmp_path, env, hostname=""):
+    bin_dir, record, _ = _fake_kubectl(tmp_path, hostname)
+    return _run_script("scripts/aws-assist-ui-up.sh", env, bin_dir, record, hostname), record
+
+
+def test_aws_assist_ui_up_configmap_contains_four_files(tmp_path):
+    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "production", "AWS_ASSIST_UI_TOKEN": "tok"})
+    assert proc.returncode == 0, proc.stderr
+    [configmap] = [d for d in _stdin_docs(record) if "kind: ConfigMap" in d]
+    for key in ("app.py", "graph.py", "index.html", "aws.py"):
+        assert re.search(rf"^  {re.escape(key)}: \|-?$", configmap, re.M), key
+    assert "class AwsClient" in configmap and "def build_graph" in configmap
+    try:
+        import yaml
+    except ImportError:
+        return
+    data = yaml.safe_load(configmap)["data"]
+    for key, path in (("app.py", "aws-assist-ui/app.py"), ("graph.py", "aws-assist-ui/graph.py"),
+                      ("index.html", "aws-assist-ui/index.html"), ("aws.py", "pod-inspector/aws.py")):
+        assert data[key] == _read(path), key  # byte for byte
+
+
+def test_aws_assist_ui_up_replaces_regions_and_checksum(tmp_path):
+    proc, record = _up(tmp_path, {"REGIONS": "eu-west-1,us-east-1", "DEPLOY_PROFILE": "production"})
+    assert proc.returncode == 0, proc.stderr
+    [deployment] = [d for d in _stdin_docs(record) if "kind: Deployment" in d]
+    assert 'value: "eu-west-1,us-east-1"' in deployment and "__REGIONS__" not in deployment
+    assert re.search(r'checksum/config: "[0-9a-f]{64}"', deployment) and "__CHECKSUM__" not in deployment
+    assert ["rollout", "status", "deployment/aws-assist-ui", "-n", "aws-assist", "--timeout=180s"] in [c["args"] for c in _calls(record)]
+
+
+def test_aws_assist_ui_up_secret_uses_base64_token(tmp_path):
+    proc, record = _up(tmp_path, {"AWS_ASSIST_UI_TOKEN": "s3cret", "DEPLOY_PROFILE": "production"})
+    assert proc.returncode == 0, proc.stderr
+    [secret] = [d for d in _stdin_docs(record) if "kind: Secret" in d]
+    assert f'token: "{base64.b64encode(b"s3cret").decode()}"' in secret
+
+
+@pytest.mark.parametrize("profile", ["dev", "production", ""])
+def test_aws_assist_ui_up_never_prints_token(tmp_path, profile):
+    token = "UNIQUE-TOKEN-7d1f"
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    proc, record = _up(tmp_path, {"AWS_ASSIST_UI_TOKEN": token, "DEPLOY_PROFILE": profile,
+                                  "GITHUB_STEP_SUMMARY": str(summary)}, hostname="abc.elb.amazonaws.com")
+    assert proc.returncode == 0, proc.stderr
+    assert token not in proc.stdout and token not in proc.stderr and token not in summary.read_text()
+    assert not [c for c in _calls(record) if token in " ".join(c["args"])]
+
+
+@pytest.mark.parametrize("env", [{"REGIONS": "not-a-region"}, {"REGIONS": "eu-west-1;rm"}, {"DEPLOY_PROFILE": "staging"}])
+def test_aws_assist_ui_up_rejects_bad_settings_before_kubectl(tmp_path, env):
+    proc, record = _up(tmp_path, env)
+    assert proc.returncode == 2 and _calls(record) == []
+
+
+def test_aws_assist_ui_up_public_prints_url(tmp_path):
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok", "GITHUB_STEP_SUMMARY": str(summary)},
+                       hostname="abc.elb.amazonaws.com")
+    assert proc.returncode == 0, proc.stderr
+    assert ["apply", "-f", "kubernetes/aws-assist-ui-public.yaml"] in [c["args"] for c in _calls(record)]
+    assert "AWS assist UI: http://abc.elb.amazonaws.com/" in proc.stdout
+    assert "AWS assist UI: http://abc.elb.amazonaws.com/" in summary.read_text()
+    assert "::warning title=AWS assist UI is public::" in proc.stdout
+
+
+@pytest.mark.parametrize("profile,token", [("production", "token"), ("dev", "")])
+def test_aws_assist_ui_up_non_public_deletes_public_and_prints_port_forward(tmp_path, profile, token):
+    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": profile, "AWS_ASSIST_UI_TOKEN": token})
+    assert proc.returncode == 0, proc.stderr
+    calls = [c["args"] for c in _calls(record)]
+    assert ["apply", "-f", "kubernetes/aws-assist-ui-public.yaml"] not in calls
+    assert ["delete", "service", "aws-assist-ui-public", "-n", "aws-assist", "--ignore-not-found"] in calls
+    assert "AWS assist UI: kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80" in proc.stdout
+
+
+def test_aws_assist_ui_up_public_timeout(tmp_path):
+    proc, _ = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"}, hostname="")
+    assert proc.returncode == 1 and "timed out" in proc.stderr and "AWS assist UI: http" not in proc.stdout
+
+
+def test_aws_assist_ui_up_creates_the_namespace(tmp_path):
+    _, record = _up(tmp_path, {"DEPLOY_PROFILE": "production"})
+    calls = [c["args"] for c in _calls(record)]
+    assert calls[0] == ["get", "namespace", "aws-assist"] and calls[1] == ["create", "namespace", "aws-assist"]
+
+
+def test_aws_assist_ui_down_deletes_namespace(tmp_path):
+    bin_dir, record, _ = _fake_kubectl(tmp_path)
+    proc = _run_script("scripts/aws-assist-ui-down.sh", {}, bin_dir, record)
+    assert proc.returncode == 0, proc.stderr
+    assert [c["args"] for c in _calls(record)] == [
+        ["delete", "namespace", "aws-assist", "--ignore-not-found", "--wait=true", "--timeout=300s"]]
+
+
+@pytest.mark.parametrize("script", ["scripts/aws-assist-ui-up.sh", "scripts/aws-assist-ui-down.sh"])
+def test_scripts_are_executable_and_parse(script):
+    assert os.access(REPO_ROOT / script, os.X_OK)
+    assert subprocess.run(["bash", "-n", script], cwd=REPO_ROOT, capture_output=True).returncode == 0
