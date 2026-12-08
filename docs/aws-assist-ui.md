@@ -73,7 +73,13 @@ Read on 2026-12-08. Use these exactly.
   Piece 1; an EIP's label is its public IP (`detail.allocation` holds the id); a Classic ELB failure is step
   `DescribeLoadBalancers (Classic)`; "no targets" only when targets were read. Tests:
   `tests/test_aws_assist_ui_graph.py` (`_GraphAccount` fake account; `from test_pod_inspector_aws import KEYS,
-  _client, _FakeAws`). Whole suite: 707.
+  _client, _FakeAws`). Whole suite: 703.
+- Piece 2 (#241, follow-up #242): `aws-assist-ui/app.py` (`Settings(port, token, regions)`, `load_settings` reading
+  `PORT`, `ASSIST_UI_TOKEN`, `REGIONS`, `make_handler(settings, page, collect=None)` with `/healthz`, `/`,
+  `/api/graph`, `CACHE_SECONDS = 60.0`; a refresh that waited gets the result just collected; `main()` imports `aws`
+  from beside it or `../pod-inspector`, then `graph`); `aws-assist-ui/index.html` (`layout`, `neighbours`,
+  `graphForRegion`, `subtitle`; columns only for kinds present; edge labels on selection); `aws-assist-ui/README.md`.
+  Tests: `tests/test_aws_assist_ui_app.py`. Whole suite: 738.
 
 ## Piece 1: The infrastructure graph
 

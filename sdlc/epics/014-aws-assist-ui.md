@@ -5,7 +5,7 @@ Design: [`docs/aws-assist-ui.md`](../../docs/aws-assist-ui.md) · Base branch: `
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The infrastructure graph | microservices-lab | 030-aws-assist-ui-piece-1-infrastructure | #230 | #235 | merged |
-| 2: The diagram page | microservices-lab | | | | planned |
+| 2: The diagram page | microservices-lab | 031-aws-assist-ui-piece-2-diagram | #237 | #241 | merged |
 | 3: Deploy and destroy with the cluster | microservices-lab | | | | planned |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
@@ -26,7 +26,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 2: open its `sdlc` issue with the design lines (including `#done`).
+Piece 3: open its `sdlc` issue with the design lines (including `#done`).
 
 ## Deviations and follow-ups
 
@@ -34,3 +34,7 @@ Piece 2: open its `sdlc` issue with the design lines (including `#done`).
   After the Ollama review (#236): target health follows pages, "no targets" is never set when a target call failed,
   only `<ns>/<name>` tags make Services, stricter type checks. Not testable here: the real account (whether NLB
   public IPs show in `DescribeAddresses`; if not, the NLBs link straight to the internet).
+- Piece 2: empty kind columns are left out and columns have titles; edge labels show for the selected box only;
+  the detail panel lists fields and connections. After the Ollama review (#242): the access log is written before the
+  body (a test raced 1 run in 5), and a refresh that waited behind another returns that fresh result instead of
+  collecting again. Kept: labels on selection, no DOM tests (checked by hand in Chromium against a fake account).

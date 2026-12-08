@@ -79,9 +79,11 @@ def make_handler(settings: Settings, page: str, collect=None):
             if collect is None:
                 return self._send(503, {"error": "collection unavailable"})
             refresh = parse_qs(urlsplit(self.path).query).get("refresh", [""])[0] == "1"
-            with lock:  # one collection at a time; a request that waited gets the fresh result
+            asked = time.monotonic()
+            with lock:  # one collection at a time; a request that waited gets the result that just arrived
                 fresh = cache["value"] is not None and time.monotonic() - cache["at"] < CACHE_SECONDS
-                if refresh or not fresh:
+                collected_while_waiting = cache["value"] is not None and cache["at"] >= asked
+                if (refresh and not collected_while_waiting) or not fresh:
                     try:
                         cache["value"], cache["at"] = collect(), time.monotonic()
                     except Exception:  # noqa: BLE001 - graph.collect keeps AWS errors per region; this is a last resort
@@ -110,9 +112,9 @@ def make_handler(settings: Settings, page: str, collect=None):
             for key, value in (extra_headers or {}).items():
                 self.send_header(key, value)
             self.end_headers()
+            self._access_log(urlsplit(self.path).path, status)  # before the body, so a reader of the reply sees it
             if self.command != "HEAD":
                 self.wfile.write(body)
-            self._access_log(urlsplit(self.path).path, status)
 
         def _access_log(self, path, status):
             line = f"{self.command} {path} {status}"  # never the query or a header
