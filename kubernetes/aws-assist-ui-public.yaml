@@ -1,0 +1,21 @@
+#
+# The AWS assist UI on an internet-facing Network Load Balancer (made by the AWS Load Balancer Controller).
+# scripts/aws-assist-ui-up.sh applies it only with DEPLOY_PROFILE dev (the default) and a token
+# (LITELLM_MASTER_KEY), and deletes it otherwise. Plain HTTP; every page but /healthz needs the login.
+#
+apiVersion: v1
+kind: Service
+metadata:
+  name: aws-assist-ui-public
+  namespace: aws-assist
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+spec:
+  type: LoadBalancer
+  selector:
+    app: aws-assist-ui
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080

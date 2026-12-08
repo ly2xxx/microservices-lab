@@ -80,3 +80,75 @@ def test_policy_actions_match_the_calls_graph_makes():
     if 'client.rest("eks", region, path)' in code and '"/clusters"' in code:
         calls.add("eks:ListClusters")
     assert calls == set(ACTIONS), calls ^ set(ACTIONS)
+
+
+# ---------------------------------------------------------------- manifests (text: PyYAML isn't on every runner)
+
+def _docs(path: str) -> list:
+    return [d for d in re.split(r"^---\s*$", _read(path), flags=re.M) if re.search(r"^kind:", d, re.M)]
+
+
+def _doc(text_or_path: str, kind: str, name: str) -> str:
+    docs = _docs(text_or_path)
+    for d in docs:
+        if re.search(rf"^kind: {kind}$", d, re.M) and re.search(rf"^  name: {re.escape(name)}$", d, re.M):
+            return d
+    raise AssertionError(f"no {kind} {name}")
+
+
+def _line(text: str, prefix: str) -> str:
+    return next(line.strip() for line in text.splitlines() if line.strip().startswith(prefix))
+
+
+MANIFEST = "kubernetes/aws-assist-ui.yaml"
+
+
+def test_aws_assist_ui_namespace_and_service_account():
+    assert _doc(MANIFEST, "Namespace", "aws-assist")
+    sa = _doc(MANIFEST, "ServiceAccount", "aws-assist-ui")
+    assert "namespace: aws-assist" in sa
+
+
+def test_aws_assist_ui_deployment_env_and_command():
+    d = _doc(MANIFEST, "Deployment", "aws-assist-ui")
+    for part in ("namespace: aws-assist", "replicas: 1", "app: aws-assist-ui", 'checksum/config: "__CHECKSUM__"',
+                 "serviceAccountName: aws-assist-ui", 'command: ["python", "-B", "/app/app.py"]', "- containerPort: 8080",
+                 "mountPath: /app", "readOnly: true", "name: aws-assist-ui-app"):
+        assert part in d, part
+    assert re.search(r"- name: ASSIST_UI_TOKEN\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: aws-assist-ui\n\s+key: token\n", d)
+    assert re.search(r"- name: REGIONS\n\s+value: \"__REGIONS__\"\n", d)
+    for probe in ("readinessProbe", "livenessProbe"):
+        assert re.search(probe + r":\n\s+httpGet:\n\s+path: /healthz\n\s+port: 8080\n", d), probe
+
+
+def test_aws_assist_ui_deployment_security_context():
+    d = _doc(MANIFEST, "Deployment", "aws-assist-ui")
+    for part in ("runAsNonRoot: true", "runAsUser: 65534", "readOnlyRootFilesystem: true",
+                 "allowPrivilegeEscalation: false", 'drop: ["ALL"]'):
+        assert part in d, part
+
+
+def test_aws_assist_ui_has_no_kubernetes_rbac():
+    text = _read(MANIFEST)
+    for kind in ("Role", "ClusterRole", "RoleBinding", "ClusterRoleBinding"):
+        assert not re.search(rf"^kind: {kind}$", text, re.M), kind
+    assert "automountServiceAccountToken" not in text  # Pod Identity needs the service account's projected token
+
+
+def test_aws_assist_ui_clusterip_service():
+    s = _doc(MANIFEST, "Service", "aws-assist-ui")
+    for part in ("type: ClusterIP", "app: aws-assist-ui", "port: 80", "targetPort: 8080", "namespace: aws-assist"):
+        assert part in s, part
+
+
+def test_aws_assist_ui_public_service():
+    public = _doc("kubernetes/aws-assist-ui-public.yaml", "Service", "aws-assist-ui-public")
+    pod_inspector = _doc("kubernetes/pod-inspector-public.yaml", "Service", "pod-inspector-public")
+    annotations = lambda d: re.search(r"annotations:\n((?:    .+\n)+)", d).group(1)  # noqa: E731
+    assert annotations(public) == annotations(pod_inspector)
+    for part in ("namespace: aws-assist", "type: LoadBalancer", "app: aws-assist-ui", "port: 80", "targetPort: 8080"):
+        assert part in public, part
+
+
+def test_aws_assist_ui_uses_pod_inspector_image():
+    assert _line(_read(MANIFEST), "image:") == _line(_read("kubernetes/pod-inspector.yaml"), "image:")
