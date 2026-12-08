@@ -45,7 +45,7 @@ function Show-CostBy($groupKey, $from, $to, $title, $usageOnly) {
 }
 
 Show-CostBy "SERVICE"    $start $end  "[1] Daily usage by service (before credits)" $true
-Show-CostBy "USAGE_TYPE" $y     $today "[2] Yesterday usage by usage type (before credits)" $true
+Show-CostBy "USAGE_TYPE" $y     $end  "[2] Yesterday and today so far by usage type (before credits)" $true
 Show-CostBy "RECORD_TYPE" $start $end "[3] Usage, credits and refunds" $false
 
 Write-Host ""
