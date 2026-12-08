@@ -18,6 +18,9 @@ ELBV2 = "2015-12-01"
 ELB_CLASSIC = "2012-06-01"
 STS = "2011-06-15"
 CE_TARGET = "AWSInsightsIndexService.GetCostAndUsage"
+# Usage before credits: on an account with credits (the AWS Free plan), each service's usage is cancelled by an
+# equal negative Credit record, so the unfiltered cost is about $0. credit_summary shows what the credits covered.
+USAGE_ONLY = {"Not": {"Dimensions": {"Key": "RECORD_TYPE", "Values": ["Credit", "Refund"]}}}
 
 
 @dataclass
@@ -174,9 +177,11 @@ def _iso(value) -> str:
     return value.isoformat() if hasattr(value, "isoformat") else str(value)
 
 
-def cost_rows(client, group_by, start, end) -> list:
+def cost_rows(client, group_by, start, end, filter=None) -> list:
     body = {"TimePeriod": {"Start": _iso(start), "End": _iso(end)}, "Granularity": "DAILY",
             "Metrics": ["UnblendedCost"], "GroupBy": [{"Type": "DIMENSION", "Key": group_by}]}
+    if filter is not None:
+        body["Filter"] = filter
     rows = []
     while True:
         answer = client.json("ce", "us-east-1", CE_TARGET, body)
@@ -191,10 +196,20 @@ def cost_rows(client, group_by, start, end) -> list:
         body = {**body, "NextPageToken": token}
 
 
-def _costs(client, group_by, start: date, end: date) -> dict:
+def credit_summary(client, start, end) -> dict:
+    """Usage (every record type but Credit and Refund), credits, refunds, and net (what is paid) for the window."""
+    totals = {"usage": 0.0, "credits": 0.0, "refunds": 0.0, "net": 0.0}
+    for row in cost_rows(client, "RECORD_TYPE", start, end):
+        amount = float(row["amount"])
+        totals[{"Credit": "credits", "Refund": "refunds"}.get(row["key"], "usage")] += amount
+        totals["net"] += amount
+    return {key: round(value, 4) for key, value in totals.items()}
+
+
+def _costs(client, group_by, start: date, end: date, filter=None) -> dict:
     section = {"start": start.isoformat(), "end": end.isoformat(), "rows": [], "error": None}
     try:
-        section["rows"] = cost_rows(client, group_by, start, end)
+        section["rows"] = cost_rows(client, group_by, start, end, filter)
     except Exception as exc:  # noqa: BLE001 - one failing section never stops the report
         section["error"] = str(exc)
     return section
@@ -219,11 +234,21 @@ def run_audit(client, regions, today) -> dict:
                 entry["error"] = str(exc)
             checks.append(entry)
         inventory.append({"region": region, "checks": checks})
+    service_start, service_end = today - timedelta(days=8), today + timedelta(days=1)
+    service = _costs(client, "SERVICE", service_start, service_end, USAGE_ONLY)
+    usage = _costs(client, "USAGE_TYPE", today - timedelta(days=1), today, USAGE_ONLY)
+    summary = {"start": service["start"], "end": service["end"], "usage": 0.0, "credits": 0.0, "refunds": 0.0,
+               "net": 0.0, "error": None}
+    try:
+        summary.update(credit_summary(client, service_start, service_end))
+    except Exception as exc:  # noqa: BLE001
+        summary["error"] = str(exc)
     return {
         "generated": datetime.now(timezone.utc).isoformat(),
         "regions": list(regions),
         "identity": identity,
-        "cost_by_service": _costs(client, "SERVICE", today - timedelta(days=8), today + timedelta(days=1)),
-        "cost_by_usage_type": _costs(client, "USAGE_TYPE", today - timedelta(days=1), today),
+        "cost_by_service": service,
+        "cost_by_usage_type": usage,
+        "credit_summary": summary,
         "inventory": inventory,
     }
