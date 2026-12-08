@@ -87,6 +87,9 @@ def ec2_running(client, region):
     items = []
     for root in _ec2_pages(client, region, "DescribeInstances", {"instance-state-name": ["running"]}):
         for instance in _path(root, "reservationSet", "item", "instancesSet", "item"):
+            state = _child(instance, "instanceState")
+            if state is None or _value(state, "name") != "running":
+                continue
             name = next((_value(tag, "value") for tag in _path(instance, "tagSet", "item") if _value(tag, "key") == "Name"), "")
             items.append({"id": _value(instance, "instanceId"), "type": _value(instance, "instanceType"),
                           "name": name, "launched": _value(instance, "launchTime")})
@@ -116,6 +119,8 @@ def ebs_available(client, region):
     items = []
     for root in _ec2_pages(client, region, "DescribeVolumes", {"status": ["available"]}):
         for volume in _path(root, "volumeSet", "item"):
+            if _value(volume, "status") != "available":
+                continue
             items.append({"id": _value(volume, "volumeId"), "size_gib": _value(volume, "size"),
                           "type": _value(volume, "volumeType"), "created": _value(volume, "createTime")})
     return items
@@ -134,6 +139,8 @@ def nat_gateways(client, region):
     items = []
     for root in _ec2_pages(client, region, "DescribeNatGateways", {"state": ["available", "pending"]}):
         for gateway in _path(root, "natGatewaySet", "item"):
+            if _value(gateway, "state") not in ("available", "pending"):
+                continue
             items.append({"id": _value(gateway, "natGatewayId"), "state": _value(gateway, "state"),
                           "vpc": _value(gateway, "vpcId")})
     return items

@@ -274,6 +274,7 @@ CLASSIC = ("<DescribeLoadBalancersResponse><DescribeLoadBalancersResult><LoadBal
 def _volumes_page(volumes, token=""):
     items = "".join(f"<item><volumeId>{v}</volumeId><size>8</size><volumeType>gp3</volumeType>"
                     f"<createTime>2026-12-02T00:00:00.000Z</createTime><status>available</status></item>" for v in volumes)
+    items += "<item><volumeId>vol-in-use</volumeId><size>8</size><volumeType>gp3</volumeType><status>in-use</status></item>"
     next_token = f"<nextToken>{token}</nextToken>" if token else ""
     return f"<DescribeVolumesResponse{NS}><volumeSet>{items}</volumeSet>{next_token}</DescribeVolumesResponse>"
 
@@ -285,6 +286,7 @@ ADDRESSES = (f"<DescribeAddressesResponse{NS}><addressesSet>"
 NATS = (f"<DescribeNatGatewaysResponse{NS}><natGatewaySet>"
         "<item><natGatewayId>nat-1</natGatewayId><state>available</state><vpcId>vpc-1</vpcId></item>"
         "<item><natGatewayId>nat-2</natGatewayId><state>pending</state><vpcId>vpc-1</vpcId></item>"
+        "<item><natGatewayId>nat-gone</natGatewayId><state>deleted</state><vpcId>vpc-1</vpcId></item>"
         "</natGatewaySet></DescribeNatGatewaysResponse>")
 IDENTITY = ("<GetCallerIdentityResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\"><GetCallerIdentityResult>"
             "<Arn>arn:aws:sts::123456789012:assumed-role/flixtube-pod-inspector-role/eks-x</Arn>"
@@ -304,7 +306,8 @@ class _Account:
     """A whole fake account: answers every call the audit makes; tests change pieces of it."""
 
     def __init__(self):
-        self.instances = [[_instance("i-1", "web"), _instance("i-2")], [_instance("i-3", "worker")]]
+        self.instances = [[_instance("i-1", "web"), _instance("i-2"), _instance("i-stopped", "old", "stopped")],
+                          [_instance("i-3", "worker")]]
         self.lbs = [[_lb("k8s-llm-litellmu")], [_lb("k8s-podinsp-public")]]
         self.volumes = [["vol-1"], ["vol-2"]]
         self.clusters = [{"clusters": ["flixtube"], "nextToken": "page/2"}, {"clusters": ["other"]}]
@@ -467,3 +470,15 @@ def test_run_audit_does_not_return_credentials(fake, account):
     client = _client(fake, AWS_SESSION_TOKEN="SESSION-TOKEN-SENTINEL")
     report = json.dumps(audit.run_audit(client, ["eu-west-1"], date(2026, 12, 8)))
     assert "SECRET-KEY-SENTINEL" not in report and "SESSION-TOKEN-SENTINEL" not in report
+
+
+def test_script_copy_is_the_owners_script_after_two_comment_lines():
+    lines = (ROOT / "scripts" / "aws-cost-audit.ps1").read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("# ") and lines[1].startswith("# ") and "pod-inspector/audit.py" in lines[0]
+    assert lines[2] == "# aws-cost-audit.ps1 - final: JSON output + compact parsing, no wide tables, no pager"
+    body = "\n".join(lines[2:])
+    for command in ("aws sts get-caller-identity", "aws ce get-cost-and-usage", "--group-by \"Type=DIMENSION,Key=$groupKey\"",
+                    'foreach ($r in @("eu-west-1","ap-east-1"))', "aws ec2 describe-instances", "aws elbv2 describe-load-balancers",
+                    "aws elb describe-load-balancers", "aws ec2 describe-volumes", "aws ec2 describe-addresses",
+                    "aws ec2 describe-nat-gateways", "aws eks list-clusters"):
+        assert command in body, command

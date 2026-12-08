@@ -362,7 +362,7 @@ function renderInventory(inventory) {
     container.appendChild(heading);
     for (const check of region.checks) {
       const details = $("audit-check-template").content.firstElementChild.cloneNode(true);
-      details.querySelector("summary").textContent = check.title + " (" + (check.error ? "error" : check.count) + ")";
+      details.querySelector("summary").textContent = check.title + " (" + check.count + ")" + (check.error ? " — error" : "");
       details.classList.toggle("has-items", check.count > 0 || Boolean(check.error));
       const body = details.querySelector(".audit-check-body");
       if (check.error) {
