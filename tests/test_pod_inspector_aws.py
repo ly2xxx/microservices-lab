@@ -573,3 +573,12 @@ def test_run_audit_summary_error_is_local(fake, account):
                                         "refunds": 0.0, "net": 0.0, "error": "denied"}
     for section in ("cost_by_service", "cost_by_usage_type"):
         assert report[section]["error"] is None and report[section]["rows"], section
+
+
+def test_an_error_without_a_message_still_reads_as_an_error(fake, account):
+    class Silent(_CeClient):
+        def json(self, service, region, target, body):
+            raise RuntimeError()
+    report = audit.run_audit(Silent([], other=_client(fake)), ["eu-west-1"], date(2026, 12, 8))
+    assert report["credit_summary"]["error"] == "RuntimeError"
+    assert report["cost_by_service"]["error"] == "RuntimeError"

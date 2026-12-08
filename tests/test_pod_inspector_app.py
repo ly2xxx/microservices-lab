@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import socket
@@ -633,6 +634,8 @@ def _js_function(html: str, name: str) -> str:
 
 def _node(script: str):
     if shutil.which("node") is None:
+        if os.environ.get("CI"):  # the pipeline must run these, not skip them
+            pytest.fail("node is required to test the page's JavaScript")
         pytest.skip("node is not installed")
     out = subprocess.run(["node", "-e", script], capture_output=True, text=True, check=True, timeout=30)
     return json.loads(out.stdout)
