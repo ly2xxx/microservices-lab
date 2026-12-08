@@ -41,6 +41,12 @@ Read from the code on 2026-12-04. Use these exactly.
   dependencies in `requirements.txt`; `.streamlit/config.toml` (theme, `headless = true`,
   `enableCORS = false`, `enableXsrfProtection = true`) must stay in the image. Streamlit's
   health endpoint `/_stcore/health` answers `ok`.
+  The Deployment overrides XSRF protection with `STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false`
+  because `st.file_uploader` PUTs to `/_stcore/upload_file`, whose route answers 403 "XSRF token
+  missing or invalid" when the browser's token does not match the `_streamlit_xsrf` cookie. The
+  cookie is only issued by `/_stcore/health`, and through the internet-facing NLB the upload
+  arrived without a valid token, so every scorecard photo failed before gco's code ran and the
+  app logs stayed empty. Environment variables win over `config.toml`, so local runs keep XSRF.
 - gco `data.py`: at import it creates `ROOT/data` and `ROOT/backup` (`mkdir`), so the app
   folder must be writable. Without GitHub secrets `_gh_headers()` returns None and the sync
   status is `disabled`; state starts from the newest `backup/gco_backup_*.json` (in the

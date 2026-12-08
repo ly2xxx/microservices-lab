@@ -154,6 +154,16 @@ def test_rendered_manifest_readiness_and_liveness_probes():
     assert "readinessProbe:" in doc and "livenessProbe:" in doc and doc.count("path: /_stcore/health") == 2
 
 
+def test_rendered_manifest_disables_xsrf_so_the_scorecard_upload_is_not_403():
+    # st.file_uploader PUTs to /_stcore/upload_file, and that route answers 403 "XSRF token missing or
+    # invalid" when the browser's token does not match the _streamlit_xsrf cookie. Behind the NLB the
+    # upload never carried a valid token, so every scorecard photo failed before gco's code ran and the
+    # app logs stayed empty. The env var overrides the image's enableXsrfProtection = true.
+    doc = document("Deployment")
+    assert "name: STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION" in doc
+    assert 'value: "false"' in doc
+
+
 def test_rendered_manifest_secret_and_empty_dir_mounts():
     doc = document("Deployment")
     for part in ("secretName: gco-secrets", "mountPath: /app/.streamlit/secrets.toml", "subPath: secrets.toml",

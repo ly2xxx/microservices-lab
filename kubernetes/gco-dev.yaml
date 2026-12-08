@@ -62,6 +62,17 @@ spec:
           securityContext:
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
+          env:
+            # st.file_uploader PUTs to /_stcore/upload_file, and that route rejects the request with
+            # 403 "XSRF token missing or invalid" unless the browser sends an X-Xsrftoken header that
+            # matches the _streamlit_xsrf cookie. The cookie is only issued by /_stcore/health, and
+            # through this internet-facing NLB the upload arrives without a valid token, so every
+            # scorecard photo failed with 403 before any gco code ran (gco logs stayed empty).
+            # Streamlit's guidance behind a proxy is to disable CORS and XSRF protection; the image
+            # keeps enableXsrfProtection = true for local use and this overrides it here only,
+            # because environment variables take precedence over .streamlit/config.toml.
+            - name: STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION
+              value: "false"
           ports:
             - name: http
               containerPort: 8501
