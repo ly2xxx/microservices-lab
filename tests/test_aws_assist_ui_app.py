@@ -328,3 +328,12 @@ def test_root_serves_the_real_page(server):
     url, _ = server(_settings(), page=INDEX.read_text(encoding="utf-8"))
     status, headers, body = _get(url + "/")
     assert status == 200 and body.decode("utf-8") == INDEX.read_text(encoding="utf-8")
+
+
+def test_readme_documents_purpose_run_settings_routes_iam_and_next():
+    text = (ROOT / "aws-assist-ui" / "README.md").read_text(encoding="utf-8")
+    for part in ("read-only", "python3 aws-assist-ui/app.py", "http://127.0.0.1:8080/", "PORT", "ASSIST_UI_TOKEN", "REGIONS",
+                 "/healthz", "/api/graph", "DescribeAddresses", "DescribeNetworkInterfaces", "DescribeInstances",
+                 "DescribeVolumes", "DescribeNatGateways", "DescribeLoadBalancers", "DescribeTags",
+                 "DescribeTargetGroups", "DescribeTargetHealth", "ListClusters", "aws-assist-mcp"):
+        assert part in text, part
