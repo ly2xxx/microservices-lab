@@ -493,6 +493,23 @@ def test_script_copy_is_the_owners_script_after_two_comment_lines():
                     "aws elb describe-load-balancers", "aws ec2 describe-volumes", "aws ec2 describe-addresses",
                     "aws ec2 describe-nat-gateways", "aws eks list-clusters"):
         assert command in body, command
+    raw = (ROOT / "scripts" / "aws-cost-audit.ps1").read_bytes()
+    assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")  # CRLF only, as the owner's file
+    text = raw.decode("utf-8")
+    assert '{"Not":{"Dimensions":{"Key":"RECORD_TYPE","Values":["Credit","Refund"]}}}' in text
+    assert "$env:TEMP\\ce-filter.json" in text and "Out-File -FilePath $filterFile -Encoding ascii" in text
+    assert '--filter "file://$filterFile"' in text
+
+
+def test_script_has_usage_only_filter_and_summary_commands():
+    text = (ROOT / "scripts" / "aws-cost-audit.ps1").read_text(encoding="utf-8")
+    for call in ('Show-CostBy "SERVICE"    $start $end  "[1] Daily usage by service (before credits)" $true',
+                 'Show-CostBy "USAGE_TYPE" $y     $today "[2] Yesterday usage by usage type (before credits)" $true',
+                 'Show-CostBy "RECORD_TYPE" $start $end "[3] Usage, credits and refunds" $false',
+                 "function Show-CostBy($groupKey, $from, $to, $title, $usageOnly)"):
+        assert call in text, call
+    # The script's filter is the app's.
+    assert json.dumps(audit.USAGE_ONLY, separators=(",", ":")) in text
 
 
 # ---------------------------------------------------------------- usage before credits
