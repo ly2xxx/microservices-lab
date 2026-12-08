@@ -472,19 +472,19 @@ jobs:
       # The admin UI's NLB, if deleting the llm namespace did not remove it.
       - name: Sweep orphaned LiteLLM UI load balancer
         if: always()
-        run: bash scripts/sweep-litellm-ui-lb.sh
+        run: bash platform/sweep-service-nlb.sh
 
       - name: Sweep orphaned pod inspector load balancer
         if: always()
         env:
           SERVICE_NAME: pod-inspector/pod-inspector-public
-        run: bash scripts/sweep-litellm-ui-lb.sh
+        run: bash platform/sweep-service-nlb.sh
 
       - name: Sweep orphaned AWS assist UI load balancer
         if: always()
         env:
           SERVICE_NAME: aws-assist/aws-assist-ui-public
-        run: bash scripts/sweep-litellm-ui-lb.sh
+        run: bash platform/sweep-service-nlb.sh
 
       - name: Delete node groups (EKS refuses to delete a cluster that has them)
         run: bash ./platform/delete-nodegroups.sh
@@ -505,7 +505,7 @@ jobs:
       # A normal (non-always) step: if it cannot clean the role, destroy is skipped rather than
       # leaving the policy half-deleted. Idempotent — a missing role is success.
       - name: Delete legacy AWS Load Balancer Controller IAM
-        run: bash ./scripts/sweep-legacy-lbc-iam.sh
+        run: bash ./platform/sweep-legacy-lbc-iam.sh
 
       - name: Terraform destroy
         working-directory: terraform
@@ -514,7 +514,7 @@ jobs:
       # Volumes a failed or interrupted destroy left behind keep billing; they carry the cluster tag.
       - name: Sweep orphaned EBS volumes
         if: always()
-        run: bash ./scripts/sweep-ebs-volumes.sh
+        run: bash ./platform/sweep-ebs-volumes.sh
 
       - name: Diagnostics
         if: failure() || cancelled()

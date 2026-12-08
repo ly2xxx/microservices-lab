@@ -148,7 +148,7 @@ def test_litellm_down_ignores_pvs_for_other_namespaces(tmp_path):
 def _sweep(tmp_path: Path, volumes: list[dict]):
     payload = tmp_path / "volumes.json"
     payload.write_text(json.dumps({"Volumes": volumes}))
-    return _run_script(tmp_path, "scripts/sweep-ebs-volumes.sh", {"aws": FAKE_AWS},
+    return _run_script(tmp_path, "platform/sweep-ebs-volumes.sh", {"aws": FAKE_AWS},
                        {"EKS_CLUSTER_NAME": "test-cluster", "FAKE_AWS_JSON": str(payload)})
 
 
@@ -192,12 +192,12 @@ def test_sweep_ebs_volumes_ignores_untagged_or_non_available_volumes(tmp_path):
 
 
 def test_sweep_ebs_volumes_requires_cluster_name(tmp_path):
-    result, record = _run_script(tmp_path, "scripts/sweep-ebs-volumes.sh", {"aws": FAKE_AWS}, {"EKS_CLUSTER_NAME": ""})
+    result, record = _run_script(tmp_path, "platform/sweep-ebs-volumes.sh", {"aws": FAKE_AWS}, {"EKS_CLUSTER_NAME": ""})
     assert result.returncode == 2 and "set EKS_CLUSTER_NAME" in result.stderr
     assert _recorded_calls(record) == []
 
 
-@pytest.mark.parametrize("script", ["litellm/deploy/down.sh", "scripts/sweep-ebs-volumes.sh"])
+@pytest.mark.parametrize("script", ["litellm/deploy/down.sh", "platform/sweep-ebs-volumes.sh"])
 def test_cleanup_scripts_pass_bash_syntax_check(script):
     result = subprocess.run(["bash", "-n", str(REPO_ROOT / script)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -248,4 +248,4 @@ def test_destroy_job_sweeps_ebs_volumes_after_terraform_destroy_before_diagnosti
     assert names.index("Sweep orphaned EBS volumes") < names.index("Diagnostics")
     assert names[-1] == "Diagnostics"
     step = _step_block(block, "Sweep orphaned EBS volumes")
-    assert "if: always()" in step and "scripts/sweep-ebs-volumes.sh" in step
+    assert "if: always()" in step and "platform/sweep-ebs-volumes.sh" in step

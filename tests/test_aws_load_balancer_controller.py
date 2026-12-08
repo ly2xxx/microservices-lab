@@ -179,12 +179,12 @@ def _run_sweep(tmp_path: Path, env_overrides: dict[str, str]) -> subprocess.Comp
     env = {k: v for k, v in os.environ.items()
            if k not in ("FAKE_ROLE_EXISTS", "FAKE_INLINE_POLICIES")}
     env.update(env_overrides, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", AWS_CALLS=str(aws_calls))
-    return subprocess.run(["bash", "scripts/sweep-legacy-lbc-iam.sh"], cwd=REPO_ROOT, env=env,
+    return subprocess.run(["bash", "platform/sweep-legacy-lbc-iam.sh"], cwd=REPO_ROOT, env=env,
                           text=True, capture_output=True)
 
 
 def test_sweep_script_passes_bash_syntax_check():
-    assert subprocess.run(["bash", "-n", "scripts/sweep-legacy-lbc-iam.sh"], cwd=REPO_ROOT).returncode == 0
+    assert subprocess.run(["bash", "-n", "platform/sweep-legacy-lbc-iam.sh"], cwd=REPO_ROOT).returncode == 0
 
 
 def test_sweep_script_is_noop_when_legacy_role_absent(tmp_path):
@@ -240,6 +240,6 @@ def test_destroy_job_sweeps_legacy_iam_immediately_before_terraform_destroy():
     names = list(steps)
     assert names.index("Delete legacy AWS Load Balancer Controller IAM") + 1 == names.index("Terraform destroy")
     block = steps["Delete legacy AWS Load Balancer Controller IAM"]
-    assert "run: bash ./scripts/sweep-legacy-lbc-iam.sh" in block
+    assert "run: bash ./platform/sweep-legacy-lbc-iam.sh" in block
     # A gate, not best-effort: no `if: always()` — if the role can't be removed, destroy is skipped.
     assert "if:" not in block

@@ -22,8 +22,8 @@ that Terraform for you; `destroy` tears it down again.
 ## Layout
 
 ```
-microservices-lab/
-├── .github/workflows/deploy.yaml   # GitHub Actions pipeline (setup/deploy/destroy)
+microservices-lab/                  # one folder per component; scripts run from this root
+├── .github/workflows/              # deploy.yaml (setup/deploy/destroy), gco-dev.yaml, gco-dev-sweep.yaml, sdlc
 ├── terraform/                      # vendored copy of chapter-7/example-3/aws
 │   ├── backend.tf                  # partial S3 backend (state shared by all jobs)
 │   ├── backend.hcl                 # bucket/key/region for that backend
@@ -35,17 +35,25 @@ microservices-lab/
 │   ├── up.sh                       # envsubst + kubectl apply, waits for rollout
 │   ├── seed-db.sh                  # imports db-fixture/videos.json into Mongo
 │   └── down.sh                     # tears down the app
+├── video-streaming/                # app source (copied from chapter-4)
+├── s3-storage/                     # app source (copied from chapter-4/azure-storage)
+├── db-fixture/
+│   └── videos.json                 # Mongo fixture imported by flixtube/deploy/seed-db.sh
+├── litellm/deploy/                 # LiteLLM gateway: litellm*.yaml, up.sh, down.sh
+├── gco-dev/deploy/                 # gco dev instances: gco-dev.yaml, up/down/namespace/db/smoke/sweep.sh
+├── pod-inspector/                  # pod inspector app; deploy/ holds its manifests, up.sh, down.sh
+├── aws-assist-ui/                  # AWS assist UI app; deploy/ holds its manifests, up.sh, down.sh
 ├── platform/                       # cluster-wide pieces every component relies on
 │   ├── verify-cluster.sh           # fails unless cluster + ECR repos exist
 │   ├── wait-for-endpoint.sh        # waits for a Service's load balancer address
 │   ├── cluster-autoscaler.yaml     # + cluster-autoscaler-up.sh
 │   ├── aws-load-balancer-controller-up.sh
 │   ├── preflight-node-type.sh, reconcile-nodegroups.sh, delete-nodegroups.sh, eks-diagnostics.sh
-│   └── storage-class.yaml          # gp3 StorageClass (applied by litellm/deploy/up.sh)
-├── video-streaming/                # app source (copied from chapter-4)
-├── s3-storage/                     # app source (copied from chapter-4/azure-storage)
-└── db-fixture/
-    └── videos.json                 # Mongo fixture imported by flixtube/deploy/seed-db.sh
+│   ├── storage-class.yaml          # gp3 StorageClass (applied by litellm/deploy/up.sh)
+│   └── sweep-ebs-volumes.sh, sweep-legacy-lbc-iam.sh, sweep-service-nlb.sh   # destroy-time clean-up
+├── tools/aws-cost-audit.ps1        # the cost audit as a PowerShell script, for your own machine
+├── e2e/                            # Playwright checks run after a deploy
+└── tests/                          # pytest, offline
 ```
 
 ## S3 outage demo
