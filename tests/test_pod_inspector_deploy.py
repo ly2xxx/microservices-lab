@@ -400,7 +400,7 @@ def _setup_fake_aws(tmp_path, tags_by_arn):
 
 
 def _sweep(env):
-    return subprocess.run(["bash", "scripts/sweep-litellm-ui-lb.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+    return subprocess.run(["bash", "platform/sweep-service-nlb.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
                           timeout=60)
 
 
@@ -484,7 +484,7 @@ def test_sweep_step_is_immediately_after_litellm_sweep_and_always_runs():
     name = "Sweep orphaned pod inspector load balancer"
     assert names.index(name) == names.index("Sweep orphaned LiteLLM UI load balancer") + 1
     step = _step_block(block, name)
-    for part in ("if: always()", "SERVICE_NAME: pod-inspector/pod-inspector-public", "run: bash scripts/sweep-litellm-ui-lb.sh"):
+    for part in ("if: always()", "SERVICE_NAME: pod-inspector/pod-inspector-public", "run: bash platform/sweep-service-nlb.sh"):
         assert part in step, part
 
 
