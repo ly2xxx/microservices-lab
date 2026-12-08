@@ -72,7 +72,7 @@ def deletes(calls: list[str]) -> list[str]:
     return [c for c in calls if "delete-nodegroup" in c or "wait nodegroup-deleted" in c]
 
 
-RECONCILE = "scripts/reconcile-nodegroups.sh"
+RECONCILE = "platform/reconcile-nodegroups.sh"
 
 
 def test_reconcile_requires_aws_region(tmp_path):
@@ -132,7 +132,7 @@ def test_reconcile_fails_when_the_delete_request_fails_otherwise(tmp_path):
     assert not any("wait nodegroup-deleted" in c for c in calls)
 
 
-@pytest.mark.parametrize("script", ["scripts/reconcile-nodegroups.sh", "scripts/delete-nodegroups.sh"])
+@pytest.mark.parametrize("script", ["platform/reconcile-nodegroups.sh", "platform/delete-nodegroups.sh"])
 def test_cluster_lookup_error_other_than_not_found_fails(tmp_path, script):
     error = "AccessDeniedException: no eks:DescribeCluster"
     proc, calls = run_script(tmp_path, script, {**BASE_ENV, "FAKE_CLUSTER_ERROR": error})
@@ -151,7 +151,7 @@ def test_reconcile_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", RECONCILE], cwd=REPO_ROOT, check=True)
 
 
-DELETE = "scripts/delete-nodegroups.sh"
+DELETE = "platform/delete-nodegroups.sh"
 
 
 def test_delete_nodegroups_requires_aws_region(tmp_path):
@@ -207,7 +207,7 @@ def test_delete_nodegroups_script_passes_bash_syntax_check():
     subprocess.run(["bash", "-n", DELETE], cwd=REPO_ROOT, check=True)
 
 
-DIAGNOSTICS = "scripts/eks-diagnostics.sh"
+DIAGNOSTICS = "platform/eks-diagnostics.sh"
 ACTIVE_CLUSTER = {**BASE_ENV, "FAKE_CLUSTER_EXISTS": "1", "FAKE_CLUSTER_STATUS": "ACTIVE", "FAKE_NODEGROUPS": "default"}
 
 
@@ -306,7 +306,7 @@ def test_plan_reconcile_step_runs_before_terraform_plan():
         < names.index("Terraform plan")
     step = step_block(block, "Reconcile node groups outside state")
     for part in ("terraform show -json | grep -m1 '^{'", JQ_STATE_NODEGROUPS,
-                 "bash ../scripts/reconcile-nodegroups.sh"):
+                 "bash ../platform/reconcile-nodegroups.sh"):
         assert part in step
 
 
@@ -337,7 +337,7 @@ def test_setup_diagnostics_is_last_and_conditional():
     block = job_block(workflow_text(), "setup")
     assert step_names(block)[-1] == "Diagnostics"
     step = step_block(block, "Diagnostics")
-    for part in ("if: failure() || cancelled()", "bash ../scripts/eks-diagnostics.sh", "$GITHUB_STEP_SUMMARY"):
+    for part in ("if: failure() || cancelled()", "bash ../platform/eks-diagnostics.sh", "$GITHUB_STEP_SUMMARY"):
         assert part in step
 
 
@@ -346,14 +346,14 @@ def test_destroy_delete_nodegroups_step_is_immediately_before_set_up_terraform()
     names = step_names(block)
     index = names.index("Delete node groups (EKS refuses to delete a cluster that has them)")
     assert names[index + 1] == "Set up Terraform"
-    assert "bash ./scripts/delete-nodegroups.sh" in step_block(block, names[index])
+    assert "bash ./platform/delete-nodegroups.sh" in step_block(block, names[index])
 
 
 def test_destroy_diagnostics_is_last_and_conditional():
     block = job_block(workflow_text(), "destroy")
     assert step_names(block)[-1] == "Diagnostics"
     step = step_block(block, "Diagnostics")
-    for part in ("if: failure() || cancelled()", "bash ./scripts/eks-diagnostics.sh", "$GITHUB_STEP_SUMMARY"):
+    for part in ("if: failure() || cancelled()", "bash ./platform/eks-diagnostics.sh", "$GITHUB_STEP_SUMMARY"):
         assert part in step
 
 

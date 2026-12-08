@@ -125,7 +125,7 @@ def test_plan_job_commands_and_artifact():
         assert part in upload
     diagnostics = step_block(plan, "Diagnostics")
     assert "if: failure() || cancelled()" in diagnostics
-    assert 'bash ../scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"' in diagnostics
+    assert 'bash ../platform/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"' in diagnostics
 
 
 def test_plan_summary_contains_full_plan_and_replacements(tmp_path):

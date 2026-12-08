@@ -140,7 +140,7 @@ def test_aws_credentials_and_kubeconfig_steps():
 
 def test_preflight_uses_gco_ecr_repository():
     block = steps(workflow_text())["Preflight cluster and gco ECR repository"]
-    assert "run: ECR_REPOSITORIES=gco bash scripts/verify-cluster.sh" in block
+    assert "run: ECR_REPOSITORIES=gco bash platform/verify-cluster.sh" in block
 
 
 def test_down_runs_script_and_one_line_summary():
@@ -223,7 +223,7 @@ def test_wait_for_endpoint_before_smoke():
     text = workflow_text()
     wait, smoke = steps(text)["Wait for LoadBalancer endpoint"], steps(text)["Smoke test instance"]
     for part in ("SERVICE: gco", "NAMESPACE: ${{ env.NAMESPACE }}", 'TIMEOUT_SECONDS: "600"',
-                 "bash scripts/wait-for-endpoint.sh", "INSTANCE_URL=", '"$GITHUB_ENV"'):
+                 "bash platform/wait-for-endpoint.sh", "INSTANCE_URL=", '"$GITHUB_ENV"'):
         assert part in wait
     assert 'run: bash gco-dev/deploy/smoke.sh "$INSTANCE_URL"' in smoke
     assert text.index("name: Wait for LoadBalancer endpoint") < text.index("name: Smoke test instance")

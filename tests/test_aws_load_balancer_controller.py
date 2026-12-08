@@ -123,12 +123,12 @@ def _run_up(tmp_path: Path, env_overrides: dict[str, str]) -> subprocess.Complet
            if k not in ("AWS_REGION", "EKS_CLUSTER_NAME", "FAKE_VPC", "FAKE_ROLE_EXISTS", "FAKE_INLINE_POLICIES")}
     env.update(env_overrides, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
                HELM_CALLS=str(helm_calls), KUBECTL_CALLS=str(kubectl_calls), AWS_CALLS=str(aws_calls))
-    return subprocess.run(["bash", "scripts/aws-load-balancer-controller-up.sh"], cwd=REPO_ROOT, env=env,
+    return subprocess.run(["bash", "platform/aws-load-balancer-controller-up.sh"], cwd=REPO_ROOT, env=env,
                           text=True, capture_output=True)
 
 
 def test_up_script_passes_bash_syntax_check():
-    assert subprocess.run(["bash", "-n", "scripts/aws-load-balancer-controller-up.sh"],
+    assert subprocess.run(["bash", "-n", "platform/aws-load-balancer-controller-up.sh"],
                           cwd=REPO_ROOT).returncode == 0
 
 
@@ -230,7 +230,7 @@ def test_deploy_job_installs_controller_before_litellm():
     assert names.index("Install AWS Load Balancer Controller") == names.index("Deploy to EKS") + 1
     assert names.index("Deploy LiteLLM gateway") == names.index("Install AWS Load Balancer Controller") + 1
     block = steps["Install AWS Load Balancer Controller"]
-    assert "run: bash ./scripts/aws-load-balancer-controller-up.sh" in block
+    assert "run: bash ./platform/aws-load-balancer-controller-up.sh" in block
     assert "AWS_REGION: ${{ env.AWS_REGION }}" in block
     assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in block
 
