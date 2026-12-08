@@ -19,7 +19,7 @@ LITELLM_DOC = ROOT / "docs" / "litellm-console.md"
 SECTIONS = ["GitHub secrets", "GitHub variables", "Terraform variables", "Service environment", "gco dev instance settings"]
 HEADER = ["Name", "Required", "Default", "Used by", "What it does"]
 ALLOWED_USERS = {"infrastructure", "deploy", "video-streaming", "s3-storage", "db", "litellm", "gco-dev", "sdlc",
-                 "pod-inspector"}
+                 "pod-inspector", "aws-assist-ui"}
 SEPARATOR = re.compile(r":?-+:?")  # the tables use "| :-- |"
 
 

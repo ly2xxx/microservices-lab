@@ -22,7 +22,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 | :-- | :-- | :-- | :-- | :-- |
 | `AWS_ACCESS_KEY_ID` | yes | none | infrastructure, deploy, gco-dev | AWS access key for Terraform, EKS, ECR and the gco dev workflows. |
 | `AWS_SECRET_ACCESS_KEY` | yes | none | infrastructure, deploy, gco-dev | Secret for `AWS_ACCESS_KEY_ID`. |
-| `LITELLM_MASTER_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev, pod-inspector | The gateway's master key, also the console login (`admin` + this key) and the pod inspector's password (any user name). Without it the deploy skips the gateway and `gco dev` needs `llm: direct`. Use a long random value. |
+| `LITELLM_MASTER_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev, pod-inspector, aws-assist-ui | The gateway's master key, also the console login (`admin` + this key) and the pod inspector's password (any user name). Without it the deploy skips the gateway and `gco dev` needs `llm: direct`. Use a long random value. |
 | `LITELLM_OLLAMA_API_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev | ollama.com key the gateway uses upstream. `scripts/litellm-up.sh` exits without it. |
 | `GCO_DEV_ADMIN_TOKEN` | for gco dev instances | none | gco-dev | Admin token written to each instance's `secrets.toml` (open the instance with `?admin=<token>`). |
 | `GCO_OLLAMA_API_KEY` | no | none | gco-dev | ollama.com key for an instance started with `llm: direct`. |
@@ -41,7 +41,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 | `S3_BUCKET` | no | `tfstate-940104440342-ap-east-1` | deploy, s3-storage | May be a variable or a secret. Bucket s3-storage serves videos from. |
 | `S3_KEY_PREFIX` | no | `ai-agents-on-eks/` | deploy, s3-storage | May be a variable or a secret. Key prefix of the videos in the bucket. |
 | `FREE_TIER_ONLY` | no | `true` | infrastructure, deploy | Unless `false`, the setup job's preflight (`scripts/preflight-node-type.sh`) refuses a node instance type that isn't free-tier eligible (an AWS Free plan account can launch nothing else). |
-| `DEPLOY_PROFILE` | no | `dev` | deploy, litellm, gco-dev, pod-inspector | `dev` or `production`. Decides the LiteLLM console's default: dev opens it to the internet (with a warning), production fails closed. See README `## LiteLLM console`. Also the pod inspector's: dev (with `LITELLM_MASTER_KEY`) gets a public load balancer, production none (README `## Pod inspector`). |
+| `DEPLOY_PROFILE` | no | `dev` | deploy, litellm, gco-dev, pod-inspector, aws-assist-ui | `dev` or `production`. Decides the LiteLLM console's default: dev opens it to the internet (with a warning), production fails closed. See README `## LiteLLM console`. Also the pod inspector's: dev (with `LITELLM_MASTER_KEY`) gets a public load balancer, production none (README `## Pod inspector`). |
 | `LITELLM_UI_ALLOWED_CIDRS` | no | blank | deploy, litellm, gco-dev | Who reaches the LiteLLM console: blank (dev: open to `0.0.0.0/0`; production: removed), `off` (removed), or comma-separated CIDRs (restricted). |
 | `GCO_OLLAMA_MODEL` | no | none | gco-dev | Model for an instance started with `llm: direct`. |
 | `OLLAMA_MODEL` | no | the pipeline's default | sdlc | Model the SDLC pipeline uses. |
@@ -68,7 +68,7 @@ inspector's are set in `kubernetes/pod-inspector.yaml` (see `pod-inspector/READM
 
 | Name | Required | Default | Used by | What it does |
 | :-- | :-- | :-- | :-- | :-- |
-| `PORT` | yes | `80` (manifest) | video-streaming, s3-storage, pod-inspector | Port the service listens on (the pod inspector's default is `8080`). |
+| `PORT` | yes | `80` (manifest) | video-streaming, s3-storage, pod-inspector, aws-assist-ui | Port the service listens on (the pod inspector's default is `8080`). |
 | `AWS_REGION` | yes | from `S3_AWS_REGION` | s3-storage | May be a variable or a secret (through `S3_AWS_REGION`). Region of the video bucket. |
 | `S3_BUCKET` | yes | from `S3_BUCKET` | s3-storage | May be a variable or a secret. Bucket the videos are read from. |
 | `S3_KEY_PREFIX` | no | from `S3_KEY_PREFIX` | s3-storage | May be a variable or a secret. Key prefix of the videos. |
@@ -87,7 +87,9 @@ inspector's are set in `kubernetes/pod-inspector.yaml` (see `pod-inspector/READM
 | `K8S_TOKEN_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/token` | pod-inspector | Service-account token file for the Kubernetes API, read on every call; skipped when missing. |
 | `K8S_CA_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | pod-inspector | Service-account CA file for the Kubernetes API; the system CAs when missing. |
 | `AUDIT_REGIONS` | no | `eu-west-1` (the deploy passes `AWS_REGION`,`S3_AWS_REGION`) | pod-inspector | Comma-separated regions of the AWS cost audit's inventory. |
-| `AWS_ENDPOINT_URL` | no | none (real AWS) | pod-inspector | Replaces every AWS host of the cost audit; used by tests with a fake AWS server. In the cluster the audit's credentials come from EKS Pod Identity. |
+| `AWS_ENDPOINT_URL` | no | none (real AWS) | pod-inspector, aws-assist-ui | Replaces every AWS host of the cost audit; used by tests with a fake AWS server. In the cluster the audit's credentials come from EKS Pod Identity. |
+| `ASSIST_UI_TOKEN` | no | none (no login) | aws-assist-ui | Login password for the AWS assist UI (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `aws-assist-ui`. |
+| `REGIONS` | no | `eu-west-1` (the deploy passes `AWS_REGION`,`S3_AWS_REGION`) | aws-assist-ui | Comma-separated regions the AWS assist UI draws. |
 
 ## gco dev instance settings
 

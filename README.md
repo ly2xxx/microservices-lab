@@ -81,6 +81,24 @@ kubectl port-forward -n pod-inspector svc/pod-inspector 8080:80   # then open ht
 To run it on your machine instead, start `kubectl proxy`, then
 `K8S_API_URL=http://127.0.0.1:8001 python3 pod-inspector/app.py` and open `http://127.0.0.1:8080/`.
 
+## AWS assist UI
+
+The AWS assist UI is a read-only diagram of the cluster's AWS infrastructure, to open side by side with the pod
+inspector: the internet, public IPs, load balancers and the Kubernetes Services they serve, NAT gateways, nodes,
+their volumes and the EKS cluster. Every line is a link AWS records (a public IP's network interface, a load
+balancer's targets and their health, a volume attachment, a tag), never a guess from names; idle IPs, unattached
+volumes, load balancers with no targets, unhealthy targets and stopped instances are flagged. Click a box for its
+details and connections. It is the `aws-assist-ui/` module: see [aws-assist-ui/README.md](aws-assist-ui/README.md).
+An `aws-assist-mcp` module for admins comes next.
+
+Every **Deploy** run installs it in namespace `aws-assist` (`scripts/aws-assist-ui-up.sh`) and **Destroy** removes it
+(`scripts/aws-assist-ui-down.sh`). Its AWS access is its own read-only EKS Pod Identity role
+(`aws_iam_role.aws_assist_ui`); it never calls the Kubernetes API. Login and exposure are the pod inspector's: with
+`DEPLOY_PROFILE` `dev` (the default) and `LITELLM_MASTER_KEY` set, it gets an internet-facing NLB and the run prints
+`AWS assist UI: http://<host>/` (log in with any user name and `LITELLM_MASTER_KEY`), with a warning that it is public
+over plain HTTP; otherwise reach it with `kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80`. Its NLB
+costs about $0.40 a day plus its public IPs.
+
 ## Prerequisites
 
 See the [settings reference](docs/settings.md) for every secret, variable and setting the lab uses: which are
