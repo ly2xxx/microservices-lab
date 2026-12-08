@@ -223,3 +223,108 @@ def test_api_graph_collect_failure_is_502(server):
     url, _ = server(_settings(), collect=broken)
     status, _, body = _get(url + "/api/graph")
     assert status == 502 and json.loads(body) == {"error": "collection failed"}
+
+
+# ---------------------------------------------------------------- the page: layout and neighbours in Node
+
+import re  # noqa: E402
+import shutil  # noqa: E402
+import os  # noqa: E402
+import subprocess  # noqa: E402
+
+INDEX = ROOT / "aws-assist-ui" / "index.html"
+KINDS = ["internet", "eip", "load_balancer", "nat_gateway", "k8s_service", "instance", "volume", "eks_cluster"]
+
+
+def _node(extra: str):
+    if shutil.which("node") is None:
+        if os.environ.get("CI"):
+            pytest.fail("node is required to test the page's JavaScript")
+        pytest.skip("node is not installed")
+    script = re.search(r"<script>(.*?)</script>", INDEX.read_text(encoding="utf-8"), re.S).group(1)
+    result = subprocess.run(["node", "-e", script + "\n" + extra], cwd=ROOT, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def _graph(nodes, edges=()):
+    return {"region": "eu-west-1", "nodes": [{"id": i, "kind": k, "label": label, "detail": {}, "flags": []}
+                                             for i, k, label in nodes],
+            "edges": [{"from": a, "to": b, "label": label} for a, b, label in edges], "errors": []}
+
+
+def test_layout_places_each_kind_in_approved_columns():
+    graph = _graph([(f"n-{k}", k, k) for k in reversed(KINDS)])
+    out = _node(f"console.log(JSON.stringify(layout({json.dumps(graph)})))")
+    assert len(out["nodes"]) == 8
+    xs = {n["kind"]: n["x"] for n in out["nodes"]}
+    assert all(xs[a] < xs[b] for a, b in zip(KINDS, KINDS[1:]))
+
+
+def test_layout_sorts_by_label_and_does_not_overlap():
+    out = _node(f"console.log(JSON.stringify(layout({json.dumps(_graph([('i2', 'instance', 'b'), ('i1', 'instance', 'a')]))})))")
+    first, second = out["nodes"]
+    assert [first["label"], second["label"]] == ["a", "b"] and first["x"] == second["x"]
+    assert abs(second["y"] - first["y"]) >= out["nodeHeight"]
+
+
+def test_layout_edge_path_is_curve_with_source_and_target_endpoints_and_label():
+    graph = _graph([("lb", "load_balancer", "nlb"), ("i", "instance", "node")], [("lb", "i", "depends")])
+    out = _node(f"console.log(JSON.stringify(layout({json.dumps(graph)})))")
+    nodes = {n["id"]: n for n in out["nodes"]}
+    [edge] = out["edges"]
+    numbers = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", edge["d"])]
+    assert "C" in edge["d"] and edge["label"] == "depends"
+    assert numbers[:2] == [nodes["lb"]["x"], nodes["lb"]["y"]] and numbers[-2:] == [nodes["i"]["x"], nodes["i"]["y"]]
+
+
+def test_layout_empty_graph():
+    out = _node('console.log(JSON.stringify(layout({region: "eu-west-1", nodes: [], edges: [], errors: []})))')
+    assert out["nodes"] == [] and out["edges"] == [] and out["width"] == 0 and out["height"] == 0
+
+
+def test_layout_skips_edges_to_missing_nodes_and_keeps_unconnected_nodes():
+    graph = _graph([("a", "eip", "a"), ("b", "volume", "b")], [("a", "ghost", "")])
+    out = _node(f"console.log(JSON.stringify(layout({json.dumps(graph)})))")
+    assert len(out["nodes"]) == 2 and out["edges"] == []
+
+
+def test_neighbours_returns_connected_ids():
+    graph = _graph([("A", "eip", "A"), ("B", "eip", "B"), ("C", "eip", "C")], [("A", "B", ""), ("B", "C", ""), ("C", "A", "")])
+    assert sorted(_node(f"console.log(JSON.stringify(neighbours({json.dumps(graph)}, 'B')))")) == ["A", "C"]
+
+
+def test_graph_for_region_and_subtitle():
+    data = {"regions": ["eu-west-1", "ap-east-1"], "graphs": [{"region": "eu-west-1"}, {"region": "ap-east-1"}]}
+    out = _node(f"""const data = {json.dumps(data)};
+console.log(JSON.stringify([graphForRegion(data, "ap-east-1").region, graphForRegion(data, "us-east-1"),
+  subtitle({{kind: "load_balancer", detail: {{type: "network", scheme: "internet-facing"}}, flags: []}}),
+  subtitle({{kind: "eip", detail: {{}}, flags: ["idle"]}}),
+  subtitle({{kind: "volume", detail: {{size_gib: "10", type: "gp3"}}, flags: []}})]))""")
+    assert out == ["ap-east-1", None, "network · internet-facing", "idle", "10 GiB · gp3"]
+
+
+def test_index_html_has_required_controls_and_legend():
+    text = INDEX.read_text(encoding="utf-8")
+    for part in ('id="region"', 'id="refresh"', 'id="generated"', 'id="errors"', 'id="diagram"', 'id="detail"',
+                 'id="detail-body"', 'id="legend"', "overflow-x: auto", '<meta name="viewport"', "/api/graph?refresh=1",
+                 'addEventListener("click"'):
+        assert part in text, part
+
+
+def test_index_html_has_no_cdn_no_innerhtml_and_uses_textcontent():
+    text = INDEX.read_text(encoding="utf-8")
+    assert not re.search(r"<script[^>]+src=", text) and not re.search(r"<link[^>]+href=", text)
+    assert "innerHTML" not in text and "insertAdjacentHTML" not in text and "cdn." not in text
+    assert text.count("textContent") >= 5
+
+
+def test_index_html_warning_outline_and_flagged():
+    text = INDEX.read_text(encoding="utf-8")
+    assert "flagged" in text and "#b00020" in text
+
+
+def test_root_serves_the_real_page(server):
+    url, _ = server(_settings(), page=INDEX.read_text(encoding="utf-8"))
+    status, headers, body = _get(url + "/")
+    assert status == 200 and body.decode("utf-8") == INDEX.read_text(encoding="utf-8")
