@@ -331,6 +331,15 @@ jobs:
           AUDIT_REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
         run: bash ./scripts/pod-inspector-up.sh
 
+      # The AWS assist UI (aws-assist-ui/README.md): a read-only diagram of the AWS resources and their links,
+      # to open beside the pod inspector. Same login and exposure; AWS access through its own Pod Identity role.
+      - name: Deploy AWS assist UI
+        env:
+          AWS_ASSIST_UI_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
+          DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
+          REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
+        run: bash ./scripts/aws-assist-ui-up.sh
+
       - name: Seed database fixture (idempotent)
         run: bash ./scripts/seed-db.sh
 
@@ -415,6 +424,9 @@ jobs:
       - name: Delete pod inspector (releases its load balancer)
         run: bash ./scripts/pod-inspector-down.sh || echo "No pod inspector to delete."
 
+      - name: Delete AWS assist UI (releases its load balancer)
+        run: bash ./scripts/aws-assist-ui-down.sh || echo "No AWS assist UI to delete."
+
       - name: Sweep orphaned Kubernetes Classic ELBs
         if: always()
         run: |
@@ -466,6 +478,12 @@ jobs:
         if: always()
         env:
           SERVICE_NAME: pod-inspector/pod-inspector-public
+        run: bash scripts/sweep-litellm-ui-lb.sh
+
+      - name: Sweep orphaned AWS assist UI load balancer
+        if: always()
+        env:
+          SERVICE_NAME: aws-assist/aws-assist-ui-public
         run: bash scripts/sweep-litellm-ui-lb.sh
 
       - name: Delete node groups (EKS refuses to delete a cluster that has them)

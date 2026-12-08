@@ -300,3 +300,81 @@ def test_aws_assist_ui_down_deletes_namespace(tmp_path):
 def test_scripts_are_executable_and_parse(script):
     assert os.access(REPO_ROOT / script, os.X_OK)
     assert subprocess.run(["bash", "-n", script], cwd=REPO_ROOT, capture_output=True).returncode == 0
+
+
+# ---------------------------------------------------------------- the workflow and the docs
+
+def _job_block(text: str, job_id: str) -> str:
+    lines = text.splitlines(keepends=True)
+    start = lines.index(f"  {job_id}:\n")
+    end = next((i for i in range(start + 1, len(lines)) if re.match(r"^  [A-Za-z0-9_-]+:\s*$", lines[i])), len(lines))
+    return "".join(lines[start:end])
+
+
+def _step_names(job_block: str) -> list:
+    return re.findall(r"^      - name: (.+)$", job_block, re.M)
+
+
+def _step_block(job_block: str, name: str) -> str:
+    start = job_block.index(f"      - name: {name}\n")
+    following = job_block.find("      - name: ", start + 1)
+    return job_block[start:following if following != -1 else len(job_block)]
+
+
+def _line_with(text: str, prefix: str) -> str:
+    return next(line.strip() for line in text.splitlines() if line.strip().startswith(prefix))
+
+
+WORKFLOW = ".github/workflows/deploy.yaml"
+
+
+def test_workflow_deploy_step_position():
+    names = _step_names(_job_block(_read(WORKFLOW), "deploy"))
+    i = names.index("Deploy AWS assist UI")
+    assert names[i - 1] == "Deploy pod inspector" and names[i + 1] == "Seed database fixture (idempotent)"
+
+
+def test_workflow_deploy_step_env():
+    block = _job_block(_read(WORKFLOW), "deploy")
+    step = _step_block(block, "Deploy AWS assist UI")
+    for part in ("AWS_ASSIST_UI_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}", "REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}",
+                 "run: bash ./scripts/aws-assist-ui-up.sh"):
+        assert part in step, part
+    assert _line_with(step, "DEPLOY_PROFILE:") == _line_with(_step_block(block, "Deploy pod inspector"), "DEPLOY_PROFILE:")
+    assert "if:" not in step
+
+
+def test_workflow_destroy_delete_position():
+    block = _job_block(_read(WORKFLOW), "destroy")
+    names = _step_names(block)
+    name = "Delete AWS assist UI (releases its load balancer)"
+    assert names[names.index(name) - 1] == "Delete pod inspector (releases its load balancer)"
+    assert names.index(name) < names.index("Delete node groups (EKS refuses to delete a cluster that has them)")
+    assert 'run: bash ./scripts/aws-assist-ui-down.sh || echo "No AWS assist UI to delete."' in _step_block(block, name)
+
+
+def test_workflow_destroy_sweep_position_and_settings():
+    block = _job_block(_read(WORKFLOW), "destroy")
+    names = _step_names(block)
+    name = "Sweep orphaned AWS assist UI load balancer"
+    assert names[names.index(name) - 1] == "Sweep orphaned pod inspector load balancer"
+    step = _step_block(block, name)
+    assert "if: always()" in step and "SERVICE_NAME: aws-assist/aws-assist-ui-public" in step
+    assert _line_with(step, "run:") == _line_with(_step_block(block, "Sweep orphaned pod inspector load balancer"), "run:")
+
+
+def test_readme_has_aws_assist_ui_heading():
+    text = _read("README.md")
+    section = text[text.index("## AWS assist UI"):text.index("## Prerequisites")]
+    for part in ("aws-assist-ui/README.md", "aws-assist", "LITELLM_MASTER_KEY", "scripts/aws-assist-ui-up.sh",
+                 "scripts/aws-assist-ui-down.sh", "kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80",
+                 "aws-assist-mcp", "read-only"):
+        assert part in section, part
+
+
+def test_settings_doc_rows_and_allowed_users():
+    doc = _read("docs/settings.md")
+    rows = {re.match(r"^\| `(\w+)`", line).group(1): line for line in doc.splitlines() if re.match(r"^\| `\w+`", line)}
+    for name in ("ASSIST_UI_TOKEN", "REGIONS", "LITELLM_MASTER_KEY", "DEPLOY_PROFILE", "PORT"):
+        assert "aws-assist-ui" in rows[name], name
+    assert '"aws-assist-ui"' in re.search(r"ALLOWED_USERS = \{.*?\}", _read("tests/test_settings_doc.py"), re.S).group(0)
