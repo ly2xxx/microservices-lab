@@ -348,7 +348,11 @@ def test_up_configmap_survives_a_last_line_without_newline(tmp_path):
                           timeout=60)
     assert proc.returncode == 0, proc.stderr
     [stdin] = [c["stdin"] for c in _calls(record) if "kind: ConfigMap" in c["stdin"]]
-    assert "\n    print('no newline at the end')\n  index.html: |\n" in stdin
+    assert "  app.py: |-\n    print('no newline at the end')\n  index.html: |\n" in stdin
+    yaml = pytest.importorskip("yaml")
+    configmap = next(yaml.safe_load_all(stdin))
+    assert configmap["data"]["app.py"] == "print('no newline at the end')"
+    assert configmap["data"]["index.html"] == (ROOT / "pod-inspector" / "index.html").read_text(encoding="utf-8")
 
 
 def test_down_deletes_namespace_and_cluster_scoped_rbac_in_order(tmp_path):
@@ -530,11 +534,21 @@ def test_terraform_pod_inspector_pod_identity_association():
 
 def test_audit_actions_match_what_the_audit_calls():
     # Every Action/Target the audit sends has its IAM action in the role, so a new check can't ship without it.
+    # It reads the calls the way audit.py makes them: EC2 through _ec2_pages, ELB through _elb_pages, STS, Cost
+    # Explorer and EKS by name, so a call made any other way fails the "every call is known" count below.
     code = (ROOT / "pod-inspector" / "audit.py").read_text(encoding="utf-8")
-    calls = set(re.findall(r'"(Describe\w+|GetCallerIdentity)"', code)) - {"DescribeLoadBalancersResult"}
-    granted = {action.split(":")[1] for action in AUDIT_ACTIONS}
-    assert calls <= granted, calls - granted
-    assert "GetCostAndUsage" in code and '"/clusters"' in code
+    calls = {f"ec2:{a}" for a in re.findall(r'_ec2_pages\(client, region, "(\w+)"', code)}
+    if "_elb_pages(" in code:
+        calls.add("elasticloadbalancing:DescribeLoadBalancers")
+    if '"Action": "GetCallerIdentity"' in code:
+        calls.add("sts:GetCallerIdentity")
+    if "AWSInsightsIndexService.GetCostAndUsage" in code:
+        calls.add("ce:GetCostAndUsage")
+    if 'client.rest("eks", region, path)' in code and '"/clusters"' in code:
+        calls.add("eks:ListClusters")
+    assert calls == set(AUDIT_ACTIONS), calls ^ set(AUDIT_ACTIONS)
+    # Every AWS call in audit.py goes through one of those helpers or names.
+    assert code.count("client.query(") == 3 and code.count("client.json(") == 1 and code.count("client.rest(") == 1
 
 
 # ---------------------------------------------------------------- the audit's regions and no AWS keys

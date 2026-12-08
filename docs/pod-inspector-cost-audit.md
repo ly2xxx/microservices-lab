@@ -83,6 +83,13 @@ Read from the code on 2026-12-08. Use these exactly.
   `make_handler(..., audit=None)`; `main()` imports `audit` and `aws` lazily from the app's directory), the audit view
   in `index.html`, `scripts/aws-cost-audit.ps1`. Tests: `tests/test_pod_inspector_aws.py` (fake AWS through
   `AWS_ENDPOINT_URL`), audit cases in `tests/test_pod_inspector_app.py`. Whole suite: 633.
+- Piece 2 (#207, follow-up #208): `terraform/iam.tf` `aws_iam_role.pod_inspector`, `aws_iam_role_policy.pod_inspector`
+  (exactly the Rules' actions), `aws_eks_pod_identity_association.pod_inspector`; `scripts/pod-inspector-up.sh` ships
+  every `pod-inspector/*.py` and `index.html` (`APP_FILES`; `|-` for a file with no final newline), checks and
+  renders `AUDIT_REGIONS` (exit 2 otherwise); the Deployment env `AUDIT_REGIONS`; `Deploy pod inspector` passes
+  `AWS_REGION`,`S3_AWS_REGION`; README, `docs/settings.md` and `pod-inspector/README.md` document the audit.
+  `test_audit_actions_match_what_the_audit_calls` keeps the role's actions equal to the calls `audit.py` makes.
+  Whole suite: 653.
 
 ## Piece 1: The cost audit in the app
 

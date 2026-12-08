@@ -59,7 +59,8 @@ each region (the deploy's `AWS_REGION` and `S3_AWS_REGION`) what bills by the ho
 Classic ELBs, unattached EBS volumes, Elastic IPs (idle ones flagged), NAT gateways and EKS clusters. Cost Explorer
 charges **$0.01 per request**, so a report is kept for an hour unless you click **Refresh audit**. In the cluster
 the audit uses the read-only EKS Pod Identity role `aws_iam_role.pod_inspector` (`terraform/iam.tf`); there are no
-AWS keys in the pod. The same checks as a PowerShell script, for your own machine: `scripts/aws-cost-audit.ps1`.
+AWS keys in the pod. The same checks as a PowerShell script: copy `scripts/aws-cost-audit.ps1` and run it on your own machine
+(it uses your AWS CLI login).
 
 Every **Deploy** run installs it (namespace `pod-inspector`, read-only RBAC) and **Destroy** removes it.
 With `DEPLOY_PROFILE` `dev` (the default) and `LITELLM_MASTER_KEY` set, the deploy workflow exposes it through an
