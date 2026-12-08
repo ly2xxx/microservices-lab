@@ -106,7 +106,23 @@ class _GraphAccount:
             return 200, self.elb(action, form), "text/xml"
         return self.later(action, form, request)
 
-    def later(self, action, form, request):  # phase 3 answers network interfaces and EKS
+    ENIS = {"eni-nlb-1": ("ELB net/nlb-a/50dc6c495c0c9188", ""), "eni-nlb-2": ("ELB net/nlb-a/50dc6c495c0c9188", ""),
+            "eni-nlb-3": ("ELB net/nlb-a/50dc6c495c0c9188", ""), "eni-nat": ("Interface for NAT Gateway nat-1", ""),
+            "eni-instance": ("primary", "i-healthy")}
+    CLUSTER_PAGES = [{"clusters": ["cluster-a"]}]
+
+    def later(self, action, form, request):
+        if action == "DescribeNetworkInterfaces":
+            wanted = [v for k, v in sorted(form.items(), key=lambda kv: kv[0]) if k.startswith("NetworkInterfaceId.")]
+            items = "".join(
+                f"<item><networkInterfaceId>{eni}</networkInterfaceId><description>{self.ENIS[eni][0]}</description>"
+                + (f"<attachment><instanceId>{self.ENIS[eni][1]}</instanceId></attachment>" if self.ENIS[eni][1] else "")
+                + "</item>" for eni in wanted if eni in self.ENIS)
+            return 200, (f"<DescribeNetworkInterfacesResponse{EC2}><networkInterfaceSet>{items}</networkInterfaceSet>"
+                         "</DescribeNetworkInterfacesResponse>"), "text/xml"
+        if action.startswith("/clusters"):
+            page = 1 if "nextToken=" in action else 0
+            return 200, json.dumps(self.CLUSTER_PAGES[page]), "application/json"
         return _error("Unknown", f"unexpected call {action}")
 
     # ---- load balancers
@@ -292,3 +308,72 @@ def test_tag_batches_do_not_exceed_twenty(fake):
         assert (f"lb:v2-{n}", f"svc:default/v2-{n}", "") in edges
         assert (f"lb:classic-{n}", f"svc:default/classic-{n}", "") in edges
     assert len([i for i in nodes if i.startswith("svc:")]) == 50
+
+
+# ---------------------------------------------------------------- phase 3: cross-resource links and EKS
+
+def test_eip_links_to_load_balancer_nat_and_instance(fake):
+    edges = _edges(_build(fake))
+    for edge in (("eip:eipalloc-1", "lb:nlb-a", ""), ("eip:eipalloc-2", "lb:nlb-a", ""), ("eip:eipalloc-3", "lb:nlb-a", ""),
+                 ("eip:eipalloc-nat", "nat:nat-1", ""), ("eip:eipalloc-instance", "i:i-healthy", ""),
+                 ("internet", "lb:nlb-no-targets", ""), ("internet", "lb:classic-a", ""),
+                 ("i:i-healthy", "vol:vol-pvc", ""), ("i:i-healthy", "eks:cluster-a", ""),
+                 ("i:i-unhealthy", "eks:cluster-a", "")):
+        assert edge in edges, edge
+    for edge in (("internet", "lb:nlb-a", ""), ("internet", "lb:alb-internal", ""), ("internet", "lb:classic-empty", "")):
+        assert edge not in edges, edge
+    assert not [e for e in edges if e[1] == "vol:vol-free"]
+
+
+class _UnlinkedAccount(_GraphAccount):
+    def answer(self, action, form, request):
+        if action == "DescribeAddresses":
+            return 200, (f"<DescribeAddressesResponse{EC2}><addressesSet>{_address('eipalloc-lonely', '3.0.9.9')}"
+                         "</addressesSet></DescribeAddressesResponse>"), "text/xml"
+        empty = {"DescribeInstances": "reservationSet", "DescribeVolumes": "volumeSet", "DescribeNatGateways": "natGatewaySet"}
+        if action in empty:
+            return 200, f"<{action}Response{EC2}><{empty[action]}/></{action}Response>", "text/xml"
+        if action.startswith("/clusters"):
+            return 200, '{"clusters": []}', "application/json"
+        if action == "DescribeLoadBalancers":
+            result = "LoadBalancers" if form["Version"] == "2015-12-01" else "LoadBalancerDescriptions"
+            return 200, f"<{action}Response><{action}Result><{result}/></{action}Result></{action}Response>", "text/xml"
+        return _error("Unknown", f"unexpected call {action}")
+
+
+def test_eip_without_interface_remains_unconnected(fake):
+    fake.respond = _UnlinkedAccount()
+    g = _build(fake)
+    nodes = _nodes(g)
+    assert nodes["eip:eipalloc-lonely"]["flags"] == ["idle"]
+    assert g["edges"] == [{"from": "internet", "to": "eip:eipalloc-lonely", "label": ""}]
+    assert g["errors"] == []
+    assert not [a for a, _ in fake.respond.calls if a in ("DescribeNetworkInterfaces", "DescribeTags", "DescribeTargetGroups")]
+
+
+def test_network_interface_calls_only_for_eip_network_interfaces(fake):
+    _build(fake)
+    [form] = [f for a, f in fake.respond.calls if a == "DescribeNetworkInterfaces"]
+    assert {k: v for k, v in form.items() if k.startswith("NetworkInterfaceId.")} == {
+        "NetworkInterfaceId.1": "eni-nlb-1", "NetworkInterfaceId.2": "eni-nlb-2", "NetworkInterfaceId.3": "eni-nlb-3",
+        "NetworkInterfaceId.4": "eni-nat", "NetworkInterfaceId.5": "eni-instance"}
+
+
+class _EksPagingAccount(_GraphAccount):
+    CLUSTER_PAGES = [{"clusters": ["cluster-a"], "nextToken": "next"}, {"clusters": ["cluster-b"]}]
+
+
+def test_eks_list_clusters_pages(fake):
+    fake.respond = _EksPagingAccount()
+    nodes = _nodes(_build(fake))
+    assert "eks:cluster-a" in nodes and "eks:cluster-b" in nodes
+    paths = [a for a, _ in fake.respond.calls if a.startswith("/clusters")]
+    assert paths == ["/clusters", "/clusters?nextToken=next"]
+
+
+@pytest.mark.parametrize("description,name", [("ELB net/k8s-podinspe-podinspe-2245ea1e82/0123abcd", "k8s-podinspe-podinspe-2245ea1e82"),
+                                              ("ELB app/my-alb/0123abcd", "my-alb"), ("ELB a20aa1fb0a2644a06890f84f51e78ec2",
+                                                                                     "a20aa1fb0a2644a06890f84f51e78ec2"),
+                                              ("Interface for NAT Gateway nat-1", ""), ("primary", ""), ("", "")])
+def test_lb_name_from_eni_description(description, name):
+    assert graph._lb_name_from_eni_description(description) == name

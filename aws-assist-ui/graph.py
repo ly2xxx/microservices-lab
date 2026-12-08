@@ -6,7 +6,9 @@ Nothing is inferred from names. Read-only, free calls only (no Cost Explorer). S
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
+from urllib.parse import urlencode
 
 try:
     from aws import AwsError
@@ -222,6 +224,45 @@ def _fetch_classic_tags(client, region: str, lbs: list, errors: list) -> dict:
                        version=ELB_CLASSIC_VERSION, param="LoadBalancerNames", key_field="LoadBalancerName")
 
 
+# ---------------------------------------------------------------- network interfaces and EKS
+
+def _fetch_network_interfaces(client, region: str, addresses: list, errors: list) -> dict:
+    ids = [a["network_interface_id"] for a in addresses if a["network_interface_id"]]
+    if not ids:
+        return {}
+
+    def fetch():
+        extra = {f"NetworkInterfaceId.{n}": eni for n, eni in enumerate(ids, start=1)}
+        return {_text(i, "networkInterfaceId"): {"description": _text(i, "description"),
+                                                 "attachment_instance_id": _text(i, "attachment/instanceId")}
+                for root in _query_ec2_pages(client, region, "DescribeNetworkInterfaces", extra)
+                for i in _items(root, "networkInterfaceSet")}
+    return _guarded(errors, "DescribeNetworkInterfaces", fetch) or {}
+
+
+def _fetch_eks_clusters(client, region: str, errors: list) -> list:
+    def fetch():
+        names, path = [], "/clusters"
+        while True:
+            data = client.rest("eks", region, path)
+            names.extend(data.get("clusters") or [])
+            if not data.get("nextToken"):
+                return names
+            path = "/clusters?" + urlencode({"nextToken": data["nextToken"]})
+    return _guarded(errors, "ListClusters", fetch)
+
+
+def _lb_name_from_eni_description(description: str) -> str:
+    """ "ELB net/<name>/<id>" (NLB), "ELB app/<name>/<id>" (ALB) or "ELB <name>" (Classic) -> <name>."""
+    match = re.fullmatch(r"ELB (?:(?:net|app)/([^/\s]+)/\S+|([^/\s]+))", description.strip())
+    return (match.group(1) or match.group(2)) if match else ""
+
+
+def _nat_id_from_eni_description(description: str) -> str:
+    match = re.fullmatch(r"Interface for NAT Gateway (nat-\S+)", description.strip())
+    return match.group(1) if match else ""
+
+
 PVC_NAMESPACE = "kubernetes.io/created-for/pvc/namespace"
 PVC_NAME = "kubernetes.io/created-for/pvc/name"
 
@@ -238,6 +279,8 @@ def build_graph(client, region: str) -> dict:
     health = _fetch_target_health(client, region, target_groups, errors)
     v2_tags = _fetch_v2_tags(client, region, v2_lbs, errors)
     classic_tags = _fetch_classic_tags(client, region, classic_lbs, errors)
+    interfaces = _fetch_network_interfaces(client, region, addresses, errors)
+    clusters = _fetch_eks_clusters(client, region, errors)
 
     _add_node(nodes, _node("internet", "internet", "internet"))
     for a in addresses:
@@ -259,14 +302,31 @@ def build_graph(client, region: str) -> dict:
     for lb in v2_lbs + classic_lbs:
         _add_node(nodes, _node(f"lb:{lb['name']}", "load_balancer", lb["name"],
                                {"type": lb["type"], "scheme": lb["scheme"], "dns": lb["dns"], "state": lb["state"]}))
+    for name in clusters:
+        _add_node(nodes, _node(f"eks:{name}", "eks_cluster", name))
     for lb, tags in [(lb, v2_tags.get(lb["arn"], {})) for lb in v2_lbs] + \
                     [(lb, classic_tags.get(lb["name"], {})) for lb in classic_lbs]:
         service = tags.get(SERVICE_TAG, "")
         if "/" in service:
             _add_node(nodes, _node(f"svc:{service}", "k8s_service", service))
 
+    eip_linked_lbs = set()
     for a in addresses:
-        _add_edge(nodes, edges, seen, "internet", f"eip:{a['allocation_id']}")
+        eip = f"eip:{a['allocation_id']}"
+        _add_edge(nodes, edges, seen, "internet", eip)
+        eni = interfaces.get(a["network_interface_id"], {})
+        lb = f"lb:{_lb_name_from_eni_description(eni.get('description', ''))}"
+        if lb in nodes:
+            _add_edge(nodes, edges, seen, eip, lb)
+            eip_linked_lbs.add(lb)
+        nat = f"nat:{_nat_id_from_eni_description(eni.get('description', ''))}"
+        if nat in nodes:
+            _add_edge(nodes, edges, seen, eip, nat)
+        for instance_id in {a["instance_id"], eni.get("attachment_instance_id", "")} - {""}:
+            _add_edge(nodes, edges, seen, eip, f"i:{instance_id}")
+    for lb in v2_lbs + classic_lbs:
+        if lb["scheme"] == "internet-facing" and f"lb:{lb['name']}" not in eip_linked_lbs:
+            _add_edge(nodes, edges, seen, "internet", f"lb:{lb['name']}")
     for lb, tags in [(lb, v2_tags.get(lb["arn"], {})) for lb in v2_lbs] + \
                     [(lb, classic_tags.get(lb["name"], {})) for lb in classic_lbs]:
         if "/" in tags.get(SERVICE_TAG, ""):
@@ -280,6 +340,12 @@ def build_graph(client, region: str) -> dict:
                       f"{target['port']} {target['health']}")
             if target["health"] != "healthy":
                 _flag(nodes, f"i:{target['target_id']}", "unhealthy")
+    for v in volumes:
+        for instance_id in v["attachments"]:
+            _add_edge(nodes, edges, seen, f"i:{instance_id}", f"vol:{v['volume_id']}")
+    for i in instances:
+        if i["tags"].get("eks:cluster-name"):
+            _add_edge(nodes, edges, seen, f"i:{i['instance_id']}", f"eks:{i['tags']['eks:cluster-name']}")
     for lb in classic_lbs:
         if not lb["instances"]:
             _flag(nodes, f"lb:{lb['name']}", "no targets")
