@@ -1,12 +1,12 @@
-"""LiteLLM console, piece 3: the gp3 StorageClass, Postgres for LiteLLM, and how litellm-up.sh provisions it."""
+"""LiteLLM console, piece 3: the gp3 StorageClass, Postgres for LiteLLM, and how litellm/deploy/up.sh provisions it."""
 import os
 import re
 import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-STORAGE_CLASS = REPO_ROOT / "kubernetes" / "storage-class.yaml"
-DB_MANIFEST = REPO_ROOT / "kubernetes" / "litellm-db.yaml"
+STORAGE_CLASS = REPO_ROOT / "platform" / "storage-class.yaml"
+DB_MANIFEST = REPO_ROOT / "litellm" / "deploy" / "litellm-db.yaml"
 POSTGRES_IMAGE = "postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73"
 
 
@@ -69,16 +69,16 @@ def test_database_service_and_networkpolicy():
     ingress = policy[policy.index("ingress:"):]
     assert ingress.count("- from:") == 1 and ingress.count("podSelector:") == 1
     assert re.search(r"podSelector:\n\s+matchLabels:\n\s+app: litellm\n", ingress)
-    # gco dev instances reach their own checkpoint database (scorecard approval, scripts/gco-dev-db.sh).
+    # gco dev instances reach their own checkpoint database (scorecard approval, gco-dev/deploy/db.sh).
     assert ingress.count("namespaceSelector:") == 1
     assert re.search(r"namespaceSelector:\n\s+matchLabels:\n\s+app\.kubernetes\.io/part-of: gco-dev\n", ingress)
     assert "ipBlock" not in ingress
     assert re.search(r"- protocol: TCP\n\s+port: 5432", ingress)
 
 
-# ---------------------------------------------------------------- scripts/litellm-up.sh provisions the database
+# ---------------------------------------------------------------- litellm/deploy/up.sh provisions the database
 
-SCRIPT = REPO_ROOT / "scripts" / "litellm-up.sh"
+SCRIPT = REPO_ROOT / "litellm" / "deploy" / "up.sh"
 FAKE_OPENSSL = "#!/usr/bin/env bash\nprintf '%048d' 0 | tr 0 a\n"
 FAKE_KUBECTL = r"""#!/usr/bin/env bash
 # In `create ... | apply`, stdin is read first and the call number taken under a lock.
@@ -178,7 +178,7 @@ def test_script_orders_storage_database_and_litellm(tmp_path):
         _index(calls, lambda c: "kind: StorageClass" in c["stdin"]),
         _index(calls, lambda c: c["args"] == "get secret litellm-db --namespace llm"),
         _index(calls, lambda c: c["args"].startswith("create secret generic litellm-db")),
-        _index(calls, lambda c: c["args"] == "apply -f kubernetes/litellm-db.yaml"),
+        _index(calls, lambda c: c["args"] == "apply -f litellm/deploy/litellm-db.yaml"),
         _index(calls, lambda c: c["args"] == "rollout status statefulset/litellm-db -n llm --timeout=300s"),
         _index(calls, lambda c: "kind: Deployment" in c["stdin"]),
         _index(calls, lambda c: c["args"] == "rollout status deployment/litellm -n llm --timeout=300s"),
@@ -197,17 +197,17 @@ def _deploy_step(workflow: str) -> str:
 
 def test_deploy_workflow_litellm_step_passes_eks_cluster_name():
     step = _deploy_step("deploy.yaml")
-    assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in step and "scripts/litellm-up.sh" in step
+    assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in step and "litellm/deploy/up.sh" in step
 
 
 def test_gco_dev_workflow_litellm_step_passes_eks_cluster_name():
     step = _deploy_step("gco-dev.yaml")
-    assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in step and "scripts/litellm-up.sh" in step
+    assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in step and "litellm/deploy/up.sh" in step
 
 
 # ---------------------------------------------------------------- LiteLLM uses the database
 
-LITELLM_MANIFEST = REPO_ROOT / "kubernetes" / "litellm.yaml"
+LITELLM_MANIFEST = REPO_ROOT / "litellm" / "deploy" / "litellm.yaml"
 
 
 def test_litellm_manifest_connects_to_database_and_stores_models():

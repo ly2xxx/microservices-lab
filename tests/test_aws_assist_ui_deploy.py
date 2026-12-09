@@ -100,7 +100,7 @@ def _line(text: str, prefix: str) -> str:
     return next(line.strip() for line in text.splitlines() if line.strip().startswith(prefix))
 
 
-MANIFEST = "kubernetes/aws-assist-ui.yaml"
+MANIFEST = "aws-assist-ui/deploy/aws-assist-ui.yaml"
 
 
 def test_aws_assist_ui_namespace_and_service_account():
@@ -142,8 +142,8 @@ def test_aws_assist_ui_clusterip_service():
 
 
 def test_aws_assist_ui_public_service():
-    public = _doc("kubernetes/aws-assist-ui-public.yaml", "Service", "aws-assist-ui-public")
-    pod_inspector = _doc("kubernetes/pod-inspector-public.yaml", "Service", "pod-inspector-public")
+    public = _doc("aws-assist-ui/deploy/public.yaml", "Service", "aws-assist-ui-public")
+    pod_inspector = _doc("pod-inspector/deploy/public.yaml", "Service", "pod-inspector-public")
     annotations = lambda d: re.search(r"annotations:\n((?:    .+\n)+)", d).group(1)  # noqa: E731
     assert annotations(public) == annotations(pod_inspector)
     for part in ("namespace: aws-assist", "type: LoadBalancer", "app: aws-assist-ui", "port: 80", "targetPort: 8080"):
@@ -151,7 +151,7 @@ def test_aws_assist_ui_public_service():
 
 
 def test_aws_assist_ui_uses_pod_inspector_image():
-    assert _line(_read(MANIFEST), "image:") == _line(_read("kubernetes/pod-inspector.yaml"), "image:")
+    assert _line(_read(MANIFEST), "image:") == _line(_read("pod-inspector/deploy/pod-inspector.yaml"), "image:")
 
 
 # ---------------------------------------------------------------- the up and down scripts (fake kubectl)
@@ -201,7 +201,7 @@ def _stdin_docs(record: Path) -> list:
 
 def _up(tmp_path, env, hostname=""):
     bin_dir, record, _ = _fake_kubectl(tmp_path, hostname)
-    return _run_script("scripts/aws-assist-ui-up.sh", env, bin_dir, record, hostname), record
+    return _run_script("aws-assist-ui/deploy/up.sh", env, bin_dir, record, hostname), record
 
 
 def test_aws_assist_ui_up_configmap_contains_four_files(tmp_path):
@@ -259,7 +259,7 @@ def test_aws_assist_ui_up_public_prints_url(tmp_path):
     proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok", "GITHUB_STEP_SUMMARY": str(summary)},
                        hostname="abc.elb.amazonaws.com")
     assert proc.returncode == 0, proc.stderr
-    assert ["apply", "-f", "kubernetes/aws-assist-ui-public.yaml"] in [c["args"] for c in _calls(record)]
+    assert ["apply", "-f", "aws-assist-ui/deploy/public.yaml"] in [c["args"] for c in _calls(record)]
     assert "AWS assist UI: http://abc.elb.amazonaws.com/" in proc.stdout
     assert "AWS assist UI: http://abc.elb.amazonaws.com/" in summary.read_text()
     assert "::warning title=AWS assist UI is public::" in proc.stdout
@@ -270,7 +270,7 @@ def test_aws_assist_ui_up_non_public_deletes_public_and_prints_port_forward(tmp_
     proc, record = _up(tmp_path, {"DEPLOY_PROFILE": profile, "AWS_ASSIST_UI_TOKEN": token})
     assert proc.returncode == 0, proc.stderr
     calls = [c["args"] for c in _calls(record)]
-    assert ["apply", "-f", "kubernetes/aws-assist-ui-public.yaml"] not in calls
+    assert ["apply", "-f", "aws-assist-ui/deploy/public.yaml"] not in calls
     assert ["delete", "service", "aws-assist-ui-public", "-n", "aws-assist", "--ignore-not-found"] in calls
     assert "AWS assist UI: kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80" in proc.stdout
 
@@ -288,13 +288,13 @@ def test_aws_assist_ui_up_creates_the_namespace(tmp_path):
 
 def test_aws_assist_ui_down_deletes_namespace(tmp_path):
     bin_dir, record, _ = _fake_kubectl(tmp_path)
-    proc = _run_script("scripts/aws-assist-ui-down.sh", {}, bin_dir, record)
+    proc = _run_script("aws-assist-ui/deploy/down.sh", {}, bin_dir, record)
     assert proc.returncode == 0, proc.stderr
     assert [c["args"] for c in _calls(record)] == [
         ["delete", "namespace", "aws-assist", "--ignore-not-found", "--wait=true", "--timeout=300s"]]
 
 
-@pytest.mark.parametrize("script", ["scripts/aws-assist-ui-up.sh", "scripts/aws-assist-ui-down.sh"])
+@pytest.mark.parametrize("script", ["aws-assist-ui/deploy/up.sh", "aws-assist-ui/deploy/down.sh"])
 def test_scripts_are_executable_and_parse(script):
     assert os.access(REPO_ROOT / script, os.X_OK)
     assert subprocess.run(["bash", "-n", script], cwd=REPO_ROOT, capture_output=True).returncode == 0
@@ -336,7 +336,7 @@ def test_workflow_deploy_step_env():
     block = _job_block(_read(WORKFLOW), "deploy")
     step = _step_block(block, "Deploy AWS assist UI")
     for part in ("AWS_ASSIST_UI_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}", "REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}",
-                 "run: bash ./scripts/aws-assist-ui-up.sh"):
+                 "run: bash aws-assist-ui/deploy/up.sh"):
         assert part in step, part
     assert _line_with(step, "DEPLOY_PROFILE:") == _line_with(_step_block(block, "Deploy pod inspector"), "DEPLOY_PROFILE:")
     assert "if:" not in step
@@ -348,7 +348,7 @@ def test_workflow_destroy_delete_position():
     name = "Delete AWS assist UI (releases its load balancer)"
     assert names[names.index(name) - 1] == "Delete pod inspector (releases its load balancer)"
     assert names.index(name) < names.index("Delete node groups (EKS refuses to delete a cluster that has them)")
-    assert 'run: bash ./scripts/aws-assist-ui-down.sh || echo "No AWS assist UI to delete."' in _step_block(block, name)
+    assert 'run: bash aws-assist-ui/deploy/down.sh || echo "No AWS assist UI to delete."' in _step_block(block, name)
 
 
 def test_workflow_destroy_sweep_position_and_settings():
@@ -364,8 +364,8 @@ def test_workflow_destroy_sweep_position_and_settings():
 def test_readme_has_aws_assist_ui_heading():
     text = _read("README.md")
     section = text[text.index("## AWS assist UI"):text.index("## Prerequisites")]
-    for part in ("aws-assist-ui/README.md", "aws-assist", "LITELLM_MASTER_KEY", "scripts/aws-assist-ui-up.sh",
-                 "scripts/aws-assist-ui-down.sh", "kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80",
+    for part in ("aws-assist-ui/README.md", "aws-assist", "LITELLM_MASTER_KEY", "aws-assist-ui/deploy/up.sh",
+                 "aws-assist-ui/deploy/down.sh", "kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80",
                  "aws-assist-mcp", "read-only"):
         assert part in section, part
 
@@ -382,7 +382,7 @@ def test_settings_doc_rows_and_allowed_users():
 def test_aws_assist_ui_up_public_poll_reads_sixty_times_without_a_last_sleep(tmp_path):
     bin_dir, record, _ = _fake_kubectl(tmp_path, "")
     (bin_dir / "sleep").write_text('#!/usr/bin/env bash\necho x >> "$RECORD/sleeps"\n')
-    proc = _run_script("scripts/aws-assist-ui-up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"}, bin_dir, record)
+    proc = _run_script("aws-assist-ui/deploy/up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"}, bin_dir, record)
     reads = [c for c in _calls(record) if c["args"][:3] == ["get", "service", "aws-assist-ui-public"]]
     assert proc.returncode == 1 and len(reads) == 60
     assert len((record / "sleeps").read_text().split()) == 59

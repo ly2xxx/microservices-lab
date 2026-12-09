@@ -1,0 +1,132 @@
+#
+# One developer's gco dev instance. Rendered by gco-dev/deploy/up.sh with envsubst
+# restricted to NAMESPACE, OWNER, EXPIRES_AT and GCO_IMAGE. The Secret gco-secrets
+# (key secrets.toml) is applied by the same script; it never holds GitHub settings,
+# so the instance cannot write to the real league data.
+#
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${NAMESPACE}
+  labels:
+    app.kubernetes.io/part-of: gco-dev
+    gco-dev/owner: ${OWNER}
+    gco-dev/expires-at: "${EXPIRES_AT}"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gco
+  namespace: ${NAMESPACE}
+  labels:
+    app: gco
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gco
+  template:
+    metadata:
+      labels:
+        app: gco
+      # A dev instance is throwaway: the Cluster Autoscaler may move it to empty a node.
+      annotations:
+        cluster-autoscaler.kubernetes.io/safe-to-evict: "true"
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+      # The root filesystem is read-only; gco writes only to the emptyDirs below.
+      # The init container copies the image's backup/ (the seed data) into one of them.
+      initContainers:
+        - name: seed-backup
+          image: ${GCO_IMAGE}
+          imagePullPolicy: Always
+          # `-a` would also preserve ownership/timestamps of /seed itself, which the
+          # non-root user (uid 1000) cannot do on the root-owned emptyDir.
+          command: ["sh", "-c", "cp -r /app/backup/. /seed/"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+          volumeMounts:
+            - name: gco-backup
+              mountPath: /seed
+      containers:
+        - name: gco
+          image: ${GCO_IMAGE}
+          imagePullPolicy: Always
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+          env:
+            # st.file_uploader PUTs to /_stcore/upload_file, and that route rejects the request with
+            # 403 "XSRF token missing or invalid" unless the browser sends an X-Xsrftoken header that
+            # matches the _streamlit_xsrf cookie. The cookie is only issued by /_stcore/health, and
+            # through this internet-facing NLB the upload arrives without a valid token, so every
+            # scorecard photo failed with 403 before any gco code ran (gco logs stayed empty).
+            # Streamlit's guidance behind a proxy is to disable CORS and XSRF protection; the image
+            # keeps enableXsrfProtection = true for local use and this overrides it here only,
+            # because environment variables take precedence over .streamlit/config.toml.
+            - name: STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION
+              value: "false"
+          ports:
+            - name: http
+              containerPort: 8501
+          resources:
+            requests:
+              cpu: 100m
+              memory: 320Mi
+            limits:
+              memory: 768Mi
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+          volumeMounts:
+            - name: gco-secrets
+              mountPath: /app/.streamlit/secrets.toml
+              subPath: secrets.toml
+              readOnly: true
+            - name: gco-data
+              mountPath: /app/data
+            - name: gco-backup
+              mountPath: /app/backup
+            - name: gco-tmp
+              mountPath: /tmp
+      volumes:
+        - name: gco-secrets
+          secret:
+            secretName: gco-secrets
+        - name: gco-data
+          emptyDir: {}
+        - name: gco-backup
+          emptyDir: {}
+        - name: gco-tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gco
+  namespace: ${NAMESPACE}
+  labels:
+    app: gco
+  annotations:
+    # The AWS Load Balancer Controller handles new LoadBalancer Services as NLBs, which are internal
+    # unless told otherwise (no address the run or a browser can reach). Same as video-streaming's.
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+spec:
+  type: LoadBalancer
+  selector:
+    app: gco
+  ports:
+    - port: 80
+      targetPort: 8501

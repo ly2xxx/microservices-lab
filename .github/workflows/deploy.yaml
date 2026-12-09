@@ -12,7 +12,7 @@ name: Deploy microservices to AWS (EKS + ECR)
 #            provisions (or pays for) anything by itself. If the stack already
 #            exists, apply is a fast no-op.
 #   deploy   Starts only when setup succeeded. Its first check is a read-only
-#            preflight (scripts/verify-cluster.sh) that the EKS cluster and both
+#            preflight (platform/verify-cluster.sh) that the EKS cluster and both
 #            ECR repositories exist; then build, push, deploy, seed.
 #   destroy  Last link of the chain. Manual only (action=destroy + confirm),
 #            skipped stages above it are tolerated via `always()`, and it
@@ -110,7 +110,7 @@ jobs:
           echo "NODE_INSTANCE_TYPE=$NODE_INSTANCE_TYPE" >> "$GITHUB_ENV"
 
       - name: Preflight node instance type
-        run: bash ../scripts/preflight-node-type.sh
+        run: bash ../platform/preflight-node-type.sh
         env:
           FREE_TIER_ONLY: ${{ vars.FREE_TIER_ONLY || 'true' }}
 
@@ -128,7 +128,7 @@ jobs:
             exit 1
           fi
           export STATE_NODEGROUPS
-          bash ../scripts/reconcile-nodegroups.sh
+          bash ../platform/reconcile-nodegroups.sh
 
       - name: Terraform plan
         run: terraform plan -out=tfplan
@@ -165,7 +165,7 @@ jobs:
       - name: Diagnostics
         if: failure() || cancelled()
         run: |
-          bash ../scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
+          bash ../platform/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # 1) setup — Terraform only. Pauses on the `aws-setup` environment until a
@@ -225,7 +225,7 @@ jobs:
       - name: Diagnostics
         if: failure() || cancelled()
         run: |
-          bash ../scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
+          bash ../platform/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
 
   # ---------------------------------------------------------------------------
   # 2) deploy — hard dependency on setup (no `always()`): it cannot start
@@ -264,7 +264,7 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Preflight — cluster and ECR repositories must exist
-        run: bash ./scripts/verify-cluster.sh
+        run: bash ./platform/verify-cluster.sh
 
       - name: Login to Amazon ECR
         id: login-ecr
@@ -273,12 +273,12 @@ jobs:
       - name: Build images
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-        run: bash ./scripts/build-images.sh
+        run: bash ./flixtube/deploy/build-images.sh
 
       - name: Push images to ECR
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-        run: bash ./scripts/push-images.sh
+        run: bash ./flixtube/deploy/push-images.sh
 
       - name: Update kubeconfig for EKS
         run: |
@@ -289,12 +289,12 @@ jobs:
       - name: Deploy cluster autoscaler
         env:
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
-        run: bash ./scripts/cluster-autoscaler-up.sh
+        run: bash ./platform/cluster-autoscaler-up.sh
 
       - name: Deploy to EKS
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
-        run: bash ./scripts/deploy.sh
+        run: bash ./flixtube/deploy/up.sh
 
       # The AWS Load Balancer Controller provisions the LiteLLM admin UI's internet-facing NLB.
       # Its IAM role and Pod Identity association are Terraform-managed (terraform/iam.tf); this
@@ -303,7 +303,7 @@ jobs:
         env:
           AWS_REGION: ${{ env.AWS_REGION }}
           EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}
-        run: bash ./scripts/aws-load-balancer-controller-up.sh
+        run: bash ./platform/aws-load-balancer-controller-up.sh
 
       # Optional: without the LITELLM_MASTER_KEY repo secret there is no gateway, and gco dev
       # instances use Ollama directly.
@@ -319,7 +319,7 @@ jobs:
             echo "::notice::LITELLM_MASTER_KEY is empty; skipping LiteLLM gateway deployment."
             exit 0
           fi
-          bash ./scripts/litellm-up.sh
+          bash ./litellm/deploy/up.sh
 
       # The pod inspector (pod-inspector/README.md): a read-only page for pods and their logs. With
       # DEPLOY_PROFILE dev and LITELLM_MASTER_KEY it gets a public NLB (login: any user + that key);
@@ -329,7 +329,7 @@ jobs:
           POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
           DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
           AUDIT_REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
-        run: bash ./scripts/pod-inspector-up.sh
+        run: bash pod-inspector/deploy/up.sh
 
       # The AWS assist UI (aws-assist-ui/README.md): a read-only diagram of the AWS resources and their links,
       # to open beside the pod inspector. Same login and exposure; AWS access through its own Pod Identity role.
@@ -338,16 +338,16 @@ jobs:
           AWS_ASSIST_UI_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
           DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
           REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
-        run: bash ./scripts/aws-assist-ui-up.sh
+        run: bash aws-assist-ui/deploy/up.sh
 
       - name: Seed database fixture (idempotent)
-        run: bash ./scripts/seed-db.sh
+        run: bash ./flixtube/deploy/seed-db.sh
 
       - name: Resolve LoadBalancer endpoint
         env:
           SERVICE: video-streaming
           TIMEOUT_SECONDS: "600"
-        run: echo "BASE_URL=$(bash ./scripts/wait-for-endpoint.sh)" >> "$GITHUB_ENV"
+        run: echo "BASE_URL=$(bash ./platform/wait-for-endpoint.sh)" >> "$GITHUB_ENV"
 
       - name: Install end-to-end dependencies
         working-directory: e2e
@@ -410,22 +410,22 @@ jobs:
             || echo "Cluster not reachable; continuing with Terraform destroy."
 
       - name: Delete gco dev instances (releases their load balancers)
-        run: ALL=1 bash ./scripts/gco-dev-sweep.sh || echo "No gco dev instances to delete."
+        run: ALL=1 bash ./gco-dev/deploy/sweep.sh || echo "No gco dev instances to delete."
 
       - name: Delete application resources (releases the LoadBalancer)
-        run: bash ./scripts/delete.sh || echo "Nothing to delete in the cluster."
+        run: bash ./flixtube/deploy/down.sh || echo "Nothing to delete in the cluster."
 
       # Before the nodes and the EBS CSI driver go: deleting the namespace removes Postgres's
       # volume (and the UI load balancer), and the script waits until the volume is released.
       - name: Delete LiteLLM (releases its volume and load balancer)
-        run: bash ./scripts/litellm-down.sh || echo "No LiteLLM to delete."
+        run: bash ./litellm/deploy/down.sh || echo "No LiteLLM to delete."
 
       # Deleting the namespace waits until the AWS Load Balancer Controller has removed the public NLB.
       - name: Delete pod inspector (releases its load balancer)
-        run: bash ./scripts/pod-inspector-down.sh || echo "No pod inspector to delete."
+        run: bash pod-inspector/deploy/down.sh || echo "No pod inspector to delete."
 
       - name: Delete AWS assist UI (releases its load balancer)
-        run: bash ./scripts/aws-assist-ui-down.sh || echo "No AWS assist UI to delete."
+        run: bash aws-assist-ui/deploy/down.sh || echo "No AWS assist UI to delete."
 
       - name: Sweep orphaned Kubernetes Classic ELBs
         if: always()
@@ -472,22 +472,22 @@ jobs:
       # The admin UI's NLB, if deleting the llm namespace did not remove it.
       - name: Sweep orphaned LiteLLM UI load balancer
         if: always()
-        run: bash scripts/sweep-litellm-ui-lb.sh
+        run: bash platform/sweep-service-nlb.sh
 
       - name: Sweep orphaned pod inspector load balancer
         if: always()
         env:
           SERVICE_NAME: pod-inspector/pod-inspector-public
-        run: bash scripts/sweep-litellm-ui-lb.sh
+        run: bash platform/sweep-service-nlb.sh
 
       - name: Sweep orphaned AWS assist UI load balancer
         if: always()
         env:
           SERVICE_NAME: aws-assist/aws-assist-ui-public
-        run: bash scripts/sweep-litellm-ui-lb.sh
+        run: bash platform/sweep-service-nlb.sh
 
       - name: Delete node groups (EKS refuses to delete a cluster that has them)
-        run: bash ./scripts/delete-nodegroups.sh
+        run: bash ./platform/delete-nodegroups.sh
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -505,7 +505,7 @@ jobs:
       # A normal (non-always) step: if it cannot clean the role, destroy is skipped rather than
       # leaving the policy half-deleted. Idempotent — a missing role is success.
       - name: Delete legacy AWS Load Balancer Controller IAM
-        run: bash ./scripts/sweep-legacy-lbc-iam.sh
+        run: bash ./platform/sweep-legacy-lbc-iam.sh
 
       - name: Terraform destroy
         working-directory: terraform
@@ -514,9 +514,9 @@ jobs:
       # Volumes a failed or interrupted destroy left behind keep billing; they carry the cluster tag.
       - name: Sweep orphaned EBS volumes
         if: always()
-        run: bash ./scripts/sweep-ebs-volumes.sh
+        run: bash ./platform/sweep-ebs-volumes.sh
 
       - name: Diagnostics
         if: failure() || cancelled()
         run: |
-          bash ./scripts/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"
+          bash ./platform/eks-diagnostics.sh >> "$GITHUB_STEP_SUMMARY"

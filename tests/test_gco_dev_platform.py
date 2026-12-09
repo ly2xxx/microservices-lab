@@ -31,7 +31,7 @@ def run_verify_cluster(tmp_path: Path, env: dict[str, str]) -> tuple[subprocess.
     log = tmp_path / "aws.log"
     full = {k: v for k, v in os.environ.items() if k != "ECR_REPOSITORIES"}
     full.update(env, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", AWS_LOG=str(log))
-    proc = subprocess.run(["bash", "scripts/verify-cluster.sh"], cwd=REPO_ROOT, env=full, text=True, capture_output=True)
+    proc = subprocess.run(["bash", "platform/verify-cluster.sh"], cwd=REPO_ROOT, env=full, text=True, capture_output=True)
     return proc, (log.read_text().splitlines() if log.exists() else [])
 
 
@@ -86,7 +86,7 @@ def test_verify_cluster_checks_ecr_repositories_env(tmp_path):
 # ---------------------------------------------------------------- namespace and manifest
 
 def namespace_for(user: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["bash", "scripts/gco-dev-namespace.sh", user], cwd=REPO_ROOT, text=True, capture_output=True)
+    return subprocess.run(["bash", "gco-dev/deploy/namespace.sh", user], cwd=REPO_ROOT, text=True, capture_output=True)
 
 
 def manifest_documents(rendered: str) -> list[str]:
@@ -97,7 +97,7 @@ def render_gco_manifest() -> str:
     env = dict(os.environ, NAMESPACE="gco-alice-smith", OWNER="Alice_Smith", EXPIRES_AT="1893456000",
                GCO_IMAGE="registry.example.com/gco:gco-alice-smith-abcdef123456")
     return subprocess.run(["envsubst", "${NAMESPACE} ${OWNER} ${EXPIRES_AT} ${GCO_IMAGE}"],
-                          input=read("kubernetes/gco-dev.yaml"), text=True, capture_output=True, check=True,
+                          input=read("gco-dev/deploy/gco-dev.yaml"), text=True, capture_output=True, check=True,
                           cwd=REPO_ROOT, env=env).stdout
 
 
@@ -126,7 +126,7 @@ def test_namespace_script_empty_argument_exits_2():
 
 
 def test_namespace_script_passes_bash_syntax_check():
-    assert subprocess.run(["bash", "-n", "scripts/gco-dev-namespace.sh"], cwd=REPO_ROOT).returncode == 0
+    assert subprocess.run(["bash", "-n", "gco-dev/deploy/namespace.sh"], cwd=REPO_ROOT).returncode == 0
 
 
 def test_rendered_manifest_namespace_labels():
@@ -253,7 +253,7 @@ def read_kubectl_stdin(tmp_path: Path, index: int) -> str:
 @pytest.mark.parametrize("missing", ["NAMESPACE", "OWNER", "EXPIRES_AT", "GCO_IMAGE", "ADMIN_TOKEN"])
 def test_up_requires_all_required_env_before_kubectl(tmp_path, missing):
     env = {k: v for k, v in UP_ENV.items() if k != missing}
-    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", env)
+    proc = run_script_with_fake_kubectl(tmp_path, "gco-dev/deploy/up.sh", env)
     assert proc.returncode != 0 and missing in proc.stderr
     assert read_kubectl_calls(tmp_path) == []
 
@@ -261,13 +261,13 @@ def test_up_requires_all_required_env_before_kubectl(tmp_path, missing):
 @pytest.mark.parametrize("name", [*UP_ENV, "OLLAMA_API_KEY", "OLLAMA_MODEL"])
 @pytest.mark.parametrize("bad", ['quo"te', "back\\slash", "line\nbreak", "carriage\rreturn"])
 def test_up_rejects_quote_or_backslash_before_kubectl(tmp_path, name, bad):
-    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", {**UP_ENV, name: bad})
+    proc = run_script_with_fake_kubectl(tmp_path, "gco-dev/deploy/up.sh", {**UP_ENV, name: bad})
     assert proc.returncode != 0 and name in proc.stderr
     assert read_kubectl_calls(tmp_path) == []
 
 
 def test_up_applies_manifest_secret_and_rollout_in_order(tmp_path):
-    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", UP_ENV)
+    proc = run_script_with_fake_kubectl(tmp_path, "gco-dev/deploy/up.sh", UP_ENV)
     assert proc.returncode == 0, proc.stderr
     calls = [call["args"] for call in read_kubectl_calls(tmp_path)]
     assert len(calls) == 4
@@ -283,7 +283,7 @@ def test_up_applies_manifest_secret_and_rollout_in_order(tmp_path):
 @pytest.mark.parametrize("ollama", [{}, {"OLLAMA_API_KEY": "key-1"}, {"OLLAMA_MODEL": "model-1"},
                                     {"OLLAMA_API_KEY": "key-1", "OLLAMA_MODEL": "model-1"}])
 def test_up_secret_includes_only_set_ollama_keys(tmp_path, ollama):
-    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", {**UP_ENV, **ollama})
+    proc = run_script_with_fake_kubectl(tmp_path, "gco-dev/deploy/up.sh", {**UP_ENV, **ollama})
     assert proc.returncode == 0, proc.stderr
     create = next(c for c in read_kubectl_calls(tmp_path) if c["args"][:2] == ["create", "secret"])
     secret = read_kubectl_stdin(tmp_path, create["index"])
@@ -294,7 +294,7 @@ def test_up_secret_includes_only_set_ollama_keys(tmp_path, ollama):
 
 def test_up_does_not_print_secret_values(tmp_path):
     env = {**UP_ENV, "ADMIN_TOKEN": "admin-unique-7", "OLLAMA_API_KEY": "key-unique-8", "OLLAMA_MODEL": "model-unique-9"}
-    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-up.sh", env)
+    proc = run_script_with_fake_kubectl(tmp_path, "gco-dev/deploy/up.sh", env)
     assert proc.returncode == 0, proc.stderr
     for value in ("admin-unique-7", "key-unique-8", "model-unique-9"):
         assert value not in proc.stdout + proc.stderr
@@ -304,7 +304,7 @@ def test_up_updates_manifest_image_and_expiry(tmp_path):
     for run, (image, expiry) in enumerate([("registry/gco:one", "1893456000"), ("registry/gco:two", "1893459600")]):
         workdir = tmp_path / f"run-{run}"
         workdir.mkdir()
-        proc = run_script_with_fake_kubectl(workdir, "scripts/gco-dev-up.sh",
+        proc = run_script_with_fake_kubectl(workdir, "gco-dev/deploy/up.sh",
                                             {**UP_ENV, "GCO_IMAGE": image, "EXPIRES_AT": expiry})
         assert proc.returncode == 0, proc.stderr
         manifest = read_kubectl_stdin(workdir, 0)
@@ -312,21 +312,21 @@ def test_up_updates_manifest_image_and_expiry(tmp_path):
 
 
 def test_down_requires_namespace_before_kubectl(tmp_path):
-    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-down.sh", {})
+    proc = run_script_with_fake_kubectl(tmp_path, "gco-dev/deploy/down.sh", {})
     assert proc.returncode != 0 and "NAMESPACE" in proc.stderr
     assert read_kubectl_calls(tmp_path) == []
 
 
 def test_down_deletes_namespace_idempotently(tmp_path):
-    proc = run_script_with_fake_kubectl(tmp_path, "scripts/gco-dev-down.sh", {"NAMESPACE": "gco-alice-smith"})
+    proc = run_script_with_fake_kubectl(tmp_path, "gco-dev/deploy/down.sh", {"NAMESPACE": "gco-alice-smith"})
     assert proc.returncode == 0, proc.stderr
-    # Read-only probes (scorecard approval's checkpoint-database drop, scripts/gco-dev-db.sh) may come first.
+    # Read-only probes (scorecard approval's checkpoint-database drop, gco-dev/deploy/db.sh) may come first.
     calls = [c["args"] for c in read_kubectl_calls(tmp_path) if c["args"][:1] != ["get"]]
     assert calls[-1:] == [
         ["delete", "namespace", "gco-alice-smith", "--ignore-not-found", "--wait=true", "--timeout=300s"]]
     assert [c for c in calls if c[:1] == ["delete"]] == calls[-1:]
 
 
-@pytest.mark.parametrize("script", ["scripts/gco-dev-namespace.sh", "scripts/gco-dev-up.sh", "scripts/gco-dev-down.sh"])
+@pytest.mark.parametrize("script", ["gco-dev/deploy/namespace.sh", "gco-dev/deploy/up.sh", "gco-dev/deploy/down.sh"])
 def test_new_scripts_pass_bash_syntax_check(script):
     assert subprocess.run(["bash", "-n", script], cwd=REPO_ROOT).returncode == 0

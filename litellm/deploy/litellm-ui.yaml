@@ -1,0 +1,58 @@
+#
+# The LiteLLM admin UI (and API) on an internet-facing Network Load Balancer (docs/litellm-console.md).
+# litellm/deploy/up.sh renders the two marker lines with the allowed CIDRs and applies this file, or
+# deletes both objects. Who is allowed comes from DEPLOY_PROFILE (dev when unset, or production) and
+# LITELLM_UI_ALLOWED_CIDRS:
+#
+#   LITELLM_UI_ALLOWED_CIDRS          dev                               production
+#   not set or blank                  open to 0.0.0.0/0, with warning   removed (fails closed)
+#   off                               removed                           removed
+#   CIDR list (203.0.113.7/32,...)    restricted to the list            restricted to the list
+#   0.0.0.0/0 (alone or in a list)    open to 0.0.0.0/0, with warning   refused
+#
+# Restrict it with a CIDR list or remove it with off. When open, the run prints:
+#   ::warning title=LiteLLM console is public::The LiteLLM console is open to the internet (0.0.0.0/0, DEPLOY_PROFILE=dev) over plain HTTP. Set LITELLM_UI_ALLOWED_CIDRS to CIDRs to restrict it, or off to remove it.
+# Production fails closed. externalTrafficPolicy: Local keeps the client address, so the NetworkPolicy
+# admits the same CIDRs. Plain HTTP: log in at http://<host>/ui as admin with the master key.
+#
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm-ui
+  namespace: llm
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+    # NLB defaults to an internal scheme; this console is meant to be reachable
+    # from the allowlisted CIDRs, so ask for an internet-facing load balancer.
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app: litellm
+  ports:
+    - name: http
+      protocol: TCP
+      port: 80
+      targetPort: 4000
+  loadBalancerSourceRanges:
+    # __LITELLM_UI_SOURCE_RANGES__
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-ui
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      app: litellm
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        # __LITELLM_UI_IP_BLOCKS__
+      ports:
+        - protocol: TCP
+          port: 4000

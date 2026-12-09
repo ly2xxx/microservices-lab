@@ -23,7 +23,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 | `AWS_ACCESS_KEY_ID` | yes | none | infrastructure, deploy, gco-dev | AWS access key for Terraform, EKS, ECR and the gco dev workflows. |
 | `AWS_SECRET_ACCESS_KEY` | yes | none | infrastructure, deploy, gco-dev | Secret for `AWS_ACCESS_KEY_ID`. |
 | `LITELLM_MASTER_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev, pod-inspector, aws-assist-ui | The gateway's master key, also the console login (`admin` + this key) and the pod inspector's password (any user name). Without it the deploy skips the gateway and `gco dev` needs `llm: direct`. Use a long random value. |
-| `LITELLM_OLLAMA_API_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev | ollama.com key the gateway uses upstream. `scripts/litellm-up.sh` exits without it. |
+| `LITELLM_OLLAMA_API_KEY` | for the LiteLLM gateway | none | deploy, litellm, gco-dev | ollama.com key the gateway uses upstream. `litellm/deploy/up.sh` exits without it. |
 | `GCO_DEV_ADMIN_TOKEN` | for gco dev instances | none | gco-dev | Admin token written to each instance's `secrets.toml` (open the instance with `?admin=<token>`). |
 | `GCO_OLLAMA_API_KEY` | no | none | gco-dev | ollama.com key for an instance started with `llm: direct`. |
 | `GCO_LEAGUE_UPLOAD_CODE` | no | none | gco-dev | League upload code for gco's scorecard submissions on an `llm: litellm` instance; without it the feature stays off. |
@@ -40,7 +40,7 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 | `S3_AWS_REGION` | no | `ap-east-1` | deploy, s3-storage | May be a variable or a secret. Region of the bucket s3-storage serves videos from. |
 | `S3_BUCKET` | no | `tfstate-940104440342-ap-east-1` | deploy, s3-storage | May be a variable or a secret. Bucket s3-storage serves videos from. |
 | `S3_KEY_PREFIX` | no | `ai-agents-on-eks/` | deploy, s3-storage | May be a variable or a secret. Key prefix of the videos in the bucket. |
-| `FREE_TIER_ONLY` | no | `true` | infrastructure, deploy | Unless `false`, the setup job's preflight (`scripts/preflight-node-type.sh`) refuses a node instance type that isn't free-tier eligible (an AWS Free plan account can launch nothing else). |
+| `FREE_TIER_ONLY` | no | `true` | infrastructure, deploy | Unless `false`, the setup job's preflight (`platform/preflight-node-type.sh`) refuses a node instance type that isn't free-tier eligible (an AWS Free plan account can launch nothing else). |
 | `DEPLOY_PROFILE` | no | `dev` | deploy, litellm, gco-dev, pod-inspector, aws-assist-ui | `dev` or `production`. Decides the LiteLLM console's default: dev opens it to the internet (with a warning), production fails closed. See README `## LiteLLM console`. Also the pod inspector's: dev (with `LITELLM_MASTER_KEY`) gets a public load balancer, production none (README `## Pod inspector`). |
 | `LITELLM_UI_ALLOWED_CIDRS` | no | blank | deploy, litellm, gco-dev | Who reaches the LiteLLM console: blank (dev: open to `0.0.0.0/0`; production: removed), `off` (removed), or comma-separated CIDRs (restricted). |
 | `GCO_OLLAMA_MODEL` | no | none | gco-dev | Model for an instance started with `llm: direct`. |
@@ -63,8 +63,8 @@ workflow), `video-streaming`, `s3-storage`, `db` (MongoDB), `litellm` (the LiteL
 
 ## Service environment
 
-Set in `kubernetes/deploy.yaml`; the deploy renders the `S3_*` values from the GitHub settings above. The pod
-inspector's are set in `kubernetes/pod-inspector.yaml` (see `pod-inspector/README.md`).
+Set in `flixtube/deploy/flixtube.yaml`; the deploy renders the `S3_*` values from the GitHub settings above. The pod
+inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspector/README.md`).
 
 | Name | Required | Default | Used by | What it does |
 | :-- | :-- | :-- | :-- | :-- |
@@ -76,7 +76,7 @@ inspector's are set in `kubernetes/pod-inspector.yaml` (see `pod-inspector/READM
 | `CB_RESET_TIMEOUT_MS` | no | `15000` (manifest) | s3-storage | How long the open circuit breaker waits before trying S3 again. |
 | `S3_CONNECTION_TIMEOUT_MS` | no | `1000` (manifest) | s3-storage | Timeout for connecting to S3. |
 | `S3_REQUEST_TIMEOUT_MS` | no | `3000` (manifest) | s3-storage | Timeout for one S3 request. |
-| `AWS_ACCESS_KEY_ID` | yes | from Secret `s3-storage-secrets` | s3-storage | The key s3-storage reads the bucket with; `scripts/deploy.sh` makes the Secret from the deploy's AWS credentials. |
+| `AWS_ACCESS_KEY_ID` | yes | from Secret `s3-storage-secrets` | s3-storage | The key s3-storage reads the bucket with; `flixtube/deploy/up.sh` makes the Secret from the deploy's AWS credentials. |
 | `AWS_SECRET_ACCESS_KEY` | yes | from Secret `s3-storage-secrets` | s3-storage | Secret for that key, from the same Secret. |
 | `DBHOST` | yes | `mongodb://db:27017` (manifest) | video-streaming, db | MongoDB address. |
 | `DBNAME` | yes | `video-streaming` (manifest) | video-streaming, db | MongoDB database. |
@@ -93,7 +93,7 @@ inspector's are set in `kubernetes/pod-inspector.yaml` (see `pod-inspector/READM
 
 ## gco dev instance settings
 
-Written by `scripts/gco-dev-up.sh` into each instance's `secrets.toml` (Secret `gco-secrets`), from the GitHub
+Written by `gco-dev/deploy/up.sh` into each instance's `secrets.toml` (Secret `gco-secrets`), from the GitHub
 settings above; only non-empty values are written. Read them back with
 `kubectl get secret gco-secrets -n gco-<user> -o jsonpath='{.data.secrets\.toml}' | base64 -d`.
 
@@ -104,5 +104,5 @@ settings above; only non-empty values are written. Read them back with
 | `OLLAMA_MODEL` | no | none | gco-dev | From `GCO_OLLAMA_MODEL` (`llm: direct` only). |
 | `LITELLM_API_KEY` | for the LiteLLM route | none | gco-dev, litellm | From `LITELLM_MASTER_KEY` (`llm: litellm`): the key gco presents to the gateway. |
 | `LITELLM_BASE_URL` | for the LiteLLM route | none | gco-dev, litellm | `http://litellm.llm.svc.cluster.local:4000` on `llm: litellm`. |
-| `GCO_CHECKPOINT_DB_URL` | for scorecard submissions | none | gco-dev, litellm | The instance's own database in the shared Postgres (`scripts/gco-dev-db.sh`), made by each `llm: litellm` run. |
+| `GCO_CHECKPOINT_DB_URL` | for scorecard submissions | none | gco-dev, litellm | The instance's own database in the shared Postgres (`gco-dev/deploy/db.sh`), made by each `llm: litellm` run. |
 | `LEAGUE_UPLOAD_CODE` | for scorecard submissions | none | gco-dev | From `GCO_LEAGUE_UPLOAD_CODE`; with `GCO_CHECKPOINT_DB_URL` it turns scorecard submissions on. |

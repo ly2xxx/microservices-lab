@@ -51,7 +51,7 @@ IMAGE = "python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243
 
 
 def _text(name: str) -> str:
-    return (ROOT / "kubernetes" / name).read_text(encoding="utf-8")
+    return (ROOT / "pod-inspector" / "deploy" / name).read_text(encoding="utf-8")
 
 
 def _manifest(name: str) -> list:
@@ -75,7 +75,7 @@ def test_manifests_as_text_read_only_rbac_pinned_image_and_internet_facing_nlb()
     for probe in ("readinessProbe", "livenessProbe"):
         assert re.search(probe + r":\n\s+httpGet:\n\s+path: /healthz\n\s+port: 8080\n", text), probe
     assert re.search(r"requests:\n\s+cpu: 25m\n\s+memory: 48Mi\n\s+limits:\n\s+memory: 128Mi\n", text)
-    public = _text("pod-inspector-public.yaml")
+    public = _text("public.yaml")
     for line in ("name: pod-inspector-public", "namespace: pod-inspector", "type: LoadBalancer", "app: pod-inspector",
                  "port: 80", "targetPort: 8080", "service.beta.kubernetes.io/aws-load-balancer-type: nlb",
                  "service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing"):
@@ -149,7 +149,7 @@ def test_pod_inspector_clusterip_service():
 
 
 def test_pod_inspector_public_service_manifest():
-    [service] = _manifest("pod-inspector-public.yaml")
+    [service] = _manifest("public.yaml")
     assert (service["kind"], service["metadata"]["name"], service["metadata"]["namespace"]) == (
         "Service", "pod-inspector-public", "pod-inspector")
     spec = service["spec"]
@@ -197,7 +197,7 @@ def _fake_env(tmp_path, overrides, hostname="inspector.example"):
 
 def _run_up(tmp_path, overrides, hostname="inspector.example"):
     env, record = _fake_env(tmp_path, overrides, hostname)
-    proc = subprocess.run(["bash", "scripts/pod-inspector-up.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+    proc = subprocess.run(["bash", "pod-inspector/deploy/up.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
                           timeout=60)
     return proc, record
 
@@ -219,7 +219,7 @@ def test_up_invalid_profile_exits_2_without_kubectl(tmp_path):
 def test_up_empty_profile_with_token_applies_public_service(tmp_path):
     proc, record = _run_up(tmp_path, {"POD_INSPECTOR_TOKEN": "tok"})
     assert proc.returncode == 0, proc.stderr
-    assert any(c["args"][:2] == ["apply", "-f"] and "pod-inspector-public" in c["args"][2] for c in _calls(record))
+    assert any(c["args"][:2] == ["apply", "-f"] and c["args"][2] == "pod-inspector/deploy/public.yaml" for c in _calls(record))
 
 
 def _order(calls) -> list:
@@ -228,7 +228,7 @@ def _order(calls) -> list:
         args, stdin = call["args"], call["stdin"]
         if args[:2] == ["rollout", "status"]:
             steps.append("rollout")
-        elif "pod-inspector-public" in " ".join(args):
+        elif "pod-inspector-public" in " ".join(args) or "pod-inspector/deploy/public.yaml" in args:
             if "public" not in steps:
                 steps.append("public")
         elif "kind: Deployment" in stdin:
@@ -292,7 +292,7 @@ def test_up_production_and_no_token_do_not_apply_public_service_or_read_hostname
     proc, record = _run_up(tmp_path, overrides)
     assert proc.returncode == 0, proc.stderr
     for call in _calls(record):
-        assert not (call["args"][:2] == ["apply", "-f"] and "pod-inspector-public" in call["args"][2])
+        assert not (call["args"][:2] == ["apply", "-f"] and call["args"][2] == "pod-inspector/deploy/public.yaml")
         assert call["args"][:3] != ["get", "service", "pod-inspector-public"]
     assert "::warning" not in proc.stdout
 
@@ -338,13 +338,13 @@ def test_up_configmap_holds_the_code_exactly(tmp_path):
 def test_up_configmap_survives_a_last_line_without_newline(tmp_path):
     # A copy of the files the script reads, with app.py missing its final newline.
     root = tmp_path / "repo"
-    for rel in ("scripts/pod-inspector-up.sh", "kubernetes/pod-inspector.yaml", "kubernetes/pod-inspector-public.yaml",
+    for rel in ("pod-inspector/deploy/up.sh", "pod-inspector/deploy/pod-inspector.yaml", "pod-inspector/deploy/public.yaml",
                 "pod-inspector/index.html"):
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
     (root / "pod-inspector" / "app.py").write_text("print('no newline at the end')", encoding="utf-8")
     env, record = _fake_env(tmp_path, {"DEPLOY_PROFILE": "production", "POD_INSPECTOR_TOKEN": "tok"})
-    proc = subprocess.run(["bash", "scripts/pod-inspector-up.sh"], cwd=root, env=env, capture_output=True, text=True,
+    proc = subprocess.run(["bash", "pod-inspector/deploy/up.sh"], cwd=root, env=env, capture_output=True, text=True,
                           timeout=60)
     assert proc.returncode == 0, proc.stderr
     [stdin] = [c["stdin"] for c in _calls(record) if "kind: ConfigMap" in c["stdin"]]
@@ -357,7 +357,7 @@ def test_up_configmap_survives_a_last_line_without_newline(tmp_path):
 
 def test_down_deletes_namespace_and_cluster_scoped_rbac_in_order(tmp_path):
     env, record = _fake_env(tmp_path, {})
-    proc = subprocess.run(["bash", "scripts/pod-inspector-down.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+    proc = subprocess.run(["bash", "pod-inspector/deploy/down.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
                           timeout=60)
     assert proc.returncode == 0, proc.stderr
     assert [c["args"] for c in _calls(record)] == [
@@ -400,7 +400,7 @@ def _setup_fake_aws(tmp_path, tags_by_arn):
 
 
 def _sweep(env):
-    return subprocess.run(["bash", "scripts/sweep-litellm-ui-lb.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
+    return subprocess.run(["bash", "platform/sweep-service-nlb.sh"], cwd=ROOT, env=env, capture_output=True, text=True,
                           timeout=60)
 
 
@@ -427,7 +427,7 @@ def test_sweep_requires_aws_region(tmp_path):
     assert deletes.read_text() == ""
 
 
-@pytest.mark.parametrize("script", ["scripts/pod-inspector-up.sh", "scripts/pod-inspector-down.sh"])
+@pytest.mark.parametrize("script", ["pod-inspector/deploy/up.sh", "pod-inspector/deploy/down.sh"])
 def test_scripts_pass_bash_syntax_check(script):
     assert subprocess.run(["bash", "-n", script], cwd=ROOT, capture_output=True, text=True).returncode == 0
 
@@ -464,7 +464,7 @@ def test_deploy_step_follows_the_controller_and_litellm():
     assert names.index("Install AWS Load Balancer Controller") < names.index("Deploy pod inspector")
     step = _step_block(block, "Deploy pod inspector")
     for part in ("POD_INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}", "DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}",
-                 "run: bash ./scripts/pod-inspector-up.sh"):
+                 "run: bash pod-inspector/deploy/up.sh"):
         assert part in step, part
     assert "if:" not in step
 
@@ -474,7 +474,7 @@ def test_destroy_delete_step_is_immediately_after_litellm_delete():
     names = _step_names(block)
     name = "Delete pod inspector (releases its load balancer)"
     assert names.index(name) == names.index("Delete LiteLLM (releases its volume and load balancer)") + 1
-    assert 'run: bash ./scripts/pod-inspector-down.sh || echo "No pod inspector to delete."' in _step_block(block, name)
+    assert 'run: bash pod-inspector/deploy/down.sh || echo "No pod inspector to delete."' in _step_block(block, name)
     assert names.index(name) < names.index("Delete node groups (EKS refuses to delete a cluster that has them)")
 
 
@@ -484,7 +484,7 @@ def test_sweep_step_is_immediately_after_litellm_sweep_and_always_runs():
     name = "Sweep orphaned pod inspector load balancer"
     assert names.index(name) == names.index("Sweep orphaned LiteLLM UI load balancer") + 1
     step = _step_block(block, name)
-    for part in ("if: always()", "SERVICE_NAME: pod-inspector/pod-inspector-public", "run: bash scripts/sweep-litellm-ui-lb.sh"):
+    for part in ("if: always()", "SERVICE_NAME: pod-inspector/pod-inspector-public", "run: bash platform/sweep-service-nlb.sh"):
         assert part in step, part
 
 
@@ -588,9 +588,9 @@ def test_deploy_pod_inspector_step_sets_audit_regions():
 
 def test_pod_inspector_manifest_has_no_aws_key_env():
     keys = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN")
-    manifest = (ROOT / "kubernetes" / "pod-inspector.yaml").read_text(encoding="utf-8")
+    manifest = (ROOT / "pod-inspector" / "deploy" / "pod-inspector.yaml").read_text(encoding="utf-8")
     step = _step_block(_job_block(WORKFLOW.read_text(encoding="utf-8"), "deploy"), "Deploy pod inspector")
-    script = (ROOT / "scripts" / "pod-inspector-up.sh").read_text(encoding="utf-8")
+    script = (ROOT / "pod-inspector" / "deploy" / "up.sh").read_text(encoding="utf-8")
     for key in keys:
         assert key not in manifest and key not in step and key not in script, key
 

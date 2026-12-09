@@ -1,7 +1,7 @@
 name: gco dev sweep
 
 #
-# Hourly: deletes gco dev instances whose expiry has passed (see scripts/gco-dev-sweep.sh).
+# Hourly: deletes gco dev instances whose expiry has passed (see gco-dev/deploy/sweep.sh).
 # Does nothing, successfully, while the EKS cluster doesn't exist.
 #
 
@@ -52,4 +52,4 @@ jobs:
       - name: Run gco dev sweep
         if: steps.cluster.outputs.exists == 'true'
         run: |
-          bash ./scripts/gco-dev-sweep.sh
+          bash ./gco-dev/deploy/sweep.sh

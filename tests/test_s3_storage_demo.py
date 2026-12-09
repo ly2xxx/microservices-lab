@@ -8,7 +8,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEPLOY = ROOT / "kubernetes" / "deploy.yaml"
+DEPLOY = ROOT / "flixtube" / "deploy" / "flixtube.yaml"
 TERRAFORM = ROOT / "terraform" / "kubernetes-cluster.tf"
 POLICY = ROOT / "s3-storage" / "demo" / "s3-outage-networkpolicy.yaml"
 DEMO_README = ROOT / "s3-storage" / "demo" / "README.md"

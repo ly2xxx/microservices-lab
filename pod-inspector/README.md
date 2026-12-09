@@ -47,7 +47,7 @@ A Kubernetes API answer of 400 to 404 keeps its status; anything else, or an unr
 
 ## AWS cost audit
 
-The page's second view, **AWS cost audit**, does what `scripts/aws-cost-audit.ps1` does: the account identity,
+The page's second view, **AWS cost audit**, does what `tools/aws-cost-audit.ps1` does: the account identity,
 daily usage by service for the last 8 days and today so far, a
 side-by-side usage-type table for yesterday and today so far (Cost Explorer), and for each region
 in `AUDIT_REGIONS` an inventory of what bills by the hour (running EC2, load balancers, Classic ELBs, unattached EBS
@@ -80,7 +80,7 @@ The role's policy allows exactly `sts:GetCallerIdentity`, `ce:GetCostAndUsage`, 
 `elasticloadbalancing:DescribeLoadBalancers` and `eks:ListClusters`.
 
 **Adding a check:** append a `Check(id, title, run)` to `CHECKS` in `audit.py` (`run(client, region)` returns a list
-of dicts of strings), add its IAM action to the role, and add it to `scripts/aws-cost-audit.ps1` if you keep both.
+of dicts of strings), add its IAM action to the role, and add it to `tools/aws-cost-audit.ps1` if you keep both.
 The page renders any check without changes. `tests/test_pod_inspector_deploy.py` fails if an action the audit
 calls is missing from the role.
 

@@ -60,7 +60,7 @@ def test_terraform_cluster_autoscaler_pod_identity_association():
 
 # ---------------------------------------------------------------- the manifest and its apply script
 
-MANIFEST = "kubernetes/cluster-autoscaler.yaml"
+MANIFEST = "platform/cluster-autoscaler.yaml"
 FAKE_KUBECTL = """#!/usr/bin/env bash
 echo "$*" >> "$KUBECTL_CALLS/calls"
 if [ "$1" = "apply" ]; then cat > "$KUBECTL_CALLS/stdin"; fi
@@ -75,7 +75,7 @@ def _run_script(tmp_path: Path, env_overrides: dict[str, str]) -> subprocess.Com
     (bin_dir / "kubectl").chmod(0o755)
     env = {k: v for k, v in os.environ.items() if k not in ("EKS_CLUSTER_NAME", "FAKE_FAIL_ON")}
     env.update(env_overrides, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", KUBECTL_CALLS=str(tmp_path))
-    return subprocess.run(["bash", "scripts/cluster-autoscaler-up.sh"], cwd=REPO_ROOT, env=env, text=True,
+    return subprocess.run(["bash", "platform/cluster-autoscaler-up.sh"], cwd=REPO_ROOT, env=env, text=True,
                           capture_output=True)
 
 
@@ -135,7 +135,7 @@ def test_cluster_autoscaler_script_fails_when_rollout_fails(tmp_path):
 
 
 def test_cluster_autoscaler_script_passes_bash_syntax_check():
-    assert subprocess.run(["bash", "-n", "scripts/cluster-autoscaler-up.sh"], cwd=REPO_ROOT).returncode == 0
+    assert subprocess.run(["bash", "-n", "platform/cluster-autoscaler-up.sh"], cwd=REPO_ROOT).returncode == 0
 
 
 # ---------------------------------------------------------------- deploy step and workload requests
@@ -160,12 +160,12 @@ def test_deploy_workflow_has_cluster_autoscaler_step_after_kubeconfig():
     assert names.index("Deploy cluster autoscaler") == names.index("Update kubeconfig for EKS") + 1
     assert names.index("Deploy to EKS") == names.index("Deploy cluster autoscaler") + 1
     block = steps["Deploy cluster autoscaler"]
-    assert "run: bash ./scripts/cluster-autoscaler-up.sh" in block
+    assert "run: bash ./platform/cluster-autoscaler-up.sh" in block
     assert "EKS_CLUSTER_NAME: ${{ env.EKS_CLUSTER_NAME }}" in block
 
 
 def test_deploy_manifest_container_requests():
-    manifest = read("kubernetes/deploy.yaml")
+    manifest = read("flixtube/deploy/flixtube.yaml")
     for name, cpu, memory in (("db", "100m", "256Mi"), ("s3-storage", "50m", "128Mi"),
                               ("video-streaming", "50m", "128Mi")):
         container = _container_block(manifest, name)
@@ -174,6 +174,6 @@ def test_deploy_manifest_container_requests():
 
 
 def test_gco_dev_pod_template_has_safe_to_evict_annotation():
-    manifest = read("kubernetes/gco-dev.yaml")
+    manifest = read("gco-dev/deploy/gco-dev.yaml")
     template = manifest[manifest.index("  template:\n"):manifest.index("    spec:\n")]
     assert 'cluster-autoscaler.kubernetes.io/safe-to-evict: "true"' in template
