@@ -22,6 +22,7 @@ client use the same API. Built in 6 pieces, in order, merged into `epic/aws-assi
   `hmac.compare_digest`. No script or log prints a token, a password or `DATABASE_URL`.
 - **No new GitHub secrets or variables**: reuse `LITELLM_MASTER_KEY`, `S3_BUCKET`, `S3_AWS_REGION`. A new env name
   a manifest or workflow reads goes into `docs/settings.md` in the same piece (`tests/test_settings_doc.py`).
+- **A phase that changes a file also updates every test that pins it** (see Facts), and never freezes such a test.
 - **Tests read the working tree only**: never `git show`, a tag or a commit (a clone may not have them).
 - **Tests**: pytest, offline: no Postgres, LiteLLM, AWS or Docker. Storage goes through `store.Store`;
   `store.MemoryStore` is the test double, and `PostgresStore`'s SQL is checked as text. LiteLLM is a local fake
@@ -66,6 +67,11 @@ Read from the code on 2026-12-10 (main at 5b37f21).
 - Base image `python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`.
 - `mcp==1.30.0`: `from mcp.server.fastmcp import FastMCP`; `@server.tool()`; `await server.list_tools()` (items
   have `.name`, `.inputSchema`); `await server.call_tool(name, args)` returns a list whose items' `.text` is JSON.
+- Tests that pin the LiteLLM network policies: `tests/test_litellm_db.py` asserts NetworkPolicy `litellm-db`'s
+  ingress has exactly one `namespaceSelector` (the gco-dev one); `tests/test_litellm_gateway.py` asserts NetworkPolicy
+  `litellm` has exactly two (`gco-dev`, `llm`); `tests/test_gco_dev_checkpoint_db.py` reads `litellm-db`'s `from` list.
+  Admitting `aws-assist` changes those counts, so the phase that adds it updates them. Never label `aws-assist` with
+  `app.kubernetes.io/part-of: gco-dev` (the gco dev sweep deletes namespaces with that label).
 - The pipeline's test environment installs a root `requirements-dev.txt`; otherwise only pytest (`yaml` is absent;
   tests use `pytest.importorskip("yaml")`).
 
@@ -109,8 +115,10 @@ The admin can create learners; a learner logs in with their own name and token.
   `created_at`), `messages` (`id bigserial`, `conversation_id`, `learner_id`, `question`, `answer jsonb`,
   `schema_version`, `model`, `prompt_tokens`, `completion_tokens`, `latency_ms`, `quiz_choice` null, `created_at`),
   `progress` (`learner_id`, `domain`, `service`, `quiz_correct`, `quiz_total`, `last_seen`; key the first three).
-  Row-level security ENABLE + FORCE on the last three, policy `learner_rows`: `learner_id =
-  current_setting('app.learner_id', true)::int OR current_setting('app.admin', true) = 'on'`.
+  Row-level security ENABLE + FORCE on the last three, policy `learner_rows` (USING and WITH CHECK): `learner_id =
+  NULLIF(current_setting('app.learner_id', true), '')::int OR current_setting('app.admin', true) = 'on'` (the admin
+  sets `''`, and `''::int` is an error). `add_message` inserts only into the learner's own conversation (the foreign
+  key ignores row-level security).
 - `aws-assist-ui/models.py`: Pydantic `Learner`, `Conversation`, `Message`. `aws-assist-ui/store.py`: `Store`
   (`create_learner`, `list_learners`, `learner_by_name`, `disable_learner`, `create_conversation`,
   `list_conversations`, `get_conversation(learner_id, id)` (None if not theirs), `add_message`,
@@ -162,6 +170,7 @@ The page gets a Tutor tab beside the unchanged diagram.
 - `POST /api/messages/<id>/quiz {"choice"}` → `{"correct", "answer_index", "explanation"}`, one attempt (409 again);
   updates `progress` for `(exam_domain, services[0])`. `GET /api/progress` (admin: `?learner=<name>`) →
   `{"domains": [{"domain", "weight", "quiz_correct", "quiz_total", "topics_seen"}]}`; a progress strip on the page.
+- `/` and `/api/graph` accept a learner's login too (today only `ASSIST_UI_TOKEN`), so learners can open the page.
 - The diagram's node detail gets **Explain this**: a new `explain` conversation with `node_id`, asking about that
   node. Admin view: learners list, Add learner (token shown once), Disable.
 
