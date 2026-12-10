@@ -33,8 +33,8 @@ class DuplicateLearner(Exception):
     """A learner with this name already exists."""
 
 
-class LearnerNotFound(Exception):
-    """No learner has this name."""
+class LearnerNotFound(LookupError):
+    """No such learner, or the conversation is not this learner's."""
 
 
 def _hash(token: str) -> str:
@@ -150,7 +150,7 @@ class MemoryStore(Store):
                     model: str, prompt_tokens: int, completion_tokens: int, latency_ms: int,
                     quiz_choice: str | None = None) -> Message:
         if self.get_conversation(learner_id, conversation_id) is None:
-            raise LookupError("no such conversation for this learner")
+            raise LearnerNotFound("no such conversation for this learner")
         message = Message(id=next(self._message_ids), conversation_id=conversation_id, learner_id=learner_id,
                           question=question, answer=answer, schema_version=schema_version, model=model,
                           prompt_tokens=prompt_tokens, completion_tokens=completion_tokens, latency_ms=latency_ms,
@@ -214,7 +214,7 @@ class PostgresStore(Store):
             row = cur.fetchone()
         if row is None or row["disabled"] or not hmac.compare_digest(row["token_sha256"], _hash(token)):
             return None
-        return Learner(**row)
+        return Learner(**{k: v for k, v in row.items() if k != "token_sha256"})
 
     def disable_learner(self, name: str) -> Learner | None:
         with self._tx(None, True) as cur:
@@ -258,7 +258,7 @@ class PostgresStore(Store):
                  latency_ms, quiz_choice, conversation_id, learner_id))
             row = cur.fetchone()
         if row is None:
-            raise LookupError("no such conversation for this learner")
+            raise LearnerNotFound("no such conversation for this learner")
         return Message(**row)
 
     def questions_today(self, learner_id: int) -> int:

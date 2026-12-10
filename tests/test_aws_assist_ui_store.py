@@ -21,7 +21,7 @@ SCHEMA = (ROOT / "aws-assist-ui" / "schema.sql").read_text(encoding="utf-8")
 POLICY = "learner_id = NULLIF(current_setting('app.learner_id', true), '')::int OR current_setting('app.admin', true) = 'on'"
 
 
-def test_schema_has_idempotent_ddl_and_rls():
+def test_schema_sql_has_tables_constraints_and_learner_rows_policies():
     for table in ("learners", "conversations", "messages", "progress"):
         assert f"CREATE TABLE IF NOT EXISTS {table} (" in SCHEMA, table
     for column in ("token_sha256 text NOT NULL", "disabled boolean NOT NULL DEFAULT false",
@@ -43,7 +43,7 @@ def test_schema_has_idempotent_ddl_and_rls():
     assert "ROW LEVEL SECURITY" not in SCHEMA.split("CREATE TABLE IF NOT EXISTS conversations")[0].split("CREATE TABLE IF NOT EXISTS learners")[1]
 
 
-def test_models_expose_required_fields():
+def test_models_expose_expected_fields():
     assert set(models.Learner.model_fields) == {"id", "name", "disabled", "created_at"}
     assert set(models.Conversation.model_fields) == {"id", "learner_id", "mode", "title", "node_id", "created_at"}
     assert set(models.Message.model_fields) == {
@@ -51,7 +51,7 @@ def test_models_expose_required_fields():
         "completion_tokens", "latency_ms", "quiz_choice", "created_at"}
 
 
-def test_memory_store_hashes_token_and_compares_with_compare_digest():
+def test_memory_store_hashes_token_and_verifies():
     s = store.MemoryStore()
     learner, token = s.create_learner("alice")
     assert isinstance(token, str) and len(token) >= 32
@@ -69,14 +69,17 @@ def test_memory_store_rejects_invalid_names(name):
         store.MemoryStore().create_learner(name)
 
 
-def test_memory_store_rejects_duplicates():
+def test_memory_store_duplicate_and_disable():
     s = store.MemoryStore()
-    s.create_learner("alice")
+    learner, token = s.create_learner("alice")
     with pytest.raises(store.DuplicateLearner):
         s.create_learner("alice")
+    disabled = s.disable_learner("alice")
+    assert disabled.disabled is True and disabled.id == learner.id
+    assert s.verify_token("alice", token) is None
 
 
-def test_memory_store_disable_and_conversation_scope():
+def test_memory_store_get_conversation_is_learner_scoped():
     s = store.MemoryStore()
     alice, token = s.create_learner("alice")
     bob, _ = s.create_learner("bob")
@@ -84,7 +87,7 @@ def test_memory_store_disable_and_conversation_scope():
     assert s.get_conversation(alice.id, conversation.id) is None
     assert s.get_conversation(bob.id, conversation.id) == conversation
     assert s.list_conversations(alice.id) == [] and s.list_conversations(bob.id) == [conversation]
-    with pytest.raises(LookupError):
+    with pytest.raises(store.LearnerNotFound):
         s.add_message(alice.id, conversation.id, "q", {}, 1, "summary", 0, 0, 0)
     assert s.disable_learner("alice").disabled is True
     assert s.learner_by_name("alice").disabled is True
@@ -94,13 +97,17 @@ def test_memory_store_disable_and_conversation_scope():
         s.create_conversation(bob.id, "chat", "x")
 
 
-def test_memory_store_questions_today_and_record_quiz():
+def test_memory_store_add_message_requires_owned_conversation():
     s = store.MemoryStore()
     learner, _ = s.create_learner("alice")
     conversation = s.create_conversation(learner.id, "quiz", "IAM")
     message = s.add_message(learner.id, conversation.id, "What is a role?", {"summary": "x"}, 1, "summary", 5, 6, 7)
     assert isinstance(message, models.Message) and message.answer == {"summary": "x"}
     assert s.questions_today(learner.id) == 1
+    other, _ = s.create_learner("bob")
+    with pytest.raises(store.LearnerNotFound):
+        s.add_message(other.id, conversation.id, "q", {}, 1, "summary", 0, 0, 0)
+    assert s.questions_today(other.id) == 0
     s.record_quiz(learner.id, "secure", "iam", 1, 1)
     s.record_quiz(learner.id, "secure", "iam", 1, 2)
     progress = s._progress[(learner.id, "secure", "iam")]
@@ -141,7 +148,7 @@ class _FakeConnection:
         return False
 
 
-def test_postgres_store_applies_schema_and_sets_config(monkeypatch):
+def test_postgres_store_applies_schema_on_construction(monkeypatch):
     calls, rows, connects = [], [], []
 
     def connect(url, **kwargs):
@@ -166,7 +173,22 @@ def test_postgres_store_add_message_only_into_own_conversation(monkeypatch):
     calls = []
     monkeypatch.setattr(store.psycopg, "connect", lambda url, **kw: _FakeConnection(calls, []))
     s = store.PostgresStore("postgresql://example")
-    with pytest.raises(LookupError):  # no row back: the conversation is not this learner's
+    with pytest.raises(store.LearnerNotFound):  # no row back: the conversation is not this learner's
         s.add_message(3, uuid.uuid4(), "q", {}, 1, "summary", 0, 0, 0)
     insert = next(sql for sql, _ in calls if sql.startswith("INSERT INTO messages"))
     assert "FROM conversations c WHERE c.id = %s AND c.learner_id = %s" in insert
+
+
+def test_postgres_store_tx_sets_learner_and_admin_config(monkeypatch):
+    calls = []
+    monkeypatch.setattr(store.psycopg, "connect", lambda url, **kw: _FakeConnection(calls, []))
+    s = store.PostgresStore("postgresql://example")
+    calls.clear()
+    with s._tx(7, False):
+        pass
+    with s._tx(None, True):
+        pass
+    assert calls == [("SELECT set_config('app.learner_id', %s, true)", ("7",)),
+                     ("SELECT set_config('app.admin', %s, true)", ("off",)),
+                     ("SELECT set_config('app.learner_id', %s, true)", ("",)),
+                     ("SELECT set_config('app.admin', %s, true)", ("on",))]
