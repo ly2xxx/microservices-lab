@@ -4,12 +4,20 @@ builds and pushes it before the AWS assist UI deploy.
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ".github/workflows/deploy.yaml"
-APPROVED = "sdlc/037-aws-assist-tutor-piece-1-ship/approved"
+# The deploy job's steps before this piece, in order (read from the working tree only, never from git history).
+DEPLOY_STEPS_BEFORE = [
+    "Checkout", "Install test dependencies (video-streaming)", "Test video-streaming",
+    "Install test dependencies (s3-storage)", "Test s3-storage", "Configure AWS credentials",
+    "Preflight — cluster and ECR repositories must exist", "Login to Amazon ECR", "Build images", "Push images to ECR",
+    "Update kubeconfig for EKS", "Deploy cluster autoscaler", "Deploy to EKS", "Install AWS Load Balancer Controller",
+    "Deploy LiteLLM gateway", "Deploy pod inspector", "Deploy AWS assist UI", "Seed database fixture (idempotent)",
+    "Resolve LoadBalancer endpoint", "Install end-to-end dependencies", "Run end-to-end deployment checks",
+    "Upload Playwright report",
+]
 
 
 def _read(path: str) -> str:
@@ -55,14 +63,22 @@ def test_deploy_workflow_builds_aws_assist_ui_after_existing_images():
 
 def test_deploy_workflow_passes_aws_assist_ui_image_to_deploy_step():
     block = _step_block(_read(WORKFLOW), "Deploy AWS assist UI")
-    assert "AWS_ASSIST_UI_IMAGE" in block and "aws-assist-ui/deploy/up.sh" in block
+    env = block[block.index("env:"):block.index("run:")]
+    assert re.search(r"^\s+AWS_ASSIST_UI_IMAGE: \$\{\{ env\.AWS_ASSIST_UI_IMAGE \}\}$", env, re.M)
+    assert "run: bash aws-assist-ui/deploy/up.sh" in block
+
+
+def _deploy_job(text: str) -> str:
+    start = text.index("\n  deploy:\n")
+    end = re.search(r"^  [a-z-]+:$", text[start + 12:], re.M)
+    return text[start:start + 12 + end.start()]
 
 
 def test_existing_workflow_step_names_are_unchanged():
-    old = subprocess.run(["git", "show", f"{APPROVED}:{WORKFLOW}"], cwd=ROOT, check=True, text=True,
-                         capture_output=True).stdout
-    new_names = iter(_step_names(_read(WORKFLOW)))
-    assert all(name in new_names for name in _step_names(old))  # old names, in order, within the new list
+    names = _step_names(_deploy_job(_read(WORKFLOW)))
+    remaining = iter(names)
+    assert all(name in remaining for name in DEPLOY_STEPS_BEFORE), names  # same names, same order
+    assert "Build and push AWS assist UI image" in names
 
 
 def test_settings_doc_documents_aws_assist_ui_image():
