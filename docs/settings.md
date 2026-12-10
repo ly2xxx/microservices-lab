@@ -90,6 +90,7 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `AWS_ENDPOINT_URL` | no | none (real AWS) | pod-inspector, aws-assist-ui | Replaces every AWS host of the cost audit; used by tests with a fake AWS server. In the cluster the audit's credentials come from EKS Pod Identity. |
 | `ASSIST_UI_TOKEN` | no | none (no login) | aws-assist-ui | Login password for the AWS assist UI (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `aws-assist-ui`. |
 | `REGIONS` | no | `eu-west-1` (the deploy passes `AWS_REGION`,`S3_AWS_REGION`) | aws-assist-ui | Comma-separated regions the AWS assist UI draws. |
+| `AWS_ASSIST_UI_IMAGE` | yes | set by the deploy | deploy, aws-assist-ui | Not a setting: the versioned ECR image the deploy workflow builds and pushes (step `Build and push AWS assist UI image`) and `aws-assist-ui/deploy/up.sh` runs. |
 
 ## gco dev instance settings
 

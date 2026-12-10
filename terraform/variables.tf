@@ -21,7 +21,7 @@ variable "kubernetes_version" {
 variable "ecr_repositories" {
   description = "Names of the ECR repositories to create, one per custom microservice image."
   type        = list(string)
-  default     = ["video-streaming", "s3-storage", "gco"]
+  default     = ["video-streaming", "s3-storage", "gco", "aws-assist-ui"]
 }
 
 variable "node_instance_type" {
