@@ -33,5 +33,10 @@
   order (the existing port-forward test pins it), so the new tests match those lines. `up.sh` also rejects an image
   reference outside `[A-Za-z0-9._/:@-]` (it goes into `sed`). In `tests/test_aws_assist_ui_deploy.py`, `_up` and the
   poll test pass a default image.
+- Review follow-up after the first verification (PRs #289, #290): `test_existing_workflow_step_names_are_unchanged`
+  checks the deploy job's step names against a constant list instead of `git show` on the approval tag (which fails
+  in a clone without it); the deploy-step test checks the exact `AWS_ASSIST_UI_IMAGE: ${{ env.AWS_ASSIST_UI_IMAGE }}`
+  line; the fake `docker` writes progress to stdout, so the stdout test fails if `build-image.sh` stops redirecting
+  it (checked: 5 failures without the redirects). Whole suite: 897.
 - Not testable here: a real Deploy (Terraform creating the `aws-assist-ui` repository, the image step, the pod
   starting from ECR) — closing checklist.
