@@ -21,6 +21,7 @@ case "$line" in
 esac
 case "$line" in
   *"get service"*|*"get svc"*) printf 'lb.example.com' ;;
+  *"get statefulset litellm-db"*) exit 1 ;;  # no LiteLLM Postgres here: database_url stays empty
 esac
 exit 0
 """
@@ -89,6 +90,7 @@ def test_up_deletes_configmap_and_applies_secret(run_up):
     [secret] = [d for d in docs if "kind: Secret" in d]
     # base64 in `data`, so no character of the token can break the YAML (tests/test_aws_assist_ui_deploy.py)
     assert "name: aws-assist-ui" in secret and 'token: "c2VjcmV0LXRva2Vu"' in secret
+    assert 'database_url: ""' in secret  # base64 of the empty URL: no LiteLLM Postgres
     assert "secret-token" not in proc.stdout and "secret-token" not in proc.stderr
 
 

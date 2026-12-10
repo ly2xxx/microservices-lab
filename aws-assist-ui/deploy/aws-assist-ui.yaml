@@ -1,6 +1,7 @@
 #
 # The AWS assist UI (aws-assist-ui/README.md): a read-only diagram of the cluster's AWS resources and their links.
-# aws-assist-ui/deploy/up.sh applies the Secret aws-assist-ui (token = LITELLM_MASTER_KEY), then this file with
+# aws-assist-ui/deploy/up.sh applies the Secret aws-assist-ui (token = LITELLM_MASTER_KEY; database_url, the history
+# database's URL or empty), then this file with
 # __IMAGE__ (AWS_ASSIST_UI_IMAGE, built from aws-assist-ui/Dockerfile) and __REGIONS__ replaced. Its AWS access is the
 # read-only Pod Identity role aws-assist-ui (terraform/iam.tf); it never calls the Kubernetes API, so no RBAC. The
 # public load balancer is aws-assist-ui/deploy/public.yaml (dev with a token only). Without it:
@@ -53,6 +54,11 @@ spec:
                   key: token
             - name: REGIONS
               value: "__REGIONS__"
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: aws-assist-ui
+                  key: database_url
           readinessProbe:
             httpGet:
               path: /healthz
