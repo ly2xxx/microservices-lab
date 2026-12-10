@@ -22,6 +22,7 @@ client use the same API. Built in 6 pieces, in order, merged into `epic/aws-assi
   `hmac.compare_digest`. No script or log prints a token, a password or `DATABASE_URL`.
 - **No new GitHub secrets or variables**: reuse `LITELLM_MASTER_KEY`, `S3_BUCKET`, `S3_AWS_REGION`. A new env name
   a manifest or workflow reads goes into `docs/settings.md` in the same piece (`tests/test_settings_doc.py`).
+- **Tests read the working tree only**: never `git show`, a tag or a commit (a clone may not have them).
 - **Tests**: pytest, offline: no Postgres, LiteLLM, AWS or Docker. Storage goes through `store.Store`;
   `store.MemoryStore` is the test double, and `PostgresStore`'s SQL is checked as text. LiteLLM is a local fake
   HTTP server or an injected callable. Shell scripts are tested with fake `kubectl`/`aws`/`docker` on `PATH`.
@@ -70,7 +71,13 @@ Read from the code on 2026-12-10 (main at 5b37f21).
 
 ## Done
 
-Empty.
+- **Piece 1** (PR #288): `aws-assist-ui/Dockerfile` (base above, `/app`, `USER 65534`), `aws-assist-ui/requirements.txt`,
+  root `requirements-dev.txt`, root `.dockerignore` (`*`, `!aws-assist-ui/`, `!pod-inspector/aws.py`: a new file
+  outside them needs a line), `aws-assist-ui/deploy/build-image.sh`; ECR repository `aws-assist-ui` (newest 10); deploy
+  step `Build and push AWS assist UI image` sets `AWS_ASSIST_UI_IMAGE`, passed in `Deploy AWS assist UI`'s `env`;
+  `up.sh` requires it and substitutes `__IMAGE__` (no ConfigMap). The Secret `aws-assist-ui` stays base64 `data`
+  (`token`). Tests: `test_aws_assist_ui_image.py`, `test_aws_assist_ui_release.py`, `test_aws_assist_ui_up_image.py`,
+  `test_aws_assist_ui_deploy.py` (its `_up(tmp_path, env)` passes a default image). Whole suite: 897.
 
 ## Piece 1: The module ships as an image
 
@@ -117,7 +124,8 @@ The admin can create learners; a learner logs in with their own name and token.
 - Deploy: `aws-assist-ui/deploy/db.sh create|drop` (role and database `aws_assist`, the gco pattern); `up.sh` runs
   `create` when `litellm-db` exists and stores the URL in Secret key `database_url` (else empty); env `DATABASE_URL`
   from it. NetworkPolicy `litellm-db` also admits namespace `aws-assist` (`kubernetes.io/metadata.name`). The
-  Dockerfile also copies `schema.sql`.
+  Dockerfile also copies `schema.sql`. `aws-assist-ui/README.md` describes the image, the dependencies, the new
+  settings and routes (it still says "standard library, three files").
 
 ## Piece 3: The tutor API
 

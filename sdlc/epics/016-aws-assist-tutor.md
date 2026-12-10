@@ -4,7 +4,7 @@ Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base bra
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1: The module ships as an image | microservices-lab | | | | planned |
+| 1: The module ships as an image | microservices-lab | 037-aws-assist-tutor-piece-1-ship | #284, #291 | #288 | merged |
 | 2: Learners and their history store | microservices-lab | | | | planned |
 | 3: The tutor API | microservices-lab | | | | planned |
 | 4: The tutor page | microservices-lab | | | | planned |
@@ -34,8 +34,13 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 1: open its `sdlc` issue with the design lines (rules, facts, piece-1).
+Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-2).
 
 ## Deviations and follow-ups
 
-None yet.
+- Piece 1 (feature 037): built (#285, #286, #287); the image was built and run for real in the build session.
+  Deviations: the deploy step keeps `run: bash aws-assist-ui/deploy/up.sh` with the image in `env`; the Secret stays
+  base64; kubectl argument order follows the existing tests; `up.sh` validates the image reference. Ollama's review
+  found three weak tests (a `git show` on the approval tag, a stdout test that could not see Docker output, a loose
+  env check), fixed in #289/#290 and re-verified (issue #291); the design now says tests never read git history.
+  Whole suite: 897.
