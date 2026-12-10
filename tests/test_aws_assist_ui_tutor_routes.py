@@ -372,3 +372,17 @@ def test_progress_route_admin_named_learner_and_404_unknown(server):
     assert _call(f"{base}/api/progress")[0] == 401
     store.disable_learner("alice")
     assert _call(f"{base}/api/progress?learner=alice", auth=ADMIN)[0] == 200  # a disabled learner's progress still shows
+
+
+def test_quiz_route_404_before_storing_when_the_answer_lacks_domain_or_services(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    learner = store.learner_by_name("alice")
+    conversation = store.create_conversation(learner.id, "quiz", "Q")
+    check = {"question": "Q?", "options": ["a", "b", "c", "d"], "answer_index": 1, "explanation": "E"}
+    for answer in ({"check": check, "services": ["s3"]}, {"check": check, "exam_domain": "secure"},
+                   {"check": check, "exam_domain": "secure", "services": []}, {"check": {"question": "no index"},
+                                                                             "exam_domain": "secure", "services": ["s3"]}):
+        message = store.add_message(learner.id, conversation.id, "q", answer, 1, "summary", 0, 0, 0)
+        assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, {"choice": 1})[0] == 404, answer
+        assert store.get_message(learner.id, message.id).quiz_choice is None  # nothing stored, so a retry is not 409
