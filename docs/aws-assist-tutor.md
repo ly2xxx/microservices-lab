@@ -101,6 +101,16 @@ Read from the code on 2026-12-10 (main at 5b37f21).
   store=None, collect=None, page=...)`), new cases in `test_aws_assist_ui_deploy.py` (fake kubectl:
   `LITELLM_DB_EXISTS=1` makes `litellm-db` exist). Whole suite: 957.
 
+- **Piece 3** (PR #310): `aws-assist-ui/notes/*.md` (8), `corpus.py` (`Chunk`, `load(root)`, `search(chunks, q, k)`),
+  `models.py` (`TutorAnswer`, `Citation`, `ClusterEvidence`, `CheckQuestion`, `ArchitectLensKey`, `ExamDomain`),
+  `tutor.py` (`ask(...) -> (TutorAnswer, usage)`, `TutorInvalid`), `Store.list_messages`. `app.py`: `Settings`
+  gains `litellm_url`, `litellm_api_key`, `tutor_model`, `tutor_daily_limit`; `_litellm_post`, `TutorUnavailable`,
+  `APP_CORPUS`/`_corpus_root()`, `get_graph()`; `_learner_only()` (503/401/403); routes `POST`/`GET
+  /api/conversations`, `GET /api/conversations/<uuid>` (`{conversation, messages}`; a malformed id is 404), `POST
+  …/messages` (→ `{"message"}`), `GET /api/search` (k at most 20). Retrieval: `<title> <question>`, top 6 chunks.
+  Tests: `test_aws_assist_ui_tutor_routes.py` (fixtures `server(store, settings)`, `fake_llm` replacing
+  `app._litellm_post`, `corpus_dir` setting `app.APP_CORPUS`). Whole suite: 1007.
+
 ## Piece 1: The module ships as an image
 
 The diagram works exactly as today, now from an ECR image that can carry Pydantic and the Postgres driver.
