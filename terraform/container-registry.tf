@@ -31,3 +31,24 @@ resource "aws_ecr_lifecycle_policy" "gco" {
     ]
   })
 }
+
+resource "aws_ecr_lifecycle_policy" "aws_assist_ui" {
+  repository = aws_ecr_repository.app["aws-assist-ui"].name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Keep only the newest 10 aws-assist-ui images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 10
+        }
+        action = {
+          type = "expire"
+        }
+      }
+    ]
+  })
+}
