@@ -4,7 +4,8 @@
 # namespace aws-assist, from the image AWS_ASSIST_UI_IMAGE (built and pushed by aws-assist-ui/deploy/build-image.sh;
 # the deploy workflow passes it). No ConfigMap: an old aws-assist-ui-app ConfigMap is deleted.
 #
-# Creates the history database aws_assist when the LiteLLM Postgres exists (Secret key database_url).
+# Creates the history database aws_assist when the LiteLLM Postgres exists (Secret key database_url) and, with
+# S3_BUCKET and S3_AWS_REGION set, restores the last backup into it (aws-assist-ui/deploy/restore.sh).
 #
 # Env: AWS_ASSIST_UI_IMAGE (required), AWS_ASSIST_UI_TOKEN (the deploy passes LITELLM_MASTER_KEY; empty means no
 #      login and no load balancer), DEPLOY_PROFILE (dev when unset or empty, or production), REGIONS
@@ -47,6 +48,10 @@ kubectl get namespace "$namespace" >/dev/null 2>&1 || kubectl create namespace "
 database_url=""
 if kubectl get statefulset litellm-db -n llm >/dev/null 2>&1; then
   database_url="$(bash aws-assist-ui/deploy/db.sh create)"
+  # The history a destroy backed up, into the still-empty database (before the app creates empty tables).
+  if [ -n "${S3_BUCKET:-}" ]; then
+    bash aws-assist-ui/deploy/restore.sh
+  fi
 fi
 
 # The login token and the database URL, through stdin (base64, so no character in them can break the YAML).
