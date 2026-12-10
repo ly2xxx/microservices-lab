@@ -5,7 +5,7 @@ Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base bra
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The module ships as an image | microservices-lab | 037-aws-assist-tutor-piece-1-ship | #284, #291 | #288 | merged |
-| 2: Learners and their history store | microservices-lab | | | | planned |
+| 2: Learners and their history store | microservices-lab | 038-aws-assist-tutor-piece-2-learners | #293 | | building |
 | 3: The tutor API | microservices-lab | | | | planned |
 | 4: The tutor page | microservices-lab | | | | planned |
 | 5: History survives a destroy | microservices-lab | | | | planned |
@@ -44,3 +44,8 @@ Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   found three weak tests (a `git show` on the approval tag, a stdout test that could not see Docker output, a loose
   env check), fixed in #289/#290 and re-verified (issue #291); the design now says tests never read git history.
   Whole suite: 897.
+- Piece 2 (feature 038), first plan (issue #293): phases 1-2 built (#294, #295), checked against a real Postgres 17
+  in Docker (which found the `''::int` policy error and the cross-conversation insert, both fixed). Its phase 3 adds
+  `aws-assist` to NetworkPolicy `litellm-db` while freezing `tests/test_litellm_db.py`, which pins exactly one
+  `namespaceSelector` there, so it cannot pass. The design now lists those pins and the rule that a phase updates the
+  tests pinning what it changes; piece 2 is re-planned (`start: plan`) keeping the built code.
