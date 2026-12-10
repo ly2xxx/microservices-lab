@@ -19,15 +19,15 @@ import time
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.py sit beside this file
 from models import Learner  # noqa: E402
 from store import DuplicateLearner, PostgresStore, Store  # noqa: E402
 
 MAX_BODY = 64 * 1024  # bytes of a JSON request body
-LEARNER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
-_DISABLE_RE = re.compile(r"^/api/admin/learners/([^/]+)/disable$")
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+_DISABLE_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/disable")
 CACHE_SECONDS = 60.0  # the graph's AWS calls are free, but there is no need to repeat them on every view
 _REGION_RE = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]")  # as the pod inspector's AUDIT_REGIONS
 
@@ -56,6 +56,38 @@ def load_settings(env) -> Settings:
                     database_url=env.get("DATABASE_URL", ""))
 
 
+@dataclass(frozen=True)
+class Auth:
+    """Who a request's Basic credentials name: the admin, a learner, or nobody (valid False)."""
+    learner: Learner | None
+    admin: bool
+    valid: bool
+
+
+def _parse_basic(header: str | None) -> tuple[str, str] | None:
+    """(user, password) from `Basic <base64 of user:password>`, or None when malformed."""
+    if not header or not header.startswith("Basic "):
+        return None
+    try:
+        decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    user, sep, password = decoded.partition(":")
+    return (user, password) if sep else None
+
+
+def authenticate(settings: Settings, store: Store | None, authorization: str | None) -> Auth:
+    """The admin is any user name + ASSIST_UI_TOKEN (checked first); a learner is their name + their token."""
+    credentials = _parse_basic(authorization)
+    if credentials is None:
+        return Auth(None, False, False)
+    user, password = credentials
+    if settings.token and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8")):
+        return Auth(None, True, True)
+    learner = store.verify_token(user, password) if store is not None else None
+    return Auth(learner, False, True) if learner is not None else Auth(None, False, False)
+
+
 ROUTES = ("/healthz", "/", "/api/graph")
 
 
@@ -77,7 +109,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             path = urlsplit(self.path).path
             if method == "GET" and path in ("/api/me", "/api/admin/learners"):
                 return self._learner_get(path)
-            if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.match(path)):
+            if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)):
                 return self._learner_post(path)
             if method != "GET":
                 return self._send(405, {"error": "method not allowed"})
@@ -106,28 +138,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
 
         # ------------------------------------------------ learners (the history store; admin = ASSIST_UI_TOKEN)
 
-        def _basic_credentials(self):
-            """(user, password) from a Basic Authorization header, or None."""
-            header = self.headers.get("Authorization", "")
-            if not header.startswith("Basic "):
-                return None
-            try:
-                decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
-                return None
-            user, sep, password = decoded.partition(":")
-            return (user, password) if sep else None
-
-        def _is_admin(self) -> bool:
-            credentials = self._basic_credentials()
-            return bool(settings.token) and credentials is not None and hmac.compare_digest(
-                credentials[1].encode("utf-8"), settings.token.encode("utf-8"))
-
-        def _current_learner(self) -> Learner | None:
-            credentials = self._basic_credentials()
-            if store is None or credentials is None:
-                return None
-            return store.verify_token(*credentials)
+        def _auth(self) -> Auth:
+            return authenticate(settings, store, self.headers.get("Authorization"))
 
         def _history_unavailable(self) -> bool:
             if store is None:
@@ -136,19 +148,20 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             return False
 
         def _require_admin(self) -> bool:
-            """True for the admin; otherwise sends 403 (a learner) or 401 (anyone else) and returns False."""
-            if self._is_admin():
-                return True
-            if self._current_learner() is not None:
-                self._send(403, {"error": "forbidden"})
-            else:
+            """True for the admin; otherwise sends 401 (no valid login) or 403 (a learner) and returns False."""
+            auth = self._auth()
+            if not auth.valid:
                 self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
-            return False
+                return False
+            if not auth.admin:
+                self._send(403, {"error": "forbidden"})
+                return False
+            return True
 
-        def _json_body(self):
+        def _read_json_body(self):
             """The request's JSON object, or None after sending 413 or 400."""
             try:
-                length = int(self.headers.get("Content-Length", "0") or "0")
+                length = int(self.headers.get("Content-Length") or "")
             except ValueError:
                 length = -1
             if length < 0:
@@ -170,14 +183,12 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             if self._history_unavailable():
                 return None
             if path == "/api/me":
-                if self._is_admin():
-                    return self._send(200, {"name": None, "admin": True})
-                learner = self._current_learner()
-                if learner is not None:
-                    return self._send(200, {"name": learner.name, "admin": False})
-                if self.headers.get("Authorization"):
+                if not self.headers.get("Authorization"):
+                    return self._send(200, {"name": None, "admin": False})
+                auth = self._auth()
+                if not auth.valid:
                     return self._send(401, {"error": "invalid credentials"})
-                return self._send(200, {"name": None, "admin": False})
+                return self._send(200, {"name": auth.learner.name if auth.learner else None, "admin": auth.admin})
             if self._require_admin():
                 return self._send(200, [{"name": learner.name, "disabled": learner.disabled} for learner in store.list_learners()])
             return None
@@ -185,19 +196,17 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def _learner_post(self, path):
             if self._history_unavailable() or not self._require_admin():
                 return None
-            match = _DISABLE_RE.match(path)
+            match = _DISABLE_RE.fullmatch(path)
             if match:
-                name = unquote(match.group(1))
-                if not LEARNER_NAME_RE.fullmatch(name):
-                    return self._send(400, {"error": "invalid name"})
+                name = match.group(1)
                 if store.disable_learner(name) is None:
                     return self._send(404, {"error": "learner not found"})
-                return self._send(200, {})
-            body = self._json_body()
+                return self._send(200, {"name": name, "disabled": True})
+            body = self._read_json_body()
             if body is None:
                 return None
             name = body.get("name")
-            if not isinstance(name, str) or not LEARNER_NAME_RE.fullmatch(name):
+            if not isinstance(name, str) or not NAME_RE.fullmatch(name):
                 return self._send(400, {"error": "invalid name"})
             try:
                 learner, token = store.create_learner(name)
@@ -208,15 +217,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             return self._send(201, {"name": learner.name, "token": token})  # the only time the token is shown
 
         def _authorized(self) -> bool:
-            header = self.headers.get("Authorization", "")
-            if not header.startswith("Basic "):
-                return False
-            try:
-                decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
-                return False
-            _, sep, password = decoded.partition(":")
-            return bool(sep) and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8"))
+            credentials = _parse_basic(self.headers.get("Authorization"))
+            return credentials is not None and hmac.compare_digest(credentials[1].encode("utf-8"), settings.token.encode("utf-8"))
 
         def _send(self, status, payload, content_type="application/json; charset=utf-8", extra_headers=None):
             body = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode("utf-8")

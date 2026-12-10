@@ -24,7 +24,7 @@ _SPEC.loader.exec_module(app)
 
 from store import MemoryStore  # noqa: E402  (app.py put aws-assist-ui on sys.path)
 
-ADMIN = ("any", "admin-token")
+ADMIN = ("any-user", "admin-secret")
 
 
 def _call(url, method="GET", auth=None, body=None, raw=None):
@@ -65,7 +65,7 @@ def server():
         thread.join(timeout=5)
 
 
-def _settings(token="admin-token"):
+def _settings(token="admin-secret"):
     return app.Settings(port=0, token=token, regions=["eu-west-1"])
 
 
@@ -75,57 +75,116 @@ def _create(base, name="alice"):
     return body["token"]
 
 
-def test_me_anonymous_and_admin_and_learner(server):
-    base = server(_settings(), store=MemoryStore())
+def test_me_anonymous_returns_null_and_false(server):
+    base = server(_settings(token=""), store=MemoryStore())
     assert _json(_call(f"{base}/api/me")) == (200, {"name": None, "admin": False})
-    assert _json(_call(f"{base}/api/me", auth=ADMIN)) == (200, {"name": None, "admin": True})
+
+
+def test_me_learner_auth_returns_name(server):
+    base = server(_settings(), store=MemoryStore())
     token = _create(base)
     assert _json(_call(f"{base}/api/me", auth=("alice", token))) == (200, {"name": "alice", "admin": False})
+
+
+def test_me_admin_auth_returns_admin_true(server):
+    base = server(app.load_settings({"ASSIST_UI_TOKEN": "admin-secret"}), store=MemoryStore())
+    assert _json(_call(f"{base}/api/me", auth=ADMIN)) == (200, {"name": None, "admin": True})
+
+
+def test_me_wrong_password_401(server):
+    base = server(_settings(), store=MemoryStore())
+    _create(base)
     assert _call(f"{base}/api/me", auth=("alice", "wrong"))[0] == 401
 
 
-def test_admin_create_list_disable_flow(server):
+def test_malformed_basic_auth_401(server):
+    base = server(_settings(), store=MemoryStore())
+    for header in ("Basic not-base64!!", "Basic " + base64.b64encode(b"no-colon").decode(), "Bearer abc"):
+        request = urllib.request.Request(f"{base}/api/me", headers={"Authorization": header})
+        with pytest.raises(urllib.error.HTTPError) as error:
+            urllib.request.urlopen(request, timeout=5)
+        assert error.value.code == 401, header
+
+
+def test_disabled_learner_401(server):
+    base = server(_settings(), store=MemoryStore())
+    token = _create(base)
+    assert _call(f"{base}/api/admin/learners/alice/disable", "POST", ADMIN)[0] == 200
+    assert _call(f"{base}/api/me", auth=("alice", token))[0] == 401
+
+
+def test_admin_can_create_list_disable_learner(server):
     base = server(_settings(), store=MemoryStore())
     status, body = _json(_call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "alice"}))
     assert status == 201 and body["name"] == "alice" and isinstance(body["token"], str) and set(body) == {"name", "token"}
     token = body["token"]
     assert _json(_call(f"{base}/api/admin/learners", auth=ADMIN)) == (200, [{"name": "alice", "disabled": False}])
-    assert _json(_call(f"{base}/api/admin/learners/alice/disable", "POST", ADMIN)) == (200, {})
+    assert _json(_call(f"{base}/api/admin/learners/alice/disable", "POST", ADMIN)) == (200, {"name": "alice", "disabled": True})
     assert _json(_call(f"{base}/api/admin/learners", auth=ADMIN)) == (200, [{"name": "alice", "disabled": True}])
     assert _call(f"{base}/api/me", auth=("alice", token))[0] == 401
     assert _call(f"{base}/api/admin/learners/nobody/disable", "POST", ADMIN)[0] == 404
-    assert _call(f"{base}/api/admin/learners/Bad%20Name/disable", "POST", ADMIN)[0] == 400
 
 
-def test_admin_route_rejects_learner_with_403_and_no_auth_with_401(server):
+def test_duplicate_learner_returns_409(server):
+    base = server(_settings(), store=MemoryStore())
+    _create(base)
+    assert _call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "alice"})[0] == 409
+
+
+def test_bad_name_returns_400(server):
+    base = server(_settings(), store=MemoryStore())
+    for bad in ("A", "a", "alice_", "a" * 33, 7, None):
+        assert _call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": bad})[0] == 400, bad
+    assert _call(f"{base}/api/admin/learners", "POST", ADMIN, {})[0] == 400
+
+
+def test_learner_on_admin_route_returns_403(server):
     base = server(_settings(), store=MemoryStore())
     token = _create(base)
     assert _call(f"{base}/api/admin/learners", auth=("alice", token))[0] == 403
     assert _call(f"{base}/api/admin/learners", "POST", ("alice", token), {"name": "bob"})[0] == 403
-    assert _call(f"{base}/api/admin/learners")[0] == 401
-    assert _call(f"{base}/api/admin/learners", auth=("alice", "wrong"))[0] == 401
     assert _call(f"{base}/api/admin/learners/alice/disable", "POST", ("alice", token))[0] == 403
 
 
-def test_no_admin_without_a_token_setting(server):
-    base = server(_settings(token=""), store=MemoryStore())
-    assert _call(f"{base}/api/me", auth=("any", ""))[0] == 401  # an empty password is never the admin
-    assert _call(f"{base}/api/admin/learners", "POST", ("any", ""), {"name": "alice"})[0] == 401
-
-
-def test_create_duplicate_and_invalid_name(server):
+def test_missing_admin_auth_returns_401(server):
     base = server(_settings(), store=MemoryStore())
-    _create(base)
-    assert _call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "alice"})[0] == 409
-    for bad in ("Alice", "a", 7, None):
-        assert _call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": bad})[0] == 400, bad
+    assert _call(f"{base}/api/admin/learners")[0] == 401
+    assert _call(f"{base}/api/admin/learners", auth=("alice", "wrong"))[0] == 401
+    base_no_token = server(_settings(token=""), store=MemoryStore())
+    assert _call(f"{base_no_token}/api/admin/learners", "POST", ("any", ""), {"name": "alice"})[0] == 401
 
 
-def test_create_body_limits_and_invalid_json(server):
+def test_large_json_body_returns_413(server):
     base = server(_settings(), store=MemoryStore())
     assert _call(f"{base}/api/admin/learners", "POST", ADMIN, raw=b"x" * 65537)[0] == 413
+
+
+def test_invalid_json_returns_400(server):
+    base = server(_settings(), store=MemoryStore())
     assert _call(f"{base}/api/admin/learners", "POST", ADMIN, raw=b"{")[0] == 400
     assert _call(f"{base}/api/admin/learners", "POST", ADMIN, raw=b"[1, 2]")[0] == 400
+
+
+def test_history_routes_503_without_database(server):
+    base = server(app.load_settings({"ASSIST_UI_TOKEN": "admin-secret", "DATABASE_URL": ""}), store=None)
+    unavailable = (503, {"error": "history store unavailable"})
+    assert _json(_call(f"{base}/api/me")) == unavailable
+    assert _json(_call(f"{base}/api/admin/learners", auth=ADMIN)) == unavailable
+    assert _json(_call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "alice"})) == unavailable
+
+
+def test_diagram_routes_work_without_database(server):
+    settings = app.load_settings({"ASSIST_UI_TOKEN": "", "DATABASE_URL": ""})
+    assert settings.database_url == ""
+    base = server(settings, store=None, collect=lambda: {"generated": "x", "regions": [], "graphs": []})
+    assert _call(f"{base}/") == (200, "<html>PAGE</html>")
+    assert _json(_call(f"{base}/api/graph")) == (200, {"generated": "x", "regions": [], "graphs": []})
+
+
+def test_admin_precedence_over_learner_name(server):
+    base = server(_settings(), store=MemoryStore())
+    _create(base)
+    assert _json(_call(f"{base}/api/me", auth=("alice", "admin-secret"))) == (200, {"name": None, "admin": True})
 
 
 def test_token_is_stored_as_sha256_hex(server):
@@ -135,19 +194,6 @@ def test_token_is_stored_as_sha256_hex(server):
     learner = store.learner_by_name("alice")
     stored = store._token_hashes[learner.id]
     assert len(stored) == 64 and stored == hashlib.sha256(token.encode()).hexdigest()
-    assert store.verify_token("alice", token) == learner and store.verify_token("alice", "wrong") is None
-
-
-def test_empty_database_url_history_routes_503_and_diagram_works(server):
-    settings = app.load_settings({"ASSIST_UI_TOKEN": "", "DATABASE_URL": ""})
-    assert settings.database_url == ""
-    base = server(settings, store=None, collect=lambda: {"generated": "x", "regions": [], "graphs": []})
-    unavailable = (503, {"error": "history store unavailable"})
-    assert _json(_call(f"{base}/api/me")) == unavailable
-    assert _json(_call(f"{base}/api/admin/learners")) == unavailable
-    assert _json(_call(f"{base}/api/admin/learners", "POST", body={"name": "alice"})) == unavailable
-    assert _call(f"{base}/") == (200, "<html>PAGE</html>")
-    assert _json(_call(f"{base}/api/graph")) == (200, {"generated": "x", "regions": [], "graphs": []})
 
 
 def test_load_settings_reads_database_url():
@@ -155,9 +201,21 @@ def test_load_settings_reads_database_url():
     assert app.load_settings({}).database_url == ""
 
 
+def test_authenticate_returns_auth():
+    store = MemoryStore()
+    _, token = store.create_learner("alice")
+    settings = _settings()
+    basic = lambda user, password: "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()  # noqa: E731
+    assert app.authenticate(settings, store, basic("x", "admin-secret")) == app.Auth(None, True, True)
+    assert app.authenticate(settings, store, basic("alice", token)).learner.name == "alice"
+    assert app.authenticate(settings, store, basic("alice", "nope")) == app.Auth(None, False, False)
+    assert app.authenticate(settings, store, None) == app.Auth(None, False, False)
+    assert app.authenticate(_settings(token=""), store, basic("x", "")) == app.Auth(None, False, False)
+
+
 def test_other_post_paths_stay_405(server):
     base = server(_settings(), store=MemoryStore())
-    for path in ("/", "/api/graph", "/api/me", "/api/admin/learners/alice"):
+    for path in ("/", "/api/graph", "/api/me", "/api/admin/learners/alice", "/api/admin/learners/Bad%20Name/disable"):
         assert _call(f"{base}{path}", "POST", ADMIN, {})[0] == 405, path
 
 
@@ -166,7 +224,6 @@ def test_token_never_logged(server):
     base = server(_settings(), store=store)
     token = _create(base)
     _call(f"{base}/api/me", auth=("alice", token))
-    # the access log carries method, path and status only
     import gc
     logs = [s.access_log for s in gc.get_objects() if isinstance(s, ThreadingHTTPServer) and hasattr(s, "access_log")]
-    assert any(logs) and not [line for log in logs for line in log if token in line or "admin-token" in line]
+    assert any(logs) and not [line for log in logs for line in log if token in line or "admin-secret" in line]

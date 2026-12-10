@@ -127,9 +127,15 @@ def test_correct_basic_auth_any_username_is_accepted(server):
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "TRACE"])
-def test_non_get_returns_405(server, method):
+@pytest.mark.parametrize("path", ["/", "/api/graph", "/healthz", "/missing"])
+def test_non_get_returns_405(server, method, path):
     url, _ = server(_settings())
-    assert _get(url + "/", method=method)[0] == 405
+    assert _get(url + path, method=method)[0] == 405
+
+
+def test_post_unknown_path_returns_405(server):
+    url, _ = server(_settings())
+    assert _get(url + "/missing", method="POST")[0] == 405
 
 
 def test_unknown_path_returns_404_json(server):
