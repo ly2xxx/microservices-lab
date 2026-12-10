@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 #
 # Deploys the AWS assist UI (aws-assist-ui/README.md), a read-only diagram of the cluster's AWS resources, into
-# namespace aws-assist. The code ships in the ConfigMap aws-assist-ui-app: aws-assist-ui/app.py, graph.py,
-# index.html and the pod inspector's AWS client pod-inspector/aws.py. The pod rolls when their sha256 changes.
+# namespace aws-assist, from the image AWS_ASSIST_UI_IMAGE (built and pushed by aws-assist-ui/deploy/build-image.sh;
+# the deploy workflow passes it). No ConfigMap: an old aws-assist-ui-app ConfigMap is deleted.
 #
-# Env: AWS_ASSIST_UI_TOKEN (the deploy passes LITELLM_MASTER_KEY; empty means no login and no load balancer),
-#      DEPLOY_PROFILE (dev when unset or empty, or production), REGIONS (comma-separated; eu-west-1 when unset).
+# Env: AWS_ASSIST_UI_IMAGE (required), AWS_ASSIST_UI_TOKEN (the deploy passes LITELLM_MASTER_KEY; empty means no
+#      login and no load balancer), DEPLOY_PROFILE (dev when unset or empty, or production), REGIONS
+#      (comma-separated; eu-west-1 when unset).
 #
 #   dev + token        -> internet-facing NLB (aws-assist-ui/deploy/public.yaml), URL printed
 #   production / none  -> no load balancer: kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80
@@ -18,7 +19,7 @@ namespace="aws-assist"
 token="${AWS_ASSIST_UI_TOKEN:-}"
 profile="${DEPLOY_PROFILE:-}"
 regions="${REGIONS:-eu-west-1}"
-files=(aws-assist-ui/app.py aws-assist-ui/graph.py aws-assist-ui/index.html pod-inspector/aws.py)
+image="${AWS_ASSIST_UI_IMAGE:-}"
 
 case "$profile" in
   ""|dev|production) ;;
@@ -28,17 +29,18 @@ if [[ ! "$regions" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+(,[a-z]{2}(-[a-z]+)+-[0-9]+)*$ ]
   echo "Invalid REGIONS: '$regions' (comma-separated regions, e.g. eu-west-1,ap-east-1)" >&2
   exit 2
 fi
-for file in "${files[@]}"; do
-  if [ ! -f "$file" ]; then
-    echo "Missing $file (run from the repository root)" >&2
-    exit 2
-  fi
-done
+if [ -z "$image" ]; then
+  echo "AWS_ASSIST_UI_IMAGE is required" >&2
+  exit 2
+fi
+if [[ ! "$image" =~ ^[A-Za-z0-9._/:@-]+$ ]]; then
+  echo "Invalid AWS_ASSIST_UI_IMAGE: '$image'" >&2
+  exit 2
+fi
 
 kubectl get namespace "$namespace" >/dev/null 2>&1 || kubectl create namespace "$namespace" >/dev/null
 
-# The login token (Secret) and the code (ConfigMap, keyed by file name), through stdin.
-indent() { awk '{ print "    " $0 }' "$1"; }  # also ends a last line that has no newline
+# The login token, through stdin (base64, so no character in it can break the YAML).
 token_b64="$(printf '%s' "$token" | base64 | tr -d '\n')"
 kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
@@ -50,18 +52,10 @@ type: Opaque
 data:
   token: "${token_b64}"
 EOF
-{
-  printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: aws-assist-ui-app\n  namespace: %s\ndata:\n' "$namespace"
-  for file in "${files[@]}"; do
-    chomp=""  # "|-" keeps a file that has no final newline exactly as it is
-    if [ -s "$file" ] && [ -n "$(tail -c 1 "$file")" ]; then chomp="-"; fi
-    printf '  %s: |%s\n' "$(basename "$file")" "$chomp"
-    indent "$file"
-  done
-} | kubectl apply -f - >/dev/null
+# The code used to ship in a ConfigMap; it is in the image now.
+kubectl delete configmap aws-assist-ui-app -n "$namespace" --ignore-not-found >/dev/null
 
-checksum="$(sha256sum "${files[@]}" | sha256sum | awk '{print $1}')"
-sed -e "s|__REGIONS__|${regions}|g" -e "s|__CHECKSUM__|${checksum}|g" aws-assist-ui/deploy/aws-assist-ui.yaml | kubectl apply -f - >/dev/null
+sed -e "s|__IMAGE__|${image}|g" -e "s|__REGIONS__|${regions}|g" aws-assist-ui/deploy/aws-assist-ui.yaml | kubectl apply -f - >/dev/null
 kubectl rollout status deployment/aws-assist-ui -n "$namespace" --timeout=180s
 
 if [[ "$profile" != "production" && -n "$token" ]]; then
