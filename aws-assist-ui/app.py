@@ -232,8 +232,10 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return self._send(400, {"error": "choice must be 0, 1, 2 or 3"})
             message = store.get_message(learner.id, message_id)
             check = message.answer.get("check") if message is not None else None
-            if not check:
-                return self._send(404, {"error": "no check question here"})
+            services = message.answer.get("services") if message is not None else None
+            if not isinstance(check, dict) or "answer_index" not in check or not message.answer.get("exam_domain") \
+                    or not isinstance(services, list) or not services:
+                return self._send(404, {"error": "no check question here"})  # checked before the choice is stored
             if message.quiz_choice is not None:
                 return self._send(409, {"error": "already answered"})
             try:
@@ -247,7 +249,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                         {"quiz_correct": 0, "quiz_total": 0})
             store.record_quiz(learner.id, domain, service, seen["quiz_correct"] + (1 if correct else 0), seen["quiz_total"] + 1)
             return self._send(200, {"correct": correct, "answer_index": check["answer_index"],
-                                    "explanation": check["explanation"]})
+                                    "explanation": check.get("explanation", "")})
 
         def _progress(self):
             if self._history_unavailable():
