@@ -28,12 +28,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.
 import corpus  # noqa: E402
 import tutor  # noqa: E402
 from models import Learner  # noqa: E402
-from store import DuplicateLearner, PostgresStore, Store  # noqa: E402
+from store import AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
 
 MAX_BODY = 64 * 1024  # bytes of a JSON request body
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 _DISABLE_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/disable")
 _CONVERSATION_RE = re.compile(r"/api/conversations/([0-9a-fA-F-]{36})(/messages)?")
+_QUIZ_RE = re.compile(r"/api/messages/([0-9]{1,18})/quiz")
+DOMAINS = (("secure", 30), ("resilient", 26), ("performant", 24), ("cost", 20))  # SAA-C03 domains and weights
 APP_CORPUS = Path("/app/corpus")  # where the image keeps the corpus (aws-assist-ui/Dockerfile)
 LLM_TIMEOUT = 120  # seconds for one LiteLLM call
 QUESTION_MAX = 2000
@@ -169,6 +171,11 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return self._learner_post(path)
             if path == "/api/search" and method == "GET":
                 return self._search()
+            if path == "/api/progress" and method == "GET":
+                return self._progress()
+            quiz = _QUIZ_RE.fullmatch(path)
+            if quiz and method == "POST":
+                return self._quiz(int(quiz.group(1)))
             conversation = _CONVERSATION_RE.fullmatch(path)
             if (path == "/api/conversations" and method in ("GET", "POST")) or (
                     conversation and method == ("POST" if conversation.group(2) else "GET")):
@@ -212,6 +219,58 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 self._send(403, {"error": "admin cannot use learner routes"})
                 return None
             return auth.learner
+
+        def _quiz(self, message_id):
+            learner = self._learner_only()
+            if learner is None:
+                return None
+            body = self._read_json_body()
+            if body is None:
+                return None
+            choice = body.get("choice")
+            if not isinstance(choice, int) or isinstance(choice, bool) or not 0 <= choice <= 3:
+                return self._send(400, {"error": "choice must be 0, 1, 2 or 3"})
+            message = store.get_message(learner.id, message_id)
+            check = message.answer.get("check") if message is not None else None
+            services = message.answer.get("services") if message is not None else None
+            if not isinstance(check, dict) or "answer_index" not in check or not message.answer.get("exam_domain") \
+                    or not isinstance(services, list) or not services:
+                return self._send(404, {"error": "no check question here"})  # checked before the choice is stored
+            if message.quiz_choice is not None:
+                return self._send(409, {"error": "already answered"})
+            try:
+                if store.answer_quiz(learner.id, message_id, choice) is None:
+                    return self._send(404, {"error": "no check question here"})
+            except AlreadyAnswered:
+                return self._send(409, {"error": "already answered"})
+            correct = choice == check["answer_index"]
+            domain, service = message.answer["exam_domain"], message.answer["services"][0]
+            seen = next((row for row in store.progress(learner.id) if (row["domain"], row["service"]) == (domain, service)),
+                        {"quiz_correct": 0, "quiz_total": 0})
+            store.record_quiz(learner.id, domain, service, seen["quiz_correct"] + (1 if correct else 0), seen["quiz_total"] + 1)
+            return self._send(200, {"correct": correct, "answer_index": check["answer_index"],
+                                    "explanation": check.get("explanation", "")})
+
+        def _progress(self):
+            if self._history_unavailable():
+                return None
+            auth = self._auth()
+            if not auth.valid:
+                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+            learner = auth.learner
+            if auth.admin:
+                name = parse_qs(urlsplit(self.path).query).get("learner", [""])[0]
+                if not name:
+                    return self._send(400, {"error": "learner is required"})
+                learner = store.learner_by_name(name)
+                if learner is None:
+                    return self._send(404, {"error": "learner not found"})
+            rows, seen = store.progress(learner.id), store.domain_counts(learner.id)
+            domains = [{"domain": domain, "weight": weight,
+                        "quiz_correct": sum(r["quiz_correct"] for r in rows if r["domain"] == domain),
+                        "quiz_total": sum(r["quiz_total"] for r in rows if r["domain"] == domain),
+                        "topics_seen": seen.get(domain, 0)} for domain, weight in DOMAINS]
+            return self._send(200, {"domains": domains})
 
         def _search(self):
             auth = self._auth()
@@ -367,8 +426,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             return self._send(201, {"name": learner.name, "token": token})  # the only time the token is shown
 
         def _authorized(self) -> bool:
-            credentials = _parse_basic(self.headers.get("Authorization"))
-            return credentials is not None and hmac.compare_digest(credentials[1].encode("utf-8"), settings.token.encode("utf-8"))
+            """The page and the graph: the admin or an enabled learner (authenticate checks both)."""
+            return self._auth().valid
 
         def _send(self, status, payload, content_type="application/json; charset=utf-8", extra_headers=None):
             body = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode("utf-8")

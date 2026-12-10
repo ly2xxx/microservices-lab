@@ -258,3 +258,131 @@ def test_search_caps_k_at_twenty(server, monkeypatch):
     for asked, used in (("50", 20), ("3", 3), ("-1", 0)):
         assert _call(f"{base}/api/search?q=vpc&k={asked}", auth=alice) == (200, {"results": []})
         assert seen[-1] == used
+
+
+# ---------------------------------------------------------------- piece 4: quiz answers and progress
+
+def _quiz_message(store, learner_name="alice", check=True, domain="secure", service="s3"):
+    learner = store.learner_by_name(learner_name)
+    conversation = store.create_conversation(learner.id, "quiz", "Q")
+    answer = {"exam_domain": domain, "services": [service],
+              "check": {"question": "Q?", "options": ["a", "b", "c", "d"], "answer_index": 1, "explanation": "because"}
+              if check else None}
+    return store.add_message(learner.id, conversation.id, "q", answer, 1, "summary", 0, 0, 0)
+
+
+def test_quiz_route_success_returns_check_and_records_progress(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    message = _quiz_message(store)
+    assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, {"choice": 1}) == (
+        200, {"correct": True, "answer_index": 1, "explanation": "because"})
+    learner = store.learner_by_name("alice")
+    assert store.progress(learner.id) == [{"domain": "secure", "service": "s3", "quiz_correct": 1, "quiz_total": 1}]
+    second = _quiz_message(store)
+    assert _call(f"{base}/api/messages/{second.id}/quiz", "POST", alice, {"choice": 1})[0] == 200
+    assert store.progress(learner.id)[0]["quiz_total"] == 2  # adds up across questions
+
+
+def test_quiz_route_wrong_choice_records_total_only(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    message = _quiz_message(store)
+    status, body = _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, {"choice": 0})
+    assert status == 200 and body["correct"] is False
+    assert store.progress(store.learner_by_name("alice").id)[0] == {
+        "domain": "secure", "service": "s3", "quiz_correct": 0, "quiz_total": 1}
+
+
+def test_quiz_route_404_other_learner_and_no_check(server):
+    store = MemoryStore()
+    base, _, bob = server(store), _learner(store, "alice"), _learner(store, "bob")
+    message = _quiz_message(store, "alice")
+    assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", bob, {"choice": 1})[0] == 404
+    assert store.get_message(store.learner_by_name("alice").id, message.id).quiz_choice is None
+    assert _call(f"{base}/api/messages/999999/quiz", "POST", bob, {"choice": 1})[0] == 404
+
+
+def test_quiz_route_404_when_own_message_has_no_check(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    message = _quiz_message(store, check=False)
+    assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, {"choice": 1})[0] == 404
+    assert store.get_message(store.learner_by_name("alice").id, message.id).quiz_choice is None
+
+
+def test_quiz_route_409_when_already_answered(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    message = _quiz_message(store)
+    assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, {"choice": 1})[0] == 200
+    assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, {"choice": 2})[0] == 409
+    assert store.progress(store.learner_by_name("alice").id)[0]["quiz_total"] == 1
+
+
+def test_quiz_route_400_bad_choice(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    message = _quiz_message(store)
+    for body in ({}, {"choice": "1"}, {"choice": -1}, {"choice": 4}, {"choice": True}, {"choice": 1.0}):
+        assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, body)[0] == 400, body
+    assert store.get_message(store.learner_by_name("alice").id, message.id).quiz_choice is None
+
+
+def test_quiz_route_403_admin_and_401_no_login(server):
+    store = MemoryStore()
+    base, _ = server(store), _learner(store)
+    message = _quiz_message(store)
+    assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", ADMIN, {"choice": 1})[0] == 403
+    assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", None, {"choice": 1})[0] == 401
+
+
+def test_progress_route_returns_four_domains_in_order(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    learner = store.learner_by_name("alice")
+    store.record_quiz(learner.id, "secure", "iam", 2, 3)
+    store.record_quiz(learner.id, "secure", "s3", 1, 1)
+    store.record_quiz(learner.id, "cost", "ec2", 0, 2)
+    _quiz_message(store, domain="secure")
+    _quiz_message(store, domain="performant")
+    _quiz_message(store, domain="performant")
+    assert _call(f"{base}/api/progress", auth=alice) == (200, {"domains": [
+        {"domain": "secure", "weight": 30, "quiz_correct": 3, "quiz_total": 4, "topics_seen": 1},
+        {"domain": "resilient", "weight": 26, "quiz_correct": 0, "quiz_total": 0, "topics_seen": 0},
+        {"domain": "performant", "weight": 24, "quiz_correct": 0, "quiz_total": 0, "topics_seen": 2},
+        {"domain": "cost", "weight": 20, "quiz_correct": 0, "quiz_total": 2, "topics_seen": 0}]})
+
+
+def test_progress_route_empty_learner_zeros(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    status, body = _call(f"{base}/api/progress", auth=alice)
+    assert status == 200 and [d["domain"] for d in body["domains"]] == ["secure", "resilient", "performant", "cost"]
+    assert all(d["quiz_correct"] == d["quiz_total"] == d["topics_seen"] == 0 for d in body["domains"])
+
+
+def test_progress_route_admin_named_learner_and_404_unknown(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    store.record_quiz(store.learner_by_name("alice").id, "cost", "ec2", 1, 1)
+    assert _call(f"{base}/api/progress?learner=alice", auth=ADMIN) == _call(f"{base}/api/progress", auth=alice)
+    assert _call(f"{base}/api/progress?learner=nobody", auth=ADMIN)[0] == 404
+    assert _call(f"{base}/api/progress", auth=ADMIN)[0] == 400
+    assert _call(f"{base}/api/progress")[0] == 401
+    store.disable_learner("alice")
+    assert _call(f"{base}/api/progress?learner=alice", auth=ADMIN)[0] == 200  # a disabled learner's progress still shows
+
+
+def test_quiz_route_404_before_storing_when_the_answer_lacks_domain_or_services(server):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    learner = store.learner_by_name("alice")
+    conversation = store.create_conversation(learner.id, "quiz", "Q")
+    check = {"question": "Q?", "options": ["a", "b", "c", "d"], "answer_index": 1, "explanation": "E"}
+    for answer in ({"check": check, "services": ["s3"]}, {"check": check, "exam_domain": "secure"},
+                   {"check": check, "exam_domain": "secure", "services": []}, {"check": {"question": "no index"},
+                                                                             "exam_domain": "secure", "services": ["s3"]}):
+        message = store.add_message(learner.id, conversation.id, "q", answer, 1, "summary", 0, 0, 0)
+        assert _call(f"{base}/api/messages/{message.id}/quiz", "POST", alice, {"choice": 1})[0] == 404, answer
+        assert store.get_message(learner.id, message.id).quiz_choice is None  # nothing stored, so a retry is not 409

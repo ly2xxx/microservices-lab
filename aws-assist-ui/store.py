@@ -33,6 +33,10 @@ class DuplicateLearner(Exception):
     """A learner with this name already exists."""
 
 
+class AlreadyAnswered(Exception):
+    """The message's check question already has the learner's answer."""
+
+
 class LearnerNotFound(LookupError):
     """No such learner, or the conversation is not this learner's."""
 
@@ -84,6 +88,18 @@ class Store:
         raise NotImplementedError
 
     def list_messages(self, learner_id: int, conversation_id: UUID) -> list[Message]:
+        raise NotImplementedError
+
+    def get_message(self, learner_id: int, message_id: int) -> Message | None:
+        raise NotImplementedError
+
+    def answer_quiz(self, learner_id: int, message_id: int, choice: int) -> Message | None:
+        raise NotImplementedError
+
+    def progress(self, learner_id: int) -> list[dict]:
+        raise NotImplementedError
+
+    def domain_counts(self, learner_id: int) -> dict[str, int]:
         raise NotImplementedError
 
     def questions_today(self, learner_id: int) -> int:
@@ -165,6 +181,31 @@ class MemoryStore(Store):
         if self.get_conversation(learner_id, conversation_id) is None:
             return []
         return [m for m in self._messages if m.conversation_id == conversation_id]  # insertion order: oldest first
+
+    def get_message(self, learner_id: int, message_id: int) -> Message | None:
+        return next((m for m in self._messages if m.id == message_id and m.learner_id == learner_id), None)
+
+    def answer_quiz(self, learner_id: int, message_id: int, choice: int) -> Message | None:
+        message = self.get_message(learner_id, message_id)
+        if message is None:
+            return None
+        if message.quiz_choice is not None:
+            raise AlreadyAnswered(message_id)
+        answered = message.model_copy(update={"quiz_choice": str(choice)})
+        self._messages[self._messages.index(message)] = answered
+        return answered
+
+    def progress(self, learner_id: int) -> list[dict]:
+        return [{"domain": domain, "service": service, "quiz_correct": row["quiz_correct"], "quiz_total": row["quiz_total"]}
+                for (owner, domain, service), row in sorted(self._progress.items()) if owner == learner_id]
+
+    def domain_counts(self, learner_id: int) -> dict[str, int]:
+        counts: dict[str, int] = {}
+        for message in self._messages:
+            domain = message.answer.get("exam_domain") if isinstance(message.answer, dict) else None
+            if message.learner_id == learner_id and domain is not None:
+                counts[domain] = counts.get(domain, 0) + 1
+        return counts
 
     def questions_today(self, learner_id: int) -> int:
         today = datetime.now(timezone.utc).date()
@@ -275,6 +316,37 @@ class PostgresStore(Store):
                         "WHERE c.id = %s AND c.learner_id = %s ORDER BY m.created_at ASC, m.id ASC",
                         (conversation_id, learner_id))
             return [Message(**row) for row in cur.fetchall()]
+
+    def get_message(self, learner_id: int, message_id: int) -> Message | None:
+        with self._tx(learner_id, False) as cur:
+            cur.execute("SELECT * FROM messages WHERE id = %s AND learner_id = %s", (message_id, learner_id))
+            row = cur.fetchone()
+        return Message(**row) if row else None
+
+    def answer_quiz(self, learner_id: int, message_id: int, choice: int) -> Message | None:
+        with self._tx(learner_id, False) as cur:
+            cur.execute("UPDATE messages SET quiz_choice = %s WHERE id = %s AND learner_id = %s AND quiz_choice IS NULL "
+                        "RETURNING *", (str(choice), message_id, learner_id))
+            row = cur.fetchone()
+            if row is None:
+                cur.execute("SELECT quiz_choice FROM messages WHERE id = %s AND learner_id = %s", (message_id, learner_id))
+                existing = cur.fetchone()
+                if existing is not None and existing["quiz_choice"] is not None:
+                    raise AlreadyAnswered(message_id)
+                return None
+        return Message(**row)
+
+    def progress(self, learner_id: int) -> list[dict]:
+        with self._tx(learner_id, False) as cur:
+            cur.execute("SELECT domain, service, SUM(quiz_correct)::int AS quiz_correct, SUM(quiz_total)::int AS quiz_total "
+                        "FROM progress WHERE learner_id = %s GROUP BY domain, service ORDER BY domain, service", (learner_id,))
+            return [dict(row) for row in cur.fetchall()]
+
+    def domain_counts(self, learner_id: int) -> dict[str, int]:
+        with self._tx(learner_id, False) as cur:
+            cur.execute("SELECT answer->>'exam_domain' AS domain, COUNT(*)::int AS n FROM messages WHERE learner_id = %s "
+                        "AND answer ? 'exam_domain' AND answer->>'exam_domain' IS NOT NULL GROUP BY 1", (learner_id,))
+            return {row["domain"]: row["n"] for row in cur.fetchall()}
 
     def questions_today(self, learner_id: int) -> int:
         with self._tx(learner_id, False) as cur:
