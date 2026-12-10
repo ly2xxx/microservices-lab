@@ -8,12 +8,10 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 
 class Learner(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
     id: int
     name: str
     disabled: bool
@@ -21,19 +19,15 @@ class Learner(BaseModel):
 
 
 class Conversation(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
     id: UUID
     learner_id: int
     mode: str
     title: str
-    node_id: str | None = None
+    node_id: str | None
     created_at: datetime
 
 
 class Message(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
     id: int
     conversation_id: UUID
     learner_id: int
@@ -44,5 +38,5 @@ class Message(BaseModel):
     prompt_tokens: int
     completion_tokens: int
     latency_ms: int
-    quiz_choice: str | None = None
+    quiz_choice: str | None
     created_at: datetime
