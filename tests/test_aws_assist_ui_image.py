@@ -43,7 +43,8 @@ def test_dockerignore_allows_only_image_context():
     assert _lines(".dockerignore") == ["*", "!aws-assist-ui/", "!pod-inspector/aws.py"]
 
 
-FAKE_DOCKER = '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$DOCKER_LOG"\n'
+# Like real docker, it writes progress to stdout: the script must send that to stderr.
+FAKE_DOCKER = '#!/usr/bin/env bash\nprintf \'%s\\n\' "$*" >> "$DOCKER_LOG"\necho "docker progress for $1"\n'
 
 
 def _run(tmp_path: Path, env_overrides: dict, unset: tuple = ()):
@@ -66,6 +67,7 @@ def test_build_image_script_outputs_only_image_reference(tmp_path):
     proc, log = _run(tmp_path, {})
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout == "registry.example.com/aws-assist-ui:abc123\n"
+    assert "docker progress for build" in proc.stderr and "docker progress for push" in proc.stderr
     assert log.read_text().splitlines() == [
         "build -f aws-assist-ui/Dockerfile -t registry.example.com/aws-assist-ui:abc123 .",
         "push registry.example.com/aws-assist-ui:abc123",
