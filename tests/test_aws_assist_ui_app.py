@@ -342,5 +342,9 @@ def test_readme_documents_purpose_run_settings_routes_iam_and_next():
     for part in ("read-only", "python3 aws-assist-ui/app.py", "http://127.0.0.1:8080/", "PORT", "ASSIST_UI_TOKEN", "REGIONS",
                  "/healthz", "/api/graph", "DescribeAddresses", "DescribeNetworkInterfaces", "DescribeInstances",
                  "DescribeVolumes", "DescribeNatGateways", "DescribeLoadBalancers", "DescribeTags",
-                 "DescribeTargetGroups", "DescribeTargetHealth", "ListClusters", "aws-assist-mcp"):
+                 "DescribeTargetGroups", "DescribeTargetHealth", "ListClusters", "aws-assist-mcp",
+                 "aws-assist-ui/Dockerfile", "http.server", "pydantic", "psycopg", "USER 65534", "DATABASE_URL",
+                 "schema.sql", "SHA-256", "503", "GET /api/me", "GET /api/admin/learners", "POST /api/admin/learners",
+                 "POST /api/admin/learners/<name>/disable"):
         assert part in text, part
+    assert "standard library" not in text.lower() and "three files" not in text

@@ -1,6 +1,6 @@
 # AWS assist UI
 
-A small, self-contained, **read-only** web page that draws the cluster's AWS infrastructure as a diagram of real
+A small, self-contained web page, **read-only** toward AWS, that draws the cluster's AWS infrastructure as a diagram of real
 connections: the internet, public IPs, load balancers and the Kubernetes Services they serve, NAT gateways, nodes,
 their volumes and the EKS cluster. Open it side by side with the pod inspector to see what each pod runs behind.
 
@@ -11,16 +11,29 @@ tags. Something nothing links to is still drawn, unconnected. Flags mark what bi
 public IP, an unattached volume, a load balancer with no targets, an unhealthy target, a stopped instance. It makes
 no AWS writes.
 
-It is three files: `graph.py` (collects and builds the graph), `app.py` (web server) and `index.html` (inline HTML,
-CSS, JavaScript and SVG, no CDN), on the Python standard library. The AWS client (SigV4, credentials) is the pod
-inspector's `pod-inspector/aws.py`.
+It ships as an image built from `aws-assist-ui/Dockerfile` (the repository root is the build context): the web
+server is Python's `http.server` (`app.py`), `graph.py` collects and builds the graph, `index.html` is the page (inline
+HTML, CSS, JavaScript and SVG, no CDN), and the AWS client (SigV4, credentials) is the pod inspector's
+`pod-inspector/aws.py`, copied in. Its only dependencies are `aws-assist-ui/requirements.txt`: `pydantic==2.14.4`
+(`models.py`) and `psycopg[binary]==3.3.9` (`store.py`). The image runs as `USER 65534` on a read-only root
+filesystem.
+
+## Learners and their history
+
+The tutor (docs/aws-assist-tutor.md) keeps learners and their conversations in Postgres: the database and role
+`aws_assist` in the LiteLLM Postgres (`aws-assist-ui/deploy/db.sh`). `schema.sql`, copied into the image, is applied
+at start; row-level security keeps every learner to their own rows. The admin (any user name + `ASSIST_UI_TOKEN`)
+creates learners; each gets a token, shown once and stored only as SHA-256, and logs in with their name and that
+token. Without `DATABASE_URL` the learner and history routes answer `503 {"error": "history store unavailable"}`;
+`/` and `/api/graph` still work.
 
 ## Run it locally
 
 With read-only AWS keys in the environment (`AWS_SESSION_TOKEN` too, for temporary keys):
 
 ```bash
-AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… python3 aws-assist-ui/app.py
+pip install -r aws-assist-ui/requirements.txt
+AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… python3 aws-assist-ui/app.py   # add DATABASE_URL=postgresql://… for learners
 # open http://127.0.0.1:8080/
 ```
 
@@ -31,17 +44,22 @@ AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… python3 aws-assist-ui/app.py
 | `PORT` | `8080` | Port the page is served on. |
 | `ASSIST_UI_TOKEN` | empty (no login) | When set, `/` and `/api/graph` need HTTP Basic auth with this as the password (any user name). |
 | `REGIONS` | `eu-west-1` | Regions to draw, comma-separated; checked like the pod inspector's `AUDIT_REGIONS`. |
+| `DATABASE_URL` | empty (no history) | The history database; in the cluster from Secret `aws-assist-ui` key `database_url`, which `aws-assist-ui/deploy/up.sh` fills when the LiteLLM Postgres exists. |
 | `AWS_ENDPOINT_URL` | none | Sends every AWS call to this address instead (tests and local fakes). |
 
 ## Routes
 
-All `GET`; any other method gets `405`.
+Any other method or path combination gets `405` (an unknown `GET` path, `404`). Errors are JSON `{"error": "..."}`.
 
 | Route | Answer |
 | :-- | :-- |
-| `/healthz` | `{"status": "ok"}`, never needs a login |
-| `/` | the page |
-| `/api/graph` | `{"generated", "regions", "graphs": [{"region", "nodes", "edges", "errors"}]}`; cached 60 seconds, `refresh=1` collects again; `503` when no collector is configured |
+| `GET /healthz` | `{"status": "ok"}`, never needs a login |
+| `GET /` | the page |
+| `GET /api/graph` | `{"generated", "regions", "graphs": [{"region", "nodes", "edges", "errors"}]}`; cached 60 seconds, `refresh=1` collects again; `503` when no collector is configured |
+| `GET /api/me` | `{"name": <learner or null>, "admin": bool}`; no login: `{"name": null, "admin": false}`; a login that matches nobody: `401` |
+| `GET /api/admin/learners` | admin: `[{"name", "disabled"}]`; a learner: `403`; no login: `401` |
+| `POST /api/admin/learners` | admin, body `{"name"}` (`^[a-z][a-z0-9-]{1,31}$`): `201 {"name", "token"}`; `409` duplicate, `400` bad name or JSON, `413` over 64 KiB |
+| `POST /api/admin/learners/<name>/disable` | admin: `200 {"name", "disabled": true}`; `404` unknown learner; the learner's login then fails |
 
 ## AWS calls (the IAM actions it needs)
 
@@ -52,5 +70,6 @@ no Kubernetes API, no model. A failing call shows its error above the diagram an
 
 ## Next
 
-`aws-assist-mcp` comes next: an MCP server that lets an admin manage the cluster, with retrieval over what this
-module collects. When it arrives, the shared AWS client moves out of `pod-inspector/` into a common place.
+The tutor itself (docs/aws-assist-tutor.md): curated SAA-C03 notes, retrieval, validated `TutorAnswer`s through
+LiteLLM, and the Tutor tab. Then `aws-assist-mcp`: an MCP server that lets an admin use this module's API (graph,
+search, learners) from an MCP client.
