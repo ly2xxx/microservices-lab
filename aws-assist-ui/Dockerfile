@@ -4,6 +4,7 @@ COPY aws-assist-ui/requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 COPY aws-assist-ui/*.py /app/
 COPY aws-assist-ui/index.html /app/
+COPY aws-assist-ui/schema.sql /app/
 COPY pod-inspector/aws.py /app/aws.py
 USER 65534
 CMD ["python", "-B", "/app/app.py"]

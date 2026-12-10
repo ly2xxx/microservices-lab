@@ -4,6 +4,8 @@
 # namespace aws-assist, from the image AWS_ASSIST_UI_IMAGE (built and pushed by aws-assist-ui/deploy/build-image.sh;
 # the deploy workflow passes it). No ConfigMap: an old aws-assist-ui-app ConfigMap is deleted.
 #
+# Creates the history database aws_assist when the LiteLLM Postgres exists (Secret key database_url).
+#
 # Env: AWS_ASSIST_UI_IMAGE (required), AWS_ASSIST_UI_TOKEN (the deploy passes LITELLM_MASTER_KEY; empty means no
 #      login and no load balancer), DEPLOY_PROFILE (dev when unset or empty, or production), REGIONS
 #      (comma-separated; eu-west-1 when unset).
@@ -40,8 +42,16 @@ fi
 
 kubectl get namespace "$namespace" >/dev/null 2>&1 || kubectl create namespace "$namespace" >/dev/null
 
-# The login token, through stdin (base64, so no character in it can break the YAML).
+# The tutor's history database, when the LiteLLM Postgres is there (aws-assist-ui/deploy/db.sh; a new password each
+# deploy). Without it DATABASE_URL is empty and the history routes answer 503; the diagram still works.
+database_url=""
+if kubectl get statefulset litellm-db -n llm >/dev/null 2>&1; then
+  database_url="$(bash aws-assist-ui/deploy/db.sh create)"
+fi
+
+# The login token and the database URL, through stdin (base64, so no character in them can break the YAML).
 token_b64="$(printf '%s' "$token" | base64 | tr -d '\n')"
+database_url_b64="$(printf '%s' "$database_url" | base64 | tr -d '\n')"
 kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Secret
@@ -51,6 +61,7 @@ metadata:
 type: Opaque
 data:
   token: "${token_b64}"
+  database_url: "${database_url_b64}"
 EOF
 # The code used to ship in a ConfigMap; it is in the image now.
 kubectl delete configmap aws-assist-ui-app -n "$namespace" --ignore-not-found >/dev/null
