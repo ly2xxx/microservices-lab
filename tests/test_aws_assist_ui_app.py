@@ -429,3 +429,16 @@ def test_admin_add_writes_token_with_textcontent():
 
 def test_can_explain_is_learner_only_still_holds():
     assert _node("console.log(JSON.stringify([canExplain({role: 'admin'}), canExplain({name: null, admin: true})]))") == [False, False]
+
+
+def test_check_result_text_names_the_right_option():
+    out = _node("console.log(JSON.stringify([checkResultText({correct: true, answer_index: 1, explanation: 'NLB.'}, "
+                "['ALB', 'NLB', 'CLB', 'GWLB']), checkResultText({correct: false, answer_index: 0, explanation: 'E.'}, "
+                "['ALB', 'NLB', 'CLB', 'GWLB'])]))")
+    assert out == ["Right: option 2 (NLB). NLB.", "Not quite: the answer is option 1 (ALB). E."]
+
+
+def test_answer_without_check_keeps_the_check_heading():
+    text = INDEX.read_text(encoding="utf-8")
+    assert "No check question in this answer" in text
+    assert "if (!answer.check) continue;" not in text  # every one of the eight headings is shown

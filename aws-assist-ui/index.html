@@ -269,6 +269,12 @@ function canExplain(me) {
   return !!me && (me.role === "learner" || (me.admin === false && !!me.name));
 }
 
+// What the page says after a check question is answered (POST /api/messages/<id>/quiz).
+function checkResultText(outcome, options) {
+  const right = "option " + (outcome.answer_index + 1) + " (" + (options || [])[outcome.answer_index] + ")";
+  return (outcome.correct ? "Right: " : "Not quite: the answer is ") + right + ". " + (outcome.explanation || "");
+}
+
 function explainQuestion(node) {
   return "Explain " + node.label + " (" + node.kind + ") in this cluster and why it matters for SAA-C03.";
 }
@@ -524,8 +530,8 @@ if (typeof document !== "undefined") {
         block.appendChild(ul);
       }
       if (section === "check question") {
-        if (!answer.check) continue;
-        block.appendChild(renderCheck(message, answer.check));
+        if (answer.check) block.appendChild(renderCheck(message, answer.check));
+        else block.appendChild(element("p", "No check question in this answer (ask in quiz mode for one).", "muted"));
       }
       if (section === "sources") {
         const ul = element("ul");
@@ -564,8 +570,7 @@ if (typeof document !== "undefined") {
       submit.disabled = true;
       try {
         const outcome = await api("/api/messages/" + message.id + "/quiz", { body: { choice: Number(picked.value) } });
-        result.textContent = (outcome.correct ? "Right. " : "Not quite: the answer is " + check.options[outcome.answer_index] + ". ") +
-          outcome.explanation;
+        result.textContent = checkResultText(outcome, check.options);
         loadProgress();
       } catch (error) {
         result.textContent = error.message;
