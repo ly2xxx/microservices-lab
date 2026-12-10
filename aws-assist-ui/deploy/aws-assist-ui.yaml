@@ -59,6 +59,18 @@ spec:
                 secretKeyRef:
                   name: aws-assist-ui
                   key: database_url
+            # The tutor asks LiteLLM (namespace llm) with the master key, recording each learner as the end user.
+            - name: LITELLM_URL
+              value: "http://litellm.llm.svc.cluster.local:4000"
+            - name: LITELLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aws-assist-ui
+                  key: token
+            - name: TUTOR_MODEL
+              value: "summary"
+            - name: TUTOR_DAILY_LIMIT
+              value: "50"
           readinessProbe:
             httpGet:
               path: /healthz

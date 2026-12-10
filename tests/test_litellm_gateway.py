@@ -100,8 +100,9 @@ def test_manifest_networkpolicy_ingress_rules():
     doc = document(read(MANIFEST), "NetworkPolicy", "litellm")
     assert re.search(r"podSelector:\n\s+matchLabels:\n\s+app: litellm", doc)
     assert re.search(r"policyTypes:\n\s+- Ingress", doc) and "Egress" not in doc  # it must still reach ollama.com
-    assert doc.count("namespaceSelector:") == 2 and re.findall(r"port: (\d+)", doc) == ["4000"]
-    for part in ("protocol: TCP", "app.kubernetes.io/part-of: gco-dev", "kubernetes.io/metadata.name: llm"):
+    assert doc.count("namespaceSelector:") == 3 and re.findall(r"port: (\d+)", doc) == ["4000"]
+    for part in ("protocol: TCP", "app.kubernetes.io/part-of: gco-dev", "kubernetes.io/metadata.name: llm",
+                 "kubernetes.io/metadata.name: aws-assist"):
         assert part in doc
 
 
