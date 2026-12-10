@@ -32,5 +32,9 @@
 - Verify: `python -m pytest tests/test_aws_assist_ui_app.py -v` — passed (62). Whole suite: 1039.
 - Deviations: the admin also does not see the empty messages panel. Real check in Chromium as the admin: list, add
   (token shown once), duplicate, disable, and no Explain button.
+- Review follow-up (PRs #320, #321): the quiz route checks the stored answer's `check.answer_index`, `exam_domain`
+  and `services` before storing the choice (404, nothing stored, instead of a 500 after storing); the check result
+  names the right option (`checkResultText`); an answer without a check keeps the "check question" heading. Kept: the
+  ask box appears once a conversation is open. Whole suite: 1042.
 - Not testable here: a learner's browser login prompt against the real NLB, and real model answers — closing
   checklist.
