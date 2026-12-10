@@ -78,6 +78,11 @@
   #question { font: inherit; width: 100%; min-height: 64px; padding: 6px; color: var(--text); background: var(--panel);
               border: 1px solid var(--line); border-radius: 6px; }
   #explain { margin-top: 10px; }
+  #learner-list { list-style: none; margin: 8px 0 0; padding: 0; }
+  #learner-list li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+  #learner-name { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+                  border-radius: 6px; padding: 4px 8px; }
+  #learner-token { display: block; margin-top: 6px; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
   [hidden] { display: none !important; }
   @media (max-width: 760px) {
     main, #tutor-view main { grid-template-columns: 1fr; padding: 8px; }
@@ -123,6 +128,15 @@
 <div id="tutor-view" hidden>
 <main>
   <section id="tutor-side">
+    <div id="learners" hidden>
+      <h2>Learners</h2>
+      <form id="add-learner-form">
+        <input id="learner-name" placeholder="name, e.g. alice" maxlength="32" autocomplete="off">
+        <button id="add-learner" type="submit">Add</button>
+      </form>
+      <output id="learner-token" class="muted"></output>
+      <ul id="learner-list"></ul>
+    </div>
     <div id="progress">
       <h2>Progress (SAA-C03)</h2>
       <ul id="progress-rows" class="muted"></ul>
@@ -624,9 +638,58 @@ if (typeof document !== "undefined") {
       return;
     }
     $("tab-tutor").hidden = !(canExplain(currentMe) || currentMe.admin);
-    if (canExplain(currentMe)) {
+    const admin = !!currentMe.admin;
+    $("learners").hidden = !admin;
+    for (const id of ["progress", "conversations", "tutor-main"]) $(id).hidden = admin;  // the admin cannot ask
+    if (admin) {
+      loadLearners();
+    } else if (canExplain(currentMe)) {
       loadConversations();
       loadProgress();
+    }
+  }
+
+  // ---------------------------------------------------------------- the admin's learners
+
+  function learnerRow(learner) {
+    const item = element("li");
+    item.dataset.name = learner.name;
+    const label = element("span", learner.name + (learner.disabled ? " (disabled: true)" : ""));
+    item.appendChild(label);
+    if (!learner.disabled) {
+      const disable = element("button", "Disable");
+      disable.type = "button";
+      disable.addEventListener("click", async () => {
+        try {
+          await api("/api/admin/learners/" + encodeURIComponent(learner.name) + "/disable", { method: "POST" });
+          label.textContent = learner.name + " (disabled: true)";
+          disable.remove();
+        } catch (error) {
+          $("learner-token").textContent = error.message;
+        }
+      });
+      item.appendChild(disable);
+    }
+    return item;
+  }
+
+  async function loadLearners() {
+    const list = $("learner-list");
+    list.replaceChildren();
+    for (const learner of await api("/api/admin/learners")) list.appendChild(learnerRow(learner));
+  }
+
+  async function addLearner(name) {
+    const output = $("learner-token");
+    output.textContent = "";
+    try {
+      const body = await api("/api/admin/learners", { body: { name } });
+      // Shown once: the server keeps only its SHA-256.
+      output.textContent = "Token for " + body.name + " (shown once, give it to them now): " + body.token;
+      $("learner-list").appendChild(learnerRow({ name: body.name, disabled: false }));
+      $("learner-name").value = "";
+    } catch (error) {
+      output.textContent = error.status === 409 ? "duplicate learner" : error.message;
     }
   }
 
@@ -668,6 +731,11 @@ if (typeof document !== "undefined") {
     event.preventDefault();
     const question = $("question").value.trim();
     if (question && openConversationId) ask(question);
+  });
+  $("add-learner-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const name = $("learner-name").value.trim();
+    if (name) addLearner(name);
   });
   loadMe();
   $("region").addEventListener("change", (event) => { selectedRegion = event.target.value; renderRegion(); });

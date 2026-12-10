@@ -406,3 +406,26 @@ def test_tutor_page_wires_required_routes_and_check_ui():
     for part in ('"/api/me"', '"/api/conversations"', '"/api/messages/"', '"/api/progress"', '"Explain this"',
                  'radio.type = "radio"', "/quiz", "jumpToNode(evidence.node_id)", "canExplain(currentMe)"):
         assert part in text, part
+
+
+def test_index_html_has_admin_learner_controls():
+    text = INDEX.read_text(encoding="utf-8")
+    for part in ('id="learners"', 'id="learner-name"', 'id="add-learner"', 'id="learner-token"', 'id="learner-list"'):
+        assert part in text, part
+    assert re.search(r'<div id="learners" hidden>', text)  # hidden until /api/me says admin
+
+
+def test_admin_view_wires_learner_routes():
+    text = INDEX.read_text(encoding="utf-8")
+    assert 'api("/api/admin/learners")' in text and 'api("/api/admin/learners", { body: { name } })' in text
+    assert '"/api/admin/learners/" + encodeURIComponent(learner.name) + "/disable"' in text
+
+
+def test_admin_add_writes_token_with_textcontent():
+    text = INDEX.read_text(encoding="utf-8")
+    assert re.search(r'output\.textContent = "Token for " \+ body\.name .*\+ body\.token;', text)
+    assert '"duplicate learner"' in text and "innerHTML" not in text
+
+
+def test_can_explain_is_learner_only_still_holds():
+    assert _node("console.log(JSON.stringify([canExplain({role: 'admin'}), canExplain({name: null, admin: true})]))") == [False, False]
