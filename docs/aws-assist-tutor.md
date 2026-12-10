@@ -154,23 +154,34 @@ A learner asks a question in a conversation and gets a validated, cited `TutorAn
 - `aws-assist-ui/notes/`: 8 curated SAA-C03 notes (`vpc-networking`, `load-balancing`, `eks-and-iam`,
   `storage-ebs-s3`, `ecr-and-images`, `cost`, `resilience`, `well-architected`), each `# <title>`, a line
   `Domain: <domain>`, `##` sections that use this cluster as the example.
-- `aws-assist-ui/corpus.py`: chunks at `## ` headings, id `<path>#<heading-slug>`, from the notes, `docs/*.md`,
-  `README.md` and `*/README.md` (copied into the image under `/app/corpus/` at the same relative paths); `search(q,
-  k=6)` is BM25 (k1 1.2, b 0.75) over lower-case word tokens → `[{"chunk_id", "source", "text", "score"}]`.
+- `aws-assist-ui/corpus.py`: `load(root: Path) -> list[Chunk]` reads exactly `aws-assist-ui/notes/*.md`, `docs/*.md`,
+  `README.md`, `aws-assist-ui/README.md`, `pod-inspector/README.md` under `root` (skipping missing ones); chunks split
+  at `## `, id `<relative path>#<heading-slug>`. `search(chunks, q, k=6)` is BM25 (k1 1.2, b 0.75) over lower-case
+  `[a-z0-9]+` tokens → `[{"chunk_id", "source", "text", "score"}]`, best first, zero-score chunks left out. `app.py`
+  loads from `/app/corpus` when it exists, else the repository root. The Dockerfile copies those files to
+  `/app/corpus/<same path>`; `.dockerignore` gains `!docs/`, `!README.md`, `!pod-inspector/README.md`; update
+  `test_dockerignore_allows_only_image_context` and the Dockerfile test (`tests/test_aws_assist_ui_image.py`).
 - `models.py` adds `Citation(chunk_id, source)`, `ClusterEvidence(node_id, why)`, `CheckQuestion(question, options`
   4 items`, answer_index 0-3, explanation)` and `TutorAnswer(schema_version "1", services >=1, summary <=600 chars,
   key_concepts 2-6, in_this_cluster, architect_lens dict of Well-Architected pillar → text, exam_domain,
-  common_traps, check optional, citations >=1, confidence high|medium|low)`.
-- `aws-assist-ui/tutor.py`: `ask(question, mode, history, chunks, graph, llm) -> TutorAnswer`: a versioned system
-  prompt, the retrieved chunks with ids, a compact graph (id, kind, label, flags; at most 150 nodes), the last 6
-  turns; temperature 0; `response_format` json_schema from `TutorAnswer.model_json_schema()`. Valid only if it
+  common_traps, check optional, citations >=1, confidence high|medium|low)`. Pillars: `operational-excellence`,
+  `security`, `reliability`, `performance-efficiency`, `cost-optimization`, `sustainability`.
+- `aws-assist-ui/tutor.py`: `ask(question, mode, history, chunks, graph, llm) -> (TutorAnswer, usage)`, where `llm(body:
+  dict) -> dict` returns the parsed chat-completions JSON (`app.py` passes one that POSTs to `LITELLM_URL +
+  "/v1/chat/completions"`, timeout 120 s, with `"user": "learner:<name>"`). A versioned system prompt, the retrieved
+  chunks with ids, a compact graph (id, kind, label, flags; at most 150 nodes), the last 6 turns (question and
+  summary); temperature 0; `response_format` json_schema from `TutorAnswer.model_json_schema()`. Valid only if it
   parses, every citation is a retrieved chunk and every `node_id` is in the graph; otherwise one retry with the
-  errors, then `502 {"error": "the tutor's answer did not validate"}` (nothing stored).
-- Learner routes: `POST /api/conversations {"mode", "title"?, "node_id"?}` → 201; `GET /api/conversations`; `GET
-  /api/conversations/<id>` (with messages); `POST /api/conversations/<id>/messages {"question"}` (1-2000 chars) → 201
-  with the stored message; `GET /api/search?q=` (learner or admin). `TUTOR_DAILY_LIMIT` (50) → 429; LiteLLM down →
-  502. Env `LITELLM_URL` (the address above), `LITELLM_API_KEY` (Secret key `token`), `TUTOR_MODEL` (`summary`).
-- NetworkPolicy `litellm` also admits namespace `aws-assist`; Dockerfile and `.dockerignore` add the corpus.
+  errors, then `TutorInvalid` (route: `502 {"error": "the tutor's answer did not validate"}`, nothing stored).
+- `Store.list_messages(learner_id, conversation_id) -> list[Message]` (oldest first; both stores; store tests).
+- Learner-only routes (the admin gets 403): `POST /api/conversations {"mode", "title"?, "node_id"?}` → 201
+  `Conversation`; `GET /api/conversations` → list; `GET /api/conversations/<uuid>` → `{"conversation",
+  "messages"}` (404 if not theirs); `POST /api/conversations/<uuid>/messages {"question"}` (1-2000 chars) → 201
+  `{"message"}` (`answer` = `TutorAnswer.model_dump(mode="json")`, `schema_version` 1). `GET /api/search?q=&k=`
+  (learner or admin) → `{"results"}`. `TUTOR_DAILY_LIMIT` (50) → 429; LiteLLM unreachable → 502; no store → 503.
+- Deploy: env `LITELLM_URL` (`http://litellm.llm.svc.cluster.local:4000`), `LITELLM_API_KEY` (Secret key `token`),
+  `TUTOR_MODEL` (`summary`), `TUTOR_DAILY_LIMIT` (`50`), each a `docs/settings.md` row. NetworkPolicy `litellm` admits
+  namespace `aws-assist` (update `tests/test_litellm_gateway.py`'s count of 2).
 
 ## Piece 4: The tutor page
 
