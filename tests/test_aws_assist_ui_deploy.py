@@ -112,6 +112,10 @@ def test_aws_assist_ui_namespace_and_service_account():
 def test_aws_assist_ui_deployment_env_and_command():
     d = _doc(MANIFEST, "Deployment", "aws-assist-ui")
     assert re.search(r"- name: DATABASE_URL\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: aws-assist-ui\n\s+key: database_url\n", d)
+    assert re.search(r"- name: LITELLM_URL\n\s+value: \"http://litellm\.llm\.svc\.cluster\.local:4000\"\n", d)
+    assert re.search(r"- name: LITELLM_API_KEY\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: aws-assist-ui\n\s+key: token\n", d)
+    assert re.search(r"- name: TUTOR_MODEL\n\s+value: \"summary\"\n", d)
+    assert re.search(r"- name: TUTOR_DAILY_LIMIT\n\s+value: \"50\"\n", d)
     for part in ("namespace: aws-assist", "replicas: 1", "app: aws-assist-ui", "image: __IMAGE__",
                  "serviceAccountName: aws-assist-ui", 'command: ["python", "-B", "/app/app.py"]', "- containerPort: 8080"):
         assert part in d, part

@@ -162,6 +162,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: llm
+        # The AWS assist tutor (aws-assist-ui/tutor.py) asks the summary model.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aws-assist
       ports:
         - protocol: TCP
           port: 4000
