@@ -227,3 +227,45 @@ def test_token_never_logged(server):
     import gc
     logs = [s.access_log for s in gc.get_objects() if isinstance(s, ThreadingHTTPServer) and hasattr(s, "access_log")]
     assert any(logs) and not [line for log in logs for line in log if token in line or "admin-secret" in line]
+
+
+# ---------------------------------------------------------------- piece 4: learners open the page
+
+GRAPH = {"generated": "x", "regions": ["eu-west-1"], "graphs": []}
+
+
+def test_root_and_api_graph_accept_enabled_learner_when_token_set(server):
+    store = MemoryStore()
+    base = server(_settings(), store=store, collect=lambda: GRAPH)
+    _, token = store.create_learner("alice")
+    assert _call(f"{base}/", auth=("alice", token)) == (200, "<html>PAGE</html>")
+    assert _json(_call(f"{base}/api/graph", auth=("alice", token))) == (200, GRAPH)
+    assert _call(f"{base}/", auth=ADMIN) == (200, "<html>PAGE</html>")
+
+
+def test_root_and_api_graph_reject_disabled_learner(server):
+    store = MemoryStore()
+    base = server(_settings(), store=store, collect=lambda: GRAPH)
+    _, token = store.create_learner("alice")
+    store.disable_learner("alice")
+    for path in ("/", "/api/graph"):
+        assert _call(f"{base}{path}", auth=("alice", token))[0] == 401, path
+        assert _call(f"{base}{path}", auth=("alice", "wrong"))[0] == 401, path
+        assert _call(f"{base}{path}")[0] == 401, path
+
+
+def test_api_me_returns_admin_or_learner_role(server):
+    # The shape from piece 2 is kept: {"name": <learner or null>, "admin": bool}.
+    store = MemoryStore()
+    base = server(_settings(), store=store)
+    _, token = store.create_learner("alice")
+    assert _json(_call(f"{base}/api/me", auth=ADMIN)) == (200, {"name": None, "admin": True})
+    assert _json(_call(f"{base}/api/me", auth=("alice", token))) == (200, {"name": "alice", "admin": False})
+
+
+def test_admin_can_add_learner_and_token_is_returned(server):
+    # The route from piece 2 is kept: 201 {"name", "token"}.
+    base = server(_settings(), store=MemoryStore())
+    status, body = _json(_call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "new-learner"}))
+    assert status == 201 and body["name"] == "new-learner" and isinstance(body["token"], str) and body["token"]
+    assert {"name": "new-learner", "disabled": False} in _json(_call(f"{base}/api/admin/learners", auth=ADMIN))[1]
