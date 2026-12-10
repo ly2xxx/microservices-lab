@@ -348,3 +348,61 @@ def test_readme_documents_purpose_run_settings_routes_iam_and_next():
                  "POST /api/admin/learners/<name>/disable"):
         assert part in text, part
     assert "standard library" not in text.lower() and "three files" not in text
+
+
+# ---------------------------------------------------------------- the Tutor tab (AWS assist tutor, piece 4)
+
+SECTIONS = ["summary", "key concepts", "in this cluster", "architect lens", "exam-domain badge", "common traps",
+            "check question", "sources"]
+
+
+def test_index_html_has_tutor_tab_and_learner_controls():
+    text = INDEX.read_text(encoding="utf-8")
+    for part in ('id="tab-diagram"', 'id="tab-tutor"', 'id="diagram-view"', 'id="tutor-view"', 'id="conversations"',
+                 'id="messages"', 'id="ask"', 'id="question"', 'id="progress"', 'id="new-conversation"', 'id="mode"'):
+        assert part in text, part
+
+
+def test_mode_select_has_existing_modes_and_learn_default():
+    text = INDEX.read_text(encoding="utf-8")
+    select = re.search(r'<select id="mode">(.*?)</select>', text, re.S).group(1)
+    assert re.findall(r'<option value="(\w+)"', select) == ["learn", "quiz", "compare", "explain"]
+    assert re.search(r'<option value="learn" selected>', select)
+
+
+def test_answer_sections_order():
+    assert _node("console.log(JSON.stringify(answerSections({})))") == SECTIONS
+
+
+def test_progress_rows_preserve_domain_order():
+    progress = {"domains": [{"domain": d, "weight": w, "quiz_correct": 1, "quiz_total": 2, "topics_seen": 3, "extra": 0}
+                            for d, w in (("secure", 30), ("resilient", 26), ("performant", 24), ("cost", 20))]}
+    rows = _node(f"console.log(JSON.stringify(progressRows({json.dumps(progress)})))")
+    assert [r["domain"] for r in rows] == ["secure", "resilient", "performant", "cost"]
+    assert rows[0] == {"domain": "secure", "weight": 30, "quiz_correct": 1, "quiz_total": 2, "topics_seen": 3}
+    assert _node("console.log(JSON.stringify(progressRows({})))") == []
+
+
+def test_region_of_node_returns_region_or_null():
+    data = {"graphs": [{"region": "eu-west-1", "nodes": [{"id": "i-1"}]}, {"region": "ap-east-1", "nodes": [{"id": "i-2"}]}]}
+    out = _node(f"const d = {json.dumps(data)}; console.log(JSON.stringify([regionOfNode(d, 'i-1'), regionOfNode(d, 'i-2'), "
+                "regionOfNode(d, 'nope'), regionOfNode(null, 'i-1')]))")
+    assert out == ["eu-west-1", "ap-east-1", None, None]
+
+
+def test_can_explain_is_learner_only():
+    out = _node("console.log(JSON.stringify([canExplain({role: 'learner'}), canExplain({role: 'admin'}), "
+                "canExplain({name: 'alice', admin: false}), canExplain({name: null, admin: true}), canExplain(null)]))")
+    assert out == [True, False, True, False, False]
+
+
+def test_explain_question_names_the_node():
+    out = _node("console.log(JSON.stringify(explainQuestion({label: 'pod-inspector-public', kind: 'load_balancer'})))")
+    assert out == "Explain pod-inspector-public (load_balancer) in this cluster and why it matters for SAA-C03."
+
+
+def test_tutor_page_wires_required_routes_and_check_ui():
+    text = INDEX.read_text(encoding="utf-8")
+    for part in ('"/api/me"', '"/api/conversations"', '"/api/messages/"', '"/api/progress"', '"Explain this"',
+                 'radio.type = "radio"', "/quiz", "jumpToNode(evidence.node_id)", "canExplain(currentMe)"):
+        assert part in text, part

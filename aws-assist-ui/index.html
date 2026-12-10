@@ -55,8 +55,32 @@
   #legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 12px; color: var(--muted); }
   #legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px;
                          border-radius: 2px; border: 2px solid var(--swatch); vertical-align: -1px; }
+  .tabs { display: inline-flex; gap: 4px; }
+  .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  #tutor-view main { grid-template-columns: 280px minmax(0, 1fr); }
+  #conversation-list { list-style: none; margin: 8px 0 0; padding: 0; }
+  #conversation-list button { width: 100%; text-align: left; margin-top: 4px; }
+  #conversation-list button.open { border-color: var(--accent); }
+  #progress-rows { margin: 6px 0 0; padding-left: 18px; }
+  #messages article { border-top: 1px solid var(--line); padding: 10px 0; }
+  #messages article:first-child { border-top: 0; }
+  .question { font-weight: 600; margin: 0 0 6px; }
+  .answer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin: 10px 0 4px; }
+  .answer ul, .answer dl { margin: 0; padding-left: 18px; }
+  .answer dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; padding-left: 0; }
+  .answer dt { color: var(--muted); }
+  .answer dd { margin: 0; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }
+  .answer fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 4px 0; }
+  .answer fieldset label { display: flex; color: var(--text); margin: 2px 0; }
+  .node-link { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; }
+  #ask { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  #question { font: inherit; width: 100%; min-height: 64px; padding: 6px; color: var(--text); background: var(--panel);
+              border: 1px solid var(--line); border-radius: 6px; }
+  #explain { margin-top: 10px; }
+  [hidden] { display: none !important; }
   @media (max-width: 760px) {
-    main { grid-template-columns: 1fr; padding: 8px; }
+    main, #tutor-view main { grid-template-columns: 1fr; padding: 8px; }
     header { padding: 8px; }
   }
 </style>
@@ -64,10 +88,15 @@
 <body>
 <header>
   <h1>AWS Assist</h1>
+  <span class="tabs" role="tablist">
+    <button id="tab-diagram" type="button" role="tab" aria-selected="true">Diagram</button>
+    <button id="tab-tutor" type="button" role="tab" aria-selected="false" hidden>Tutor</button>
+  </span>
   <label>Region <select id="region"></select></label>
   <button id="refresh" type="button">Refresh</button>
   <span id="generated" class="muted"></span>
 </header>
+<div id="diagram-view">
 <div id="errors"></div>
 <main>
   <section id="diagram-wrap">
@@ -90,6 +119,36 @@
     </div>
   </section>
 </main>
+</div>
+<div id="tutor-view" hidden>
+<main>
+  <section id="tutor-side">
+    <div id="progress">
+      <h2>Progress (SAA-C03)</h2>
+      <ul id="progress-rows" class="muted"></ul>
+    </div>
+    <div id="conversations">
+      <h2>Conversations</h2>
+      <label>Mode <select id="mode">
+        <option value="learn" selected>learn</option>
+        <option value="quiz">quiz</option>
+        <option value="compare">compare</option>
+        <option value="explain">explain</option>
+      </select></label>
+      <button id="new-conversation" type="button">New</button>
+      <ul id="conversation-list"></ul>
+    </div>
+  </section>
+  <section id="tutor-main">
+    <div id="messages" class="muted">Start a conversation, or pick one, then ask about an AWS component.</div>
+    <form id="ask" hidden>
+      <textarea id="question" maxlength="2000" placeholder="Ask about an AWS component, e.g. When would I use an NLB instead of an ALB?"></textarea>
+      <button id="send" type="submit">Ask</button>
+      <span id="ask-status" class="muted"></span>
+    </form>
+  </section>
+</main>
+</div>
 <script>
 "use strict";
 const COLUMN_ORDER = ["internet", "eip", "load_balancer", "nat_gateway", "k8s_service", "instance", "volume", "eks_cluster"];
@@ -167,11 +226,71 @@ function shorten(text, max) {
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
 }
 
+// ---------------------------------------------------------------- the tutor (pure: tests run these with node)
+
+const ANSWER_SECTIONS = ["summary", "key concepts", "in this cluster", "architect lens", "exam-domain badge",
+  "common traps", "check question", "sources"];
+
+// The progress strip's rows, in the order the API gives (SAA-C03: secure, resilient, performant, cost).
+function progressRows(progress) {
+  return ((progress && progress.domains) || []).map((d) => ({ domain: d.domain, weight: d.weight,
+    quiz_correct: d.quiz_correct, quiz_total: d.quiz_total, topics_seen: d.topics_seen }));
+}
+
+// The titles of a TutorAnswer's sections, in the order the page shows them.
+function answerSections(answer) {
+  return ANSWER_SECTIONS.slice();
+}
+
+// The region whose graph has the node, or null.
+function regionOfNode(data, id) {
+  for (const graph of (data && data.graphs) || []) {
+    if ((graph.nodes || []).some((n) => n.id === id)) return graph.region;
+  }
+  return null;
+}
+
+// Only a learner can ask the tutor (GET /api/me: {name, admin}).
+function canExplain(me) {
+  return !!me && (me.role === "learner" || (me.admin === false && !!me.name));
+}
+
+function explainQuestion(node) {
+  return "Explain " + node.label + " (" + node.kind + ") in this cluster and why it matters for SAA-C03.";
+}
+
 if (typeof document !== "undefined") {
   const $ = (id) => document.getElementById(id);
   let data = null;
   let selectedRegion = null;
   let current = null;
+  let currentMe = null;
+  let openConversationId = null;
+
+  async function api(path, options) {
+    const init = Object.assign({ cache: "no-store", headers: {} }, options || {});
+    if (init.body !== undefined) {
+      init.method = init.method || "POST";
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(init.body);
+    }
+    const response = await fetch(path, init);
+    let body = null;
+    try { body = await response.json(); } catch (e) { /* not JSON */ }
+    if (!response.ok) {
+      const error = new Error((body && body.error) || response.status + " " + response.statusText);
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  const element = (name, text, className) => {
+    const node = document.createElement(name);
+    if (text !== undefined && text !== null) node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  };
 
   const svgElement = (name, attributes) => {
     const element = document.createElementNS(SVG_NS, name);
@@ -290,6 +409,225 @@ if (typeof document !== "undefined") {
       ul.appendChild(li);
     }
     body.append(title, list, heading, ul);
+    if (canExplain(currentMe)) {
+      const explain = element("button", "Explain this");
+      explain.id = "explain";
+      explain.type = "button";
+      explain.addEventListener("click", () => explainNode(node));
+      body.appendChild(explain);
+    }
+  }
+
+  // ---------------------------------------------------------------- the Tutor tab
+
+  function showView(name) {
+    $("diagram-view").hidden = name !== "diagram";
+    $("tutor-view").hidden = name !== "tutor";
+    $("tab-diagram").setAttribute("aria-selected", String(name === "diagram"));
+    $("tab-tutor").setAttribute("aria-selected", String(name === "tutor"));
+  }
+
+  function jumpToNode(id) {
+    const region = data ? regionOfNode(data, id) : null;
+    if (region && region !== selectedRegion) {
+      selectedRegion = region;
+      renderRegionSelect(data.regions || [], selectedRegion);
+      renderRegion();
+    }
+    showView("diagram");
+    selectNode(id);
+  }
+
+  function renderProgress(progress) {
+    const list = $("progress-rows");
+    list.replaceChildren();
+    for (const row of progressRows(progress)) {
+      list.appendChild(element("li", row.domain + " (" + row.weight + "%): " + row.quiz_correct + "/" + row.quiz_total +
+        " quiz answers right · " + row.topics_seen + (row.topics_seen === 1 ? " topic" : " topics")));
+    }
+  }
+
+  async function loadProgress() {
+    try { renderProgress(await api("/api/progress")); } catch (e) { /* the strip stays as it was */ }
+  }
+
+  function conversationLabel(conversation) {
+    return (conversation.title || conversation.mode) + " · " + String(conversation.created_at || "").slice(0, 16).replace("T", " ");
+  }
+
+  function renderConversations(conversations) {
+    const list = $("conversation-list");
+    list.replaceChildren();
+    for (const conversation of conversations) {
+      const button = element("button", conversationLabel(conversation), conversation.id === openConversationId ? "open" : "");
+      button.type = "button";
+      button.addEventListener("click", () => openConversation(conversation.id));
+      const item = element("li");
+      item.appendChild(button);
+      list.appendChild(item);
+    }
+  }
+
+  async function loadConversations() {
+    renderConversations(await api("/api/conversations"));
+  }
+
+  function renderAnswer(message) {
+    const answer = message.answer || {};
+    const card = element("div", null, "answer");
+    for (const section of answerSections(answer)) {
+      const block = element("div");
+      block.appendChild(element("h3", section));
+      if (section === "summary") block.appendChild(element("p", answer.summary));
+      if (section === "key concepts") {
+        const ul = element("ul");
+        for (const concept of answer.key_concepts || []) ul.appendChild(element("li", concept));
+        block.appendChild(ul);
+      }
+      if (section === "in this cluster") {
+        const items = answer.in_this_cluster || [];
+        if (!items.length) block.appendChild(element("p", "Nothing in this cluster bears on this.", "muted"));
+        const ul = element("ul");
+        for (const evidence of items) {
+          const li = element("li");
+          const link = element("button", evidence.node_id, "node-link");
+          link.type = "button";
+          link.addEventListener("click", () => jumpToNode(evidence.node_id));
+          li.append(link, document.createTextNode(": " + evidence.why));
+          ul.appendChild(li);
+        }
+        block.appendChild(ul);
+      }
+      if (section === "architect lens") {
+        const dl = element("dl");
+        for (const [pillar, text] of Object.entries(answer.architect_lens || {})) dl.append(element("dt", pillar), element("dd", text));
+        block.appendChild(dl);
+      }
+      if (section === "exam-domain badge") block.appendChild(element("span", answer.exam_domain + " · confidence " + answer.confidence, "badge"));
+      if (section === "common traps") {
+        const ul = element("ul");
+        for (const trap of answer.common_traps || []) ul.appendChild(element("li", trap));
+        block.appendChild(ul);
+      }
+      if (section === "check question") {
+        if (!answer.check) continue;
+        block.appendChild(renderCheck(message, answer.check));
+      }
+      if (section === "sources") {
+        const ul = element("ul");
+        for (const citation of answer.citations || []) ul.appendChild(element("li", citation.chunk_id + " (" + citation.source + ")"));
+        block.appendChild(ul);
+      }
+      card.appendChild(block);
+    }
+    return card;
+  }
+
+  function renderCheck(message, check) {
+    const form = element("form");
+    const fieldset = element("fieldset");
+    fieldset.appendChild(element("legend", check.question));
+    const name = "check-" + message.id;
+    (check.options || []).slice(0, 4).forEach((option, index) => {
+      const label = element("label");
+      const radio = document.createElement("input");
+      radio.type = "radio";
+      radio.name = name;
+      radio.value = String(index);
+      radio.checked = message.quiz_choice === String(index);
+      label.append(radio, document.createTextNode(" " + option));
+      fieldset.appendChild(label);
+    });
+    const submit = element("button", "Check my answer");
+    submit.type = "submit";
+    const result = element("p", message.quiz_choice !== null && message.quiz_choice !== undefined ? "You answered this one." : "", "muted");
+    submit.disabled = message.quiz_choice !== null && message.quiz_choice !== undefined;
+    form.append(fieldset, submit, result);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const picked = form.querySelector("input[name='" + name + "']:checked");
+      if (!picked) { result.textContent = "Pick an answer first."; return; }
+      submit.disabled = true;
+      try {
+        const outcome = await api("/api/messages/" + message.id + "/quiz", { body: { choice: Number(picked.value) } });
+        result.textContent = (outcome.correct ? "Right. " : "Not quite: the answer is " + check.options[outcome.answer_index] + ". ") +
+          outcome.explanation;
+        loadProgress();
+      } catch (error) {
+        result.textContent = error.message;
+      }
+    });
+    return form;
+  }
+
+  function renderMessage(message) {
+    const article = element("article");
+    article.append(element("p", message.question, "question"), renderAnswer(message));
+    return article;
+  }
+
+  async function openConversation(id) {
+    openConversationId = id;
+    const body = await api("/api/conversations/" + id);
+    const box = $("messages");
+    box.replaceChildren();
+    box.classList.remove("muted");
+    for (const message of body.messages) box.appendChild(renderMessage(message));
+    if (!body.messages.length) box.appendChild(element("p", "Ask your first question below.", "muted"));
+    $("ask").hidden = false;
+    loadConversations();  // re-marks the open one
+    return body;
+  }
+
+  async function ask(question) {
+    $("send").disabled = true;
+    $("ask-status").textContent = "Thinking… (this can take a minute)";
+    try {
+      const body = await api("/api/conversations/" + openConversationId + "/messages", { body: { question } });
+      const box = $("messages");
+      if (box.querySelector("p.muted") && !box.querySelector("article")) box.replaceChildren();
+      box.appendChild(renderMessage(body.message));
+      $("question").value = "";
+      $("ask-status").textContent = "";
+      loadProgress();
+    } catch (error) {
+      $("ask-status").textContent = error.message;
+    } finally {
+      $("send").disabled = false;
+    }
+  }
+
+  async function newConversation(mode, title, nodeId) {
+    const body = { mode, title: title || "" };
+    if (nodeId) body.node_id = nodeId;
+    const conversation = await api("/api/conversations", { body });
+    showView("tutor");
+    await openConversation(conversation.id);
+    return conversation;
+  }
+
+  async function explainNode(node) {
+    const question = explainQuestion(node);
+    try {
+      await newConversation("explain", question.slice(0, 200), node.id);
+      await ask(question);
+    } catch (error) {
+      $("ask-status").textContent = error.message;
+    }
+  }
+
+  async function loadMe() {
+    try {
+      currentMe = await api("/api/me");
+    } catch (error) {
+      currentMe = null;  // no history store (503): the diagram only
+      return;
+    }
+    $("tab-tutor").hidden = !(canExplain(currentMe) || currentMe.admin);
+    if (canExplain(currentMe)) {
+      loadConversations();
+      loadProgress();
+    }
   }
 
   function renderRegion() {
@@ -321,6 +659,17 @@ if (typeof document !== "undefined") {
   }
 
   $("refresh").addEventListener("click", () => load(true));
+  $("tab-diagram").addEventListener("click", () => showView("diagram"));
+  $("tab-tutor").addEventListener("click", () => showView("tutor"));
+  $("new-conversation").addEventListener("click", () => newConversation($("mode").value, "").catch((e) => {
+    $("ask-status").textContent = e.message;
+  }));
+  $("ask").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const question = $("question").value.trim();
+    if (question && openConversationId) ask(question);
+  });
+  loadMe();
   $("region").addEventListener("change", (event) => { selectedRegion = event.target.value; renderRegion(); });
   load(false);
 }
