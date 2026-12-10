@@ -36,5 +36,8 @@
 - Deviations: there is no `test_settings_doc_rows_and_allowed_users` in `test_aws_assist_ui_deploy.py`; the settings
   rows are checked by `test_settings_doc_has_tutor_rows` (aws-assist-ui rows only: gco dev has its own
   `LITELLM_API_KEY`). Real check: the built image's corpus is `/app/corpus`, 148 chunks.
+- Review follow-up (PR #311): a malformed 36-character conversation id raised in `uuid.UUID` (500); it is now 404
+  (`test_malformed_conversation_id_returns_404`, which fails on the old code). The search cap `k <= 20` is the named
+  `SEARCH_MAX` and pinned by `test_search_caps_k_at_twenty`. Whole suite: 1007.
 - Not testable here: a real model answering through the cluster's LiteLLM (structured-output support of the
   `summary` model), the network policy in the cluster — closing checklist.
