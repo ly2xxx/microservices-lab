@@ -83,6 +83,9 @@ class Store:
                     quiz_choice: str | None = None) -> Message:
         raise NotImplementedError
 
+    def list_messages(self, learner_id: int, conversation_id: UUID) -> list[Message]:
+        raise NotImplementedError
+
     def questions_today(self, learner_id: int) -> int:
         raise NotImplementedError
 
@@ -157,6 +160,11 @@ class MemoryStore(Store):
                           quiz_choice=quiz_choice, created_at=datetime.now(timezone.utc))
         self._messages.append(message)
         return message
+
+    def list_messages(self, learner_id: int, conversation_id: UUID) -> list[Message]:
+        if self.get_conversation(learner_id, conversation_id) is None:
+            return []
+        return [m for m in self._messages if m.conversation_id == conversation_id]  # insertion order: oldest first
 
     def questions_today(self, learner_id: int) -> int:
         today = datetime.now(timezone.utc).date()
@@ -260,6 +268,13 @@ class PostgresStore(Store):
         if row is None:
             raise LearnerNotFound("no such conversation for this learner")
         return Message(**row)
+
+    def list_messages(self, learner_id: int, conversation_id: UUID) -> list[Message]:
+        with self._tx(learner_id, False) as cur:
+            cur.execute("SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+                        "WHERE c.id = %s AND c.learner_id = %s ORDER BY m.created_at ASC, m.id ASC",
+                        (conversation_id, learner_id))
+            return [Message(**row) for row in cur.fetchall()]
 
     def questions_today(self, learner_id: int) -> int:
         with self._tx(learner_id, False) as cur:
