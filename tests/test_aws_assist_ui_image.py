@@ -35,13 +35,17 @@ def test_dockerfile_uses_pinned_base_and_copies_runtime_files():
     for line in ("COPY aws-assist-ui/requirements.txt /app/requirements.txt",
                  "RUN pip install --no-cache-dir -r /app/requirements.txt",
                  "COPY aws-assist-ui/*.py /app/", "COPY aws-assist-ui/index.html /app/",
-                 "COPY aws-assist-ui/schema.sql /app/",
+                 "COPY aws-assist-ui/schema.sql /app/", "COPY docs/ /app/corpus/docs/",
+                 "COPY README.md /app/corpus/README.md", "COPY aws-assist-ui/README.md /app/corpus/aws-assist-ui/README.md",
+                 "COPY aws-assist-ui/notes/ /app/corpus/aws-assist-ui/notes/",
+                 "COPY pod-inspector/README.md /app/corpus/pod-inspector/README.md",
                  "COPY pod-inspector/aws.py /app/aws.py", "USER 65534", 'CMD ["python", "-B", "/app/app.py"]'):
         assert line in text, line
 
 
 def test_dockerignore_allows_only_image_context():
-    assert _lines(".dockerignore") == ["*", "!aws-assist-ui/", "!pod-inspector/aws.py"]
+    assert _lines(".dockerignore") == ["*", "!aws-assist-ui/", "!pod-inspector/aws.py", "!docs/", "!README.md",
+                                       "!pod-inspector/README.md"]
 
 
 # Like real docker, it writes progress to stdout: the script must send that to stderr.

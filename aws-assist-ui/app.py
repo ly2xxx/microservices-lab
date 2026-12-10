@@ -16,18 +16,29 @@ import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.py sit beside this file
+import corpus  # noqa: E402
+import tutor  # noqa: E402
 from models import Learner  # noqa: E402
 from store import DuplicateLearner, PostgresStore, Store  # noqa: E402
 
 MAX_BODY = 64 * 1024  # bytes of a JSON request body
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 _DISABLE_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/disable")
+_CONVERSATION_RE = re.compile(r"/api/conversations/([0-9a-fA-F-]{36})(/messages)?")
+APP_CORPUS = Path("/app/corpus")  # where the image keeps the corpus (aws-assist-ui/Dockerfile)
+LLM_TIMEOUT = 120  # seconds for one LiteLLM call
+QUESTION_MAX = 2000
+SEARCH_K = 6
+SEARCH_MAX = 20
 CACHE_SECONDS = 60.0  # the graph's AWS calls are free, but there is no need to repeat them on every view
 _REGION_RE = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]")  # as the pod inspector's AUDIT_REGIONS
 
@@ -38,6 +49,10 @@ class Settings:
     token: str
     regions: list
     database_url: str = ""
+    litellm_url: str = ""
+    litellm_api_key: str = ""
+    tutor_model: str = "summary"
+    tutor_daily_limit: int = 50
 
 
 def _parse_regions(value) -> list:
@@ -53,7 +68,9 @@ def load_settings(env) -> Settings:
     if not 0 <= port <= 65535:
         raise ValueError(f"PORT out of range: {port}")
     return Settings(port=port, token=env.get("ASSIST_UI_TOKEN", ""), regions=_parse_regions(env.get("REGIONS", "eu-west-1")),
-                    database_url=env.get("DATABASE_URL", ""))
+                    database_url=env.get("DATABASE_URL", ""), litellm_url=env.get("LITELLM_URL", ""),
+                    litellm_api_key=env.get("LITELLM_API_KEY", ""), tutor_model=env.get("TUTOR_MODEL", "") or "summary",
+                    tutor_daily_limit=int(env.get("TUTOR_DAILY_LIMIT", "") or "50"))
 
 
 @dataclass(frozen=True)
@@ -88,12 +105,51 @@ def authenticate(settings: Settings, store: Store | None, authorization: str | N
     return Auth(learner, False, True) if learner is not None else Auth(None, False, False)
 
 
+def _corpus_root() -> Path:
+    """The image's /app/corpus, or the repository when run from a checkout."""
+    return APP_CORPUS if APP_CORPUS.is_dir() else Path(__file__).resolve().parent.parent
+
+
+class TutorUnavailable(Exception):
+    """LiteLLM is not configured, or could not be reached or understood."""
+
+
+def _litellm_post(settings: Settings, learner_name: str, body: dict) -> dict:
+    """POST a chat-completions body to LiteLLM as the tutor's model, recording the learner as the end user."""
+    if not settings.litellm_url:
+        raise TutorUnavailable("LITELLM_URL is not set")
+    request_body = {**body, "model": settings.tutor_model, "user": f"learner:{learner_name}"}
+    request = urllib.request.Request(
+        settings.litellm_url.rstrip("/") + "/v1/chat/completions", data=json.dumps(request_body).encode("utf-8"),
+        method="POST", headers={"Content-Type": "application/json",
+                                "Authorization": f"Bearer {settings.litellm_api_key}"})
+    try:
+        with urllib.request.urlopen(request, timeout=LLM_TIMEOUT) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise TutorUnavailable(type(exc).__name__) from exc
+
+
 ROUTES = ("/healthz", "/", "/api/graph")
 
 
 def make_handler(settings: Settings, page: str, collect=None, store: Store | None = None):
     lock = threading.Lock()
     cache = {"value": None, "at": 0.0}
+    chunks = corpus.load(_corpus_root())  # the corpus is in the image: load it once
+    by_id = {chunk.chunk_id: chunk for chunk in chunks}
+
+    def get_graph() -> dict:
+        """The cached graph for the tutor's context (collected when stale); no graph without a collector."""
+        if collect is None:
+            return {"graphs": []}
+        with lock:
+            if cache["value"] is None or time.monotonic() - cache["at"] >= CACHE_SECONDS:
+                try:
+                    cache["value"], cache["at"] = collect(), time.monotonic()
+                except Exception:  # noqa: BLE001 - the tutor still answers from the notes without the graph
+                    return {"graphs": []}
+            return cache["value"]
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "aws-assist-ui"
@@ -111,6 +167,12 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return self._learner_get(path)
             if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)):
                 return self._learner_post(path)
+            if path == "/api/search" and method == "GET":
+                return self._search()
+            conversation = _CONVERSATION_RE.fullmatch(path)
+            if (path == "/api/conversations" and method in ("GET", "POST")) or (
+                    conversation and method == ("POST" if conversation.group(2) else "GET")):
+                return self._conversations(method, path, conversation)
             if method != "GET":
                 return self._send(405, {"error": "method not allowed"})
             if path not in ROUTES:
@@ -135,6 +197,94 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                         return self._send(502, {"error": "collection failed"})
                 value = cache["value"]
             return self._send(200, value)
+
+        # ------------------------------------------------ the tutor (learners only; the admin gets 403)
+
+        def _learner_only(self):
+            """The calling learner, or None after sending 503 (no store), 401 or 403 (the admin)."""
+            if self._history_unavailable():
+                return None
+            auth = self._auth()
+            if not auth.valid:
+                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                return None
+            if auth.admin:
+                self._send(403, {"error": "admin cannot use learner routes"})
+                return None
+            return auth.learner
+
+        def _search(self):
+            auth = self._auth()
+            if not auth.valid:
+                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                k = int(query.get("k", [str(SEARCH_K)])[0])
+            except ValueError:
+                return self._send(400, {"error": "k must be an integer"})
+            k = max(0, min(k, SEARCH_MAX))  # bounded: every result carries its whole chunk text
+            return self._send(200, {"results": corpus.search(chunks, query.get("q", [""])[0], k=k)})
+
+        def _conversations(self, method, path, match):
+            learner = self._learner_only()
+            if learner is None:
+                return None
+            if path == "/api/conversations":
+                if method == "GET":
+                    return self._send(200, [c.model_dump(mode="json") for c in store.list_conversations(learner.id)])
+                return self._create_conversation(learner)
+            try:
+                conversation_id = uuid.UUID(match.group(1))
+            except ValueError:  # 36 characters of [0-9a-f-] that are not a UUID
+                return self._send(404, {"error": "conversation not found"})
+            conversation = store.get_conversation(learner.id, conversation_id)
+            if conversation is None:
+                return self._send(404, {"error": "conversation not found"})
+            if method == "GET":
+                return self._send(200, {"conversation": conversation.model_dump(mode="json"),
+                                        "messages": [m.model_dump(mode="json") for m in store.list_messages(learner.id, conversation.id)]})
+            return self._ask(learner, conversation)
+
+        def _create_conversation(self, learner):
+            body = self._read_json_body()
+            if body is None:
+                return None
+            mode, title, node_id = body.get("mode"), body.get("title", ""), body.get("node_id")
+            if not isinstance(mode, str) or not isinstance(title, str) or not (node_id is None or isinstance(node_id, str)):
+                return self._send(400, {"error": "mode and title must be strings"})
+            try:
+                conversation = store.create_conversation(learner.id, mode, title[:200], node_id)
+            except ValueError:
+                return self._send(400, {"error": "mode must be learn, quiz, compare or explain"})
+            return self._send(201, conversation.model_dump(mode="json"))
+
+        def _ask(self, learner, conversation):
+            body = self._read_json_body()
+            if body is None:
+                return None
+            question = body.get("question")
+            if not isinstance(question, str) or not 1 <= len(question) <= QUESTION_MAX or not question.strip():
+                return self._send(400, {"error": f"question must be 1 to {QUESTION_MAX} characters"})
+            if store.questions_today(learner.id) >= settings.tutor_daily_limit:
+                return self._send(429, {"error": "daily question limit reached"})
+            history = store.list_messages(learner.id, conversation.id)
+            hits = corpus.search(chunks, f"{conversation.title} {question}", k=SEARCH_K) or corpus.search(
+                chunks, "SAA-C03 exam domains Well-Architected", k=SEARCH_K)  # never ask with nothing to cite
+            retrieved = [by_id[hit["chunk_id"]] for hit in hits]
+            started = time.monotonic()
+            try:
+                answer, usage = tutor.ask(question, conversation.mode, history, retrieved, get_graph(),
+                                          lambda request_body: _litellm_post(settings, learner.name, request_body))
+            except tutor.TutorInvalid:
+                return self._send(502, {"error": "the tutor's answer did not validate"})
+            except TutorUnavailable:
+                return self._send(502, {"error": "the tutor is unavailable"})
+            latency_ms = int((time.monotonic() - started) * 1000)
+            message = store.add_message(learner.id, conversation.id, question, answer.model_dump(mode="json"),
+                                        int(answer.schema_version), settings.tutor_model,
+                                        int(usage.get("prompt_tokens", 0) or 0), int(usage.get("completion_tokens", 0) or 0),
+                                        latency_ms)
+            return self._send(201, {"message": message.model_dump(mode="json")})
 
         # ------------------------------------------------ learners (the history store; admin = ASSIST_UI_TOKEN)
 
