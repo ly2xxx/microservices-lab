@@ -72,6 +72,10 @@ Read from the code on 2026-12-10 (main at 5b37f21).
   `litellm` has exactly two (`gco-dev`, `llm`); `tests/test_gco_dev_checkpoint_db.py` reads `litellm-db`'s `from` list.
   Admitting `aws-assist` changes those counts, so the phase that adds it updates them. Never label `aws-assist` with
   `app.kubernetes.io/part-of: gco-dev` (the gco dev sweep deletes namespaces with that label).
+- `aws-assist-ui/index.html`: one `<script>` with pure functions (`layout`, `neighbours`, `graphForRegion`,
+  `subtitle`) that `tests/test_aws_assist_ui_app.py` runs under `node -e` (helper `_node(extra)`; CI has node), then
+  the page code (`$ = id => document.getElementById(id)`, `selectNode(id)` fills `#detail-body`, `current` is the
+  shown region's graph). `test_index_html_has_no_cdn_no_innerhtml_and_uses_textcontent` forbids `innerHTML`.
 - The pipeline's test environment installs a root `requirements-dev.txt`; otherwise only pytest (`yaml` is absent;
   tests use `pytest.importorskip("yaml")`).
 
@@ -185,17 +189,28 @@ A learner asks a question in a conversation and gets a validated, cited `TutorAn
 
 ## Piece 4: The tutor page
 
-The page gets a Tutor tab beside the unchanged diagram.
+The page gets a Tutor tab beside the unchanged diagram; learners can open the page with their own login.
 
-- Conversations list, New (mode), the messages. A `TutorAnswer` renders as sections: summary, key concepts, in this
-  cluster (a node id highlights that node in the diagram), architect lens, exam-domain badge, common traps, check
-  question, sources.
-- `POST /api/messages/<id>/quiz {"choice"}` → `{"correct", "answer_index", "explanation"}`, one attempt (409 again);
-  updates `progress` for `(exam_domain, services[0])`. `GET /api/progress` (admin: `?learner=<name>`) →
-  `{"domains": [{"domain", "weight", "quiz_correct", "quiz_total", "topics_seen"}]}`; a progress strip on the page.
-- `/` and `/api/graph` accept a learner's login too (today only `ASSIST_UI_TOKEN`), so learners can open the page.
-- The diagram's node detail gets **Explain this**: a new `explain` conversation with `node_id`, asking about that
-  node. Admin view: learners list, Add learner (token shown once), Disable.
+- Auth: `/` and `/api/graph` accept any valid login (`authenticate(...).valid`: the admin or an enabled learner) when
+  `ASSIST_UI_TOKEN` is set; without it they stay open, as today.
+- Store (both stores, store tests): `answer_quiz(learner_id, message_id, choice) -> Message | None` sets
+  `quiz_choice` only while it is null (`AlreadyAnswered` otherwise; None for another learner's or a missing message);
+  `progress(learner_id) -> list[dict]` (`domain`, `service`, `quiz_correct`, `quiz_total`); `domain_counts(learner_id)
+  -> dict[str, int]` (messages per `answer.exam_domain`).
+- `POST /api/messages/<id>/quiz {"choice": 0-3}` (learner only): 404 not theirs or no `check`, 409 already answered,
+  400 bad choice; then `record_quiz` adds 1 to `quiz_total` (and to `quiz_correct` when right) for `(exam_domain,
+  services[0])`; → `200 {"correct", "answer_index", "explanation"}`. `GET /api/progress` (learner; the admin with
+  `?learner=<name>`, 404 unknown) → `{"domains": [{"domain", "weight", "quiz_correct", "quiz_total", "topics_seen"}]}`
+  for the four domains in SAA-C03 order with weights 30, 26, 24, 20.
+- `index.html` (one file; `textContent` only): tabs `#tab-diagram`/`#tab-tutor` switching `#diagram-view`/
+  `#tutor-view`; after `GET /api/me`, a learner sees `#conversations` (New with a mode `<select id="mode">`),
+  `#messages`, `#ask` (textarea `#question`), `#progress`; each `TutorAnswer` renders summary, key concepts, in this
+  cluster (a node id switches to the diagram and calls `selectNode`, choosing the node's region), architect lens,
+  exam-domain badge, common traps, the check question (four radio buttons, then the result), sources. The admin sees
+  `#learners`: the list, Add (shows the token once) and Disable. The node detail panel gets an `Explain this` button
+  for a learner: a new `explain` conversation with `node_id`, then the question "Explain <label> (<kind>) in this
+  cluster and why it matters for SAA-C03." Pure functions the tests run with node: `progressRows(progress)`,
+  `answerSections(answer)` (section titles in order), `regionOfNode(data, id)`.
 
 ## Piece 5: History survives a destroy
 
