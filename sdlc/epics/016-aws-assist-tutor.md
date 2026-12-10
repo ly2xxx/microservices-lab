@@ -6,7 +6,7 @@ Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base bra
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The module ships as an image | microservices-lab | 037-aws-assist-tutor-piece-1-ship | #284, #291 | #288 | merged |
 | 2: Learners and their history store | microservices-lab | 038-aws-assist-tutor-piece-2-learners | #293, #297 | #302 | merged |
-| 3: The tutor API | microservices-lab | | | | planned |
+| 3: The tutor API | microservices-lab | 039-aws-assist-tutor-piece-3-tutor | #305, #312 | #310 | merged |
 | 4: The tutor page | microservices-lab | | | | planned |
 | 5: History survives a destroy | microservices-lab | | | | planned |
 | 6: The aws-assist-mcp skeleton | microservices-lab | | | | planned |
@@ -34,7 +34,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-3).
+Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-4).
 
 ## Deviations and follow-ups
 
@@ -55,3 +55,9 @@ Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   `db.sh` from the repository root; routing through `_handle`. Review notes, accepted: the policy's `NULLIF` differs
   from the spec text (required, in the design); `db.sh create` prints the URL (`up.sh` captures and never prints it);
   each deploy rotates the `aws_assist` password, as gco dev's databases do. Whole suite: 957.
+- Piece 3 (feature 039): built (#306-#309); the 8 notes written from checked cluster facts; real checks: the app on
+  Postgres with a local LiteLLM stand-in, and the image's `/app/corpus` (148 chunks). Deviations: a fuller system
+  prompt (the validation rules), retrieval of the top 6 chunks with a fallback, 503 text kept, search `k` capped at 20,
+  titles cut to 200, whitespace-only questions 400. Review found a 500 on a malformed conversation id, fixed in #311
+  and re-verified (issue #312). Not testable here: how well the `summary` model follows the JSON schema. Whole
+  suite: 1007.
