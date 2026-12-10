@@ -38,6 +38,7 @@ APP_CORPUS = Path("/app/corpus")  # where the image keeps the corpus (aws-assist
 LLM_TIMEOUT = 120  # seconds for one LiteLLM call
 QUESTION_MAX = 2000
 SEARCH_K = 6
+SEARCH_MAX = 20
 CACHE_SECONDS = 60.0  # the graph's AWS calls are free, but there is no need to repeat them on every view
 _REGION_RE = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]")  # as the pod inspector's AUDIT_REGIONS
 
@@ -221,7 +222,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 k = int(query.get("k", [str(SEARCH_K)])[0])
             except ValueError:
                 return self._send(400, {"error": "k must be an integer"})
-            return self._send(200, {"results": corpus.search(chunks, query.get("q", [""])[0], k=max(0, min(k, 20)))})
+            k = max(0, min(k, SEARCH_MAX))  # bounded: every result carries its whole chunk text
+            return self._send(200, {"results": corpus.search(chunks, query.get("q", [""])[0], k=k)})
 
         def _conversations(self, method, path, match):
             learner = self._learner_only()
@@ -231,7 +233,11 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 if method == "GET":
                     return self._send(200, [c.model_dump(mode="json") for c in store.list_conversations(learner.id)])
                 return self._create_conversation(learner)
-            conversation = store.get_conversation(learner.id, uuid.UUID(match.group(1)))
+            try:
+                conversation_id = uuid.UUID(match.group(1))
+            except ValueError:  # 36 characters of [0-9a-f-] that are not a UUID
+                return self._send(404, {"error": "conversation not found"})
+            conversation = store.get_conversation(learner.id, conversation_id)
             if conversation is None:
                 return self._send(404, {"error": "conversation not found"})
             if method == "GET":
