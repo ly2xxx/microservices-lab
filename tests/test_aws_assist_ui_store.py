@@ -192,3 +192,75 @@ def test_postgres_store_tx_sets_learner_and_admin_config(monkeypatch):
                      ("SELECT set_config('app.admin', %s, true)", ("off",)),
                      ("SELECT set_config('app.learner_id', %s, true)", ("",)),
                      ("SELECT set_config('app.admin', %s, true)", ("on",))]
+
+
+# ---------------------------------------------------------------- piece 4: quiz answers, progress, domain counts
+
+def _quiz_message(s, learner, domain="secure", service="s3"):
+    conversation = s.create_conversation(learner.id, "quiz", "Q")
+    answer = {"check": {"question": "Q?", "options": ["a", "b", "c", "d"], "answer_index": 1, "explanation": "E"},
+              "exam_domain": domain, "services": [service]}
+    return s.add_message(learner.id, conversation.id, "q", answer, 1, "summary", 0, 0, 0)
+
+
+def test_memory_answer_quiz_sets_once_and_scopes_learner():
+    s = store.MemoryStore()
+    l1, _ = s.create_learner("alice")
+    l2, _ = s.create_learner("bob")
+    message = _quiz_message(s, l1)
+    assert s.answer_quiz(l1.id, message.id, 2).quiz_choice == "2"
+    assert s.get_message(l1.id, message.id).quiz_choice == "2"
+    with pytest.raises(store.AlreadyAnswered):
+        s.answer_quiz(l1.id, message.id, 1)
+    assert s.answer_quiz(l2.id, message.id, 0) is None
+    assert s.answer_quiz(l1.id, 9999, 0) is None
+    assert s.get_message(l1.id, message.id).quiz_choice == "2"
+
+
+def test_memory_progress_and_domain_counts_are_per_learner():
+    s = store.MemoryStore()
+    l1, _ = s.create_learner("alice")
+    l2, _ = s.create_learner("bob")
+    s.record_quiz(l1.id, "secure", "iam", 1, 2)
+    s.record_quiz(l2.id, "cost", "ec2", 3, 3)
+    _quiz_message(s, l1, "secure")
+    _quiz_message(s, l1, "secure")
+    _quiz_message(s, l1, "cost")
+    _quiz_message(s, l2, "resilient")
+    assert s.progress(l1.id) == [{"domain": "secure", "service": "iam", "quiz_correct": 1, "quiz_total": 2}]
+    assert s.domain_counts(l1.id) == {"secure": 2, "cost": 1}
+    assert s.domain_counts(l2.id) == {"resilient": 1}
+
+
+def test_memory_progress_and_domain_counts_are_empty_for_new_learner():
+    s = store.MemoryStore()
+    new_learner, _ = s.create_learner("carol")
+    assert s.progress(new_learner.id) == [] and s.domain_counts(new_learner.id) == {}
+
+
+def test_get_message_is_learner_scoped():
+    s = store.MemoryStore()
+    l1, _ = s.create_learner("alice")
+    l2, _ = s.create_learner("bob")
+    message = _quiz_message(s, l1)
+    assert s.get_message(l1.id, message.id) == message
+    assert s.get_message(l2.id, message.id) is None
+
+
+def _postgres_source() -> str:
+    text = (ROOT / "aws-assist-ui" / "store.py").read_text(encoding="utf-8")
+    return text[text.index("class PostgresStore"):]
+
+
+def test_postgres_answer_quiz_sql_is_scoped_and_distinguishes_already_answered():
+    source = _postgres_source()
+    region = source[source.index("def answer_quiz"):source.index("def progress")]
+    for part in ("UPDATE messages SET quiz_choice = %s", "learner_id = %s", "quiz_choice IS NULL", "RETURNING",
+                 "AlreadyAnswered", "_tx(learner_id, False)"):
+        assert part in region, part
+
+
+def test_postgres_progress_and_domain_counts_sql_text():
+    source = _postgres_source()
+    for part in ("SUM(quiz_correct)", "SUM(quiz_total)", "GROUP BY domain, service", "answer->>'exam_domain'", "COUNT(*)"):
+        assert part in source, part
