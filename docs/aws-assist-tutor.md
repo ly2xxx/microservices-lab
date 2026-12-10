@@ -85,6 +85,18 @@ Read from the code on 2026-12-10 (main at 5b37f21).
   (`token`). Tests: `test_aws_assist_ui_image.py`, `test_aws_assist_ui_release.py`, `test_aws_assist_ui_up_image.py`,
   `test_aws_assist_ui_deploy.py` (its `_up(tmp_path, env)` passes a default image). Whole suite: 897.
 
+- **Piece 2** (PR #302): `aws-assist-ui/schema.sql` (applied at start), `models.py` (`Learner`, `Conversation`,
+  `Message`), `store.py` (`Store`, `MemoryStore`, `PostgresStore(url)`, `DuplicateLearner`, `LearnerNotFound`;
+  `verify_token(name, token)`; `add_message(...)` raises `LearnerNotFound` for another learner's conversation).
+  `app.py`: `authenticate(settings, store, authorization) -> Auth(learner, admin, valid)`, `make_handler(settings,
+  page, collect=None, store=None)`, every method routed through `_handle` (POST only for the routes above, else 405),
+  `_read_json_body()` (64 KiB), `_require_admin()`; `GET /api/admin/learners` → `[{"name", "disabled"}]`, disable →
+  `{"name", "disabled": true}`. Deploy: `aws-assist-ui/deploy/db.sh create|drop` (a new password each deploy),
+  Secret key `database_url` (base64, stdin), env `DATABASE_URL`; NetworkPolicy `litellm-db` admits `aws-assist`.
+  Tests: `test_aws_assist_ui_store.py`, `test_aws_assist_ui_learners.py` (server fixture `server(settings,
+  store=None, collect=None, page=...)`), new cases in `test_aws_assist_ui_deploy.py` (fake kubectl:
+  `LITELLM_DB_EXISTS=1` makes `litellm-db` exist). Whole suite: 957.
+
 ## Piece 1: The module ships as an image
 
 The diagram works exactly as today, now from an ECR image that can carry Pydantic and the Postgres driver.

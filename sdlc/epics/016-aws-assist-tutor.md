@@ -5,7 +5,7 @@ Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base bra
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: The module ships as an image | microservices-lab | 037-aws-assist-tutor-piece-1-ship | #284, #291 | #288 | merged |
-| 2: Learners and their history store | microservices-lab | 038-aws-assist-tutor-piece-2-learners | #293 | | building |
+| 2: Learners and their history store | microservices-lab | 038-aws-assist-tutor-piece-2-learners | #293, #297 | #302 | merged |
 | 3: The tutor API | microservices-lab | | | | planned |
 | 4: The tutor page | microservices-lab | | | | planned |
 | 5: History survives a destroy | microservices-lab | | | | planned |
@@ -34,7 +34,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-2).
+Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-3).
 
 ## Deviations and follow-ups
 
@@ -49,3 +49,9 @@ Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   `aws-assist` to NetworkPolicy `litellm-db` while freezing `tests/test_litellm_db.py`, which pins exactly one
   `namespaceSelector` there, so it cannot pass. The design now lists those pins and the rule that a phase updates the
   tests pinning what it changes; piece 2 is re-planned (`start: plan`) keeping the built code.
+- Piece 2, re-plan (issue #297): built on the first build's code (#298, #299, #300, #301); verify, security scan and
+  review passed (PR #302, merged). Every phase was also checked against a real Postgres 17 in Docker, and the built
+  image ran against a `db.sh`-created database. Deviations: the Secret stays a stdin heredoc (base64); `up.sh` calls
+  `db.sh` from the repository root; routing through `_handle`. Review notes, accepted: the policy's `NULLIF` differs
+  from the spec text (required, in the design); `db.sh create` prints the URL (`up.sh` captures and never prints it);
+  each deploy rotates the `aws_assist` password, as gco dev's databases do. Whole suite: 957.
