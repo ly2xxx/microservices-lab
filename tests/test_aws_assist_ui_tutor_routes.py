@@ -239,3 +239,22 @@ def test_search_works_for_learner_and_admin(server):
     assert _call(f"{base}/api/search?q=%21%21", auth=alice) == (200, {"results": []})
     assert _call(f"{base}/api/search?q=vpc&k=x", auth=alice)[0] == 400
     assert _call(f"{base}/api/search?q=vpc")[0] == 401
+
+
+def test_malformed_conversation_id_returns_404(server, fake_llm):
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    for bad in ("-" * 36, "0" * 36, "0123456789abcdef-" * 2 + "01"):  # 36 chars the route accepts, not UUIDs
+        assert _call(f"{base}/api/conversations/{bad}", auth=alice)[0] in (404,), bad
+        assert _call(f"{base}/api/conversations/{bad}/messages", "POST", alice, {"question": "q"})[0] in (404,), bad
+    assert fake_llm.calls == []
+
+
+def test_search_caps_k_at_twenty(server, monkeypatch):
+    seen = []
+    monkeypatch.setattr(app.corpus, "search", lambda chunks, q, k=6: seen.append(k) or [])
+    store = MemoryStore()
+    base, alice = server(store), _learner(store)
+    for asked, used in (("50", 20), ("3", 3), ("-1", 0)):
+        assert _call(f"{base}/api/search?q=vpc&k={asked}", auth=alice) == (200, {"results": []})
+        assert seen[-1] == used
