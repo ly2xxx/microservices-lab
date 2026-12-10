@@ -1,8 +1,9 @@
 #
 # Postgres for LiteLLM (docs/litellm-console.md): spend logs, and models edited in the admin UI.
 # One replica on a 1 GiB gp3 volume. The password comes from the Secret litellm-db, which
-# litellm/deploy/up.sh creates once and then reuses. Only the LiteLLM pods and gco dev namespaces (each with its
-# own database and role, gco-dev/deploy/db.sh) may connect.
+# litellm/deploy/up.sh creates once and then reuses. Only the LiteLLM pods, gco dev namespaces (each with its
+# own database and role, gco-dev/deploy/db.sh) and the AWS assist UI (database aws_assist,
+# aws-assist-ui/deploy/db.sh) may connect.
 #
 ---
 apiVersion: apps/v1
@@ -131,6 +132,10 @@ spec:
         - namespaceSelector:
             matchLabels:
               app.kubernetes.io/part-of: gco-dev
+        # The AWS assist tutor's history database aws_assist (aws-assist-ui/deploy/db.sh).
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: aws-assist
       ports:
         - protocol: TCP
           port: 5432

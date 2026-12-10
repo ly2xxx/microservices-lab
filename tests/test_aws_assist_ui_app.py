@@ -127,9 +127,15 @@ def test_correct_basic_auth_any_username_is_accepted(server):
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "TRACE"])
-def test_non_get_returns_405(server, method):
+@pytest.mark.parametrize("path", ["/", "/api/graph", "/healthz", "/missing"])
+def test_non_get_returns_405(server, method, path):
     url, _ = server(_settings())
-    assert _get(url + "/", method=method)[0] == 405
+    assert _get(url + path, method=method)[0] == 405
+
+
+def test_post_unknown_path_returns_405(server):
+    url, _ = server(_settings())
+    assert _get(url + "/missing", method="POST")[0] == 405
 
 
 def test_unknown_path_returns_404_json(server):
@@ -336,5 +342,9 @@ def test_readme_documents_purpose_run_settings_routes_iam_and_next():
     for part in ("read-only", "python3 aws-assist-ui/app.py", "http://127.0.0.1:8080/", "PORT", "ASSIST_UI_TOKEN", "REGIONS",
                  "/healthz", "/api/graph", "DescribeAddresses", "DescribeNetworkInterfaces", "DescribeInstances",
                  "DescribeVolumes", "DescribeNatGateways", "DescribeLoadBalancers", "DescribeTags",
-                 "DescribeTargetGroups", "DescribeTargetHealth", "ListClusters", "aws-assist-mcp"):
+                 "DescribeTargetGroups", "DescribeTargetHealth", "ListClusters", "aws-assist-mcp",
+                 "aws-assist-ui/Dockerfile", "http.server", "pydantic", "psycopg", "USER 65534", "DATABASE_URL",
+                 "schema.sql", "SHA-256", "503", "GET /api/me", "GET /api/admin/learners", "POST /api/admin/learners",
+                 "POST /api/admin/learners/<name>/disable"):
         assert part in text, part
+    assert "standard library" not in text.lower() and "three files" not in text

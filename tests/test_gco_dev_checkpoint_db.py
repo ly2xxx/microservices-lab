@@ -109,6 +109,7 @@ def test_network_policy_admits_gco_dev_namespaces_on_5432_text():
     text = (REPO_ROOT / "litellm" / "deploy" / "litellm-db.yaml").read_text()
     policy = text[text.index("kind: NetworkPolicy"):]
     assert "app.kubernetes.io/part-of: gco-dev" in policy and "app: litellm" in policy and "port: 5432" in policy
+    assert "kubernetes.io/metadata.name: aws-assist" in policy  # the AWS assist UI's history database
 
 
 def test_network_policy_admits_gco_dev_namespaces_on_5432():
@@ -118,6 +119,7 @@ def test_network_policy_admits_gco_dev_namespaces_on_5432():
     (rule,) = policy["spec"]["ingress"]
     assert {"podSelector": {"matchLabels": {"app": "litellm"}}} in rule["from"]
     assert {"namespaceSelector": {"matchLabels": {"app.kubernetes.io/part-of": "gco-dev"}}} in rule["from"]
+    assert {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "aws-assist"}}} in rule["from"]
     assert rule["ports"] == [{"protocol": "TCP", "port": 5432}]
 
 

@@ -182,3 +182,10 @@ def test_env_scanner_reads_only_env_blocks():
 def test_missing_documented_name_is_rejected():
     with pytest.raises(AssertionError, match="MISSING_NAME"):
         _assert_names_documented({"MISSING_NAME"}, set())
+
+
+def test_aws_assist_ui_settings_are_documented():
+    rows = {row[0].strip("`"): row for row in _table_rows(_read(SETTINGS), "Service environment")}
+    for name in ("ASSIST_UI_TOKEN", "REGIONS", "AWS_ASSIST_UI_IMAGE", "DATABASE_URL"):
+        assert name in rows and "aws-assist-ui" in rows[name][3], name
+    assert "503" in rows["DATABASE_URL"][4] and "database_url" in rows["DATABASE_URL"][4]
