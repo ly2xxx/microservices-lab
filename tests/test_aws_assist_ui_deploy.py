@@ -111,10 +111,11 @@ def test_aws_assist_ui_namespace_and_service_account():
 
 def test_aws_assist_ui_deployment_env_and_command():
     d = _doc(MANIFEST, "Deployment", "aws-assist-ui")
-    for part in ("namespace: aws-assist", "replicas: 1", "app: aws-assist-ui", 'checksum/config: "__CHECKSUM__"',
-                 "serviceAccountName: aws-assist-ui", 'command: ["python", "-B", "/app/app.py"]', "- containerPort: 8080",
-                 "mountPath: /app", "readOnly: true", "name: aws-assist-ui-app"):
+    for part in ("namespace: aws-assist", "replicas: 1", "app: aws-assist-ui", "image: __IMAGE__",
+                 "serviceAccountName: aws-assist-ui", 'command: ["python", "-B", "/app/app.py"]', "- containerPort: 8080"):
         assert part in d, part
+    for gone in ("__CHECKSUM__", "checksum/config", "configMap:", "volumeMounts:", "aws-assist-ui-app"):
+        assert gone not in d, gone  # the code is in the image now
     assert re.search(r"- name: ASSIST_UI_TOKEN\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: aws-assist-ui\n\s+key: token\n", d)
     assert re.search(r"- name: REGIONS\n\s+value: \"__REGIONS__\"\n", d)
     for probe in ("readinessProbe", "livenessProbe"):
@@ -150,8 +151,8 @@ def test_aws_assist_ui_public_service():
         assert part in public, part
 
 
-def test_aws_assist_ui_uses_pod_inspector_image():
-    assert _line(_read(MANIFEST), "image:") == _line(_read("pod-inspector/deploy/pod-inspector.yaml"), "image:")
+def test_aws_assist_ui_image_is_the_deploy_placeholder():
+    assert _line(_read(MANIFEST), "image:") == "image: __IMAGE__"
 
 
 # ---------------------------------------------------------------- the up and down scripts (fake kubectl)
@@ -199,32 +200,28 @@ def _stdin_docs(record: Path) -> list:
     return [c["stdin"] for c in _calls(record) if c["stdin"]]
 
 
+IMAGE = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/aws-assist-ui:abc123"
+
+
 def _up(tmp_path, env, hostname=""):
     bin_dir, record, _ = _fake_kubectl(tmp_path, hostname)
+    env = {"AWS_ASSIST_UI_IMAGE": IMAGE, **env}  # the deploy always passes the image it built
     return _run_script("aws-assist-ui/deploy/up.sh", env, bin_dir, record, hostname), record
 
 
-def test_aws_assist_ui_up_configmap_contains_four_files(tmp_path):
+def test_aws_assist_ui_up_applies_no_configmap_and_deletes_the_old_one(tmp_path):
     proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "production", "AWS_ASSIST_UI_TOKEN": "tok"})
     assert proc.returncode == 0, proc.stderr
-    [configmap] = [d for d in _stdin_docs(record) if "kind: ConfigMap" in d]
-    for key in ("app.py", "graph.py", "index.html", "aws.py"):
-        assert re.search(rf"^  {re.escape(key)}: \|-?$", configmap, re.M), key
-    assert "class AwsClient" in configmap and "def build_graph" in configmap
-    # Byte for byte, without PyYAML: each key's block, de-indented, is the file.
-    blocks = re.split(r"^  ([\w.]+): \|-?\n", configmap.split("data:\n", 1)[1], flags=re.M)[1:]
-    values = {key: "".join(line[4:] + "\n" for line in body.splitlines()) for key, body in zip(blocks[::2], blocks[1::2])}
-    for key, path in (("app.py", "aws-assist-ui/app.py"), ("graph.py", "aws-assist-ui/graph.py"),
-                      ("index.html", "aws-assist-ui/index.html"), ("aws.py", "pod-inspector/aws.py")):
-        assert values[key] == _read(path), key
+    assert not [d for d in _stdin_docs(record) if "kind: ConfigMap" in d]
+    assert ["delete", "configmap", "aws-assist-ui-app", "-n", "aws-assist", "--ignore-not-found"] in [c["args"] for c in _calls(record)]
 
 
-def test_aws_assist_ui_up_replaces_regions_and_checksum(tmp_path):
+def test_aws_assist_ui_up_replaces_regions_and_image(tmp_path):
     proc, record = _up(tmp_path, {"REGIONS": "eu-west-1,us-east-1", "DEPLOY_PROFILE": "production"})
     assert proc.returncode == 0, proc.stderr
     [deployment] = [d for d in _stdin_docs(record) if "kind: Deployment" in d]
     assert 'value: "eu-west-1,us-east-1"' in deployment and "__REGIONS__" not in deployment
-    assert re.search(r'checksum/config: "[0-9a-f]{64}"', deployment) and "__CHECKSUM__" not in deployment
+    assert f"image: {IMAGE}" in deployment and "__IMAGE__" not in deployment
     assert ["rollout", "status", "deployment/aws-assist-ui", "-n", "aws-assist", "--timeout=180s"] in [c["args"] for c in _calls(record)]
 
 
@@ -247,7 +244,8 @@ def test_aws_assist_ui_up_never_prints_token(tmp_path, profile):
     assert not [c for c in _calls(record) if token in " ".join(c["args"])]
 
 
-@pytest.mark.parametrize("env", [{"REGIONS": "not-a-region"}, {"REGIONS": "eu-west-1;rm"}, {"DEPLOY_PROFILE": "staging"}])
+@pytest.mark.parametrize("env", [{"REGIONS": "not-a-region"}, {"REGIONS": "eu-west-1;rm"}, {"DEPLOY_PROFILE": "staging"},
+                                 {"AWS_ASSIST_UI_IMAGE": ""}, {"AWS_ASSIST_UI_IMAGE": "repo/x:1|rm"}])
 def test_aws_assist_ui_up_rejects_bad_settings_before_kubectl(tmp_path, env):
     proc, record = _up(tmp_path, env)
     assert proc.returncode == 2 and _calls(record) == []
@@ -382,7 +380,8 @@ def test_settings_doc_rows_and_allowed_users():
 def test_aws_assist_ui_up_public_poll_reads_sixty_times_without_a_last_sleep(tmp_path):
     bin_dir, record, _ = _fake_kubectl(tmp_path, "")
     (bin_dir / "sleep").write_text('#!/usr/bin/env bash\necho x >> "$RECORD/sleeps"\n')
-    proc = _run_script("aws-assist-ui/deploy/up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"}, bin_dir, record)
+    proc = _run_script("aws-assist-ui/deploy/up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok",
+                                                       "AWS_ASSIST_UI_IMAGE": IMAGE}, bin_dir, record)
     reads = [c for c in _calls(record) if c["args"][:3] == ["get", "service", "aws-assist-ui-public"]]
     assert proc.returncode == 1 and len(reads) == 60
     assert len((record / "sleeps").read_text().split()) == 59
