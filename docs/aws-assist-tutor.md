@@ -67,6 +67,10 @@ Read from the code on 2026-12-10 (main at 5b37f21).
 - Base image `python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`.
 - `mcp==1.30.0`: `from mcp.server.fastmcp import FastMCP`; `@server.tool()`; `await server.list_tools()` (items
   have `.name`, `.inputSchema`); `await server.call_tool(name, args)` returns a list whose items' `.text` is JSON.
+- Destroy-job order pins: `tests/test_gco_dev_sweep.py` (`Update kubeconfig for EKS (tolerate a missing cluster)` is
+  directly followed by `Delete gco dev instances …`, then `Delete application resources …`), `tests/test_litellm_storage.py`
+  (`Delete application resources …` directly followed by `Delete LiteLLM …`), `tests/test_pod_inspector_deploy.py`
+  (`Delete pod inspector …` directly after `Delete LiteLLM …`), `tests/test_eks_cleanup.py` (order only).
 - Tests that pin the LiteLLM network policies: `tests/test_litellm_db.py` asserts NetworkPolicy `litellm-db`'s
   ingress has exactly one `namespaceSelector` (the gco-dev one); `tests/test_litellm_gateway.py` asserts NetworkPolicy
   `litellm` has exactly two (`gco-dev`, `llm`); `tests/test_gco_dev_checkpoint_db.py` reads `litellm-db`'s `from` list.
@@ -110,6 +114,13 @@ Read from the code on 2026-12-10 (main at 5b37f21).
   …/messages` (→ `{"message"}`), `GET /api/search` (k at most 20). Retrieval: `<title> <question>`, top 6 chunks.
   Tests: `test_aws_assist_ui_tutor_routes.py` (fixtures `server(store, settings)`, `fake_llm` replacing
   `app._litellm_post`, `corpus_dir` setting `app.APP_CORPUS`). Whole suite: 1007.
+
+- **Piece 4** (PR #319): store `get_message`, `answer_quiz` (`AlreadyAnswered`), `progress`, `domain_counts`; `/` and
+  `/api/graph` take any valid login; `POST /api/messages/<id>/quiz` → `{"correct", "answer_index", "explanation"}`;
+  `GET /api/progress` (admin `?learner=`) → `{"domains": [...]}`. `index.html`: tabs `#tab-diagram`/`#tab-tutor`
+  (`#diagram-view`/`#tutor-view`), learner `#conversations` `#messages` `#ask` `#progress`, admin `#learners`; pure
+  `progressRows`, `answerSections`, `regionOfNode`, `canExplain`, `explainQuestion`, `checkResultText`. Checked in
+  Chromium against the real app and Postgres. Whole suite: 1042.
 
 ## Piece 1: The module ships as an image
 
@@ -224,16 +235,28 @@ The page gets a Tutor tab beside the unchanged diagram; learners can open the pa
 
 ## Piece 5: History survives a destroy
 
-- `aws-assist-ui/deploy/backup.sh` (env `S3_BUCKET`, `S3_AWS_REGION`): no `litellm-db` or no `aws_assist` database →
-  "nothing to back up", exit 0; else `pg_dump --format=custom --no-owner` through `kubectl exec` piped to `aws s3
-  cp - s3://<bucket>/aws-assist-backups/aws_assist-<UTC %Y%m%dT%H%M%SZ>.dump` and `latest.dump`; keeps the newest
-  10 timestamped dumps.
-- `aws-assist-ui/deploy/restore.sh`: if `aws_assist` has no `learners` table and `latest.dump` exists, `pg_restore
-  --no-owner --role=aws_assist`. `up.sh` runs it after `db.sh create`, before the Deployment, when `S3_BUCKET` is
-  set.
-- Destroy: new step `Back up AWS assist history` before `Delete LiteLLM (releases its volume and load balancer)`;
-  on failure a `::warning::` and the destroy continues. Deploy passes `S3_BUCKET`/`S3_AWS_REGION` to `Deploy AWS
-  assist UI`.
+The tutor's history is dumped to S3 before a destroy and restored into the next deploy's empty database.
+
+- `aws-assist-ui/deploy/backup.sh` (env `S3_BUCKET`, `S3_AWS_REGION`, both required → exit 2): no StatefulSet
+  `litellm-db` in `llm`, or no database `aws_assist`, → prints "nothing to back up", exit 0. Otherwise `kubectl exec -i
+  -n llm statefulset/litellm-db -c postgres -- pg_dump -U litellm -d aws_assist --format=custom --no-owner` piped to
+  `aws s3 cp - s3://<bucket>/aws-assist-backups/aws_assist-<UTC %Y%m%dT%H%M%SZ>.dump --region <region>`, then the same
+  object copied to `.../latest.dump`; then keeps the newest 10 timestamped dumps (`aws s3 ls`, delete older with
+  `aws s3 rm`). Prints the object names only.
+- `aws-assist-ui/deploy/restore.sh` (same env): when `aws_assist` has no `learners` table
+  (`SELECT to_regclass('public.learners') IS NULL` through `psql -tA` in the pod) and `latest.dump` exists (`aws s3 ls`),
+  `aws s3 cp s3://…/latest.dump -` piped to `kubectl exec -i … -- pg_restore -U litellm -d aws_assist --no-owner
+  --role=aws_assist --exit-on-error`; otherwise prints why it skipped, exit 0. Checked against Postgres 17: tables come
+  back owned by `aws_assist` with row-level security enabled and forced (`pg_dump` emits the policies after the data).
+- `up.sh`: after `db.sh create`, when `S3_BUCKET` is set, runs `bash aws-assist-ui/deploy/restore.sh` (before the
+  Deployment, so the app's `schema.sql` does not create empty tables first).
+- Destroy job: new step `Back up AWS assist history` directly after `Update kubeconfig for EKS (tolerate a missing
+  cluster)` (env `S3_BUCKET`, `S3_AWS_REGION`; `run: bash aws-assist-ui/deploy/backup.sh || echo
+  "::warning::AWS assist history was not backed up"`). Update `tests/test_gco_dev_sweep.py`'s
+  `test_destroy_job_has_gco_dev_step_between_existing_steps`, which pins the step after the kubeconfig one; the chain
+  `Delete application resources` → `Delete LiteLLM …` (`tests/test_litellm_storage.py`) stays. Deploy job: `Deploy AWS
+  assist UI` also gets `S3_BUCKET: ${{ env.S3_BUCKET }}` and `S3_AWS_REGION: ${{ env.S3_AWS_REGION }}`.
+- Tests: both scripts with fake `kubectl` and `aws` (recorded args and stdin), the step order, the README section.
 
 ## Piece 6: The aws-assist-mcp skeleton
 

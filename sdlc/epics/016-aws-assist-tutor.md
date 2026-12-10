@@ -7,7 +7,7 @@ Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base bra
 | 1: The module ships as an image | microservices-lab | 037-aws-assist-tutor-piece-1-ship | #284, #291 | #288 | merged |
 | 2: Learners and their history store | microservices-lab | 038-aws-assist-tutor-piece-2-learners | #293, #297 | #302 | merged |
 | 3: The tutor API | microservices-lab | 039-aws-assist-tutor-piece-3-tutor | #305, #312 | #310 | merged |
-| 4: The tutor page | microservices-lab | | | | planned |
+| 4: The tutor page | microservices-lab | 040-aws-assist-tutor-piece-4-tutor | #314, #322 | #319 | merged |
 | 5: History survives a destroy | microservices-lab | | | | planned |
 | 6: The aws-assist-mcp skeleton | microservices-lab | | | | planned |
 
@@ -34,7 +34,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-4).
+Piece 5: open its `sdlc` issue with the design lines (rules, facts, done, piece-5).
 
 ## Deviations and follow-ups
 
@@ -61,3 +61,8 @@ Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   titles cut to 200, whitespace-only questions 400. Review found a 500 on a malformed conversation id, fixed in #311
   and re-verified (issue #312). Not testable here: how well the `summary` model follows the JSON schema. Whole
   suite: 1007.
+- Piece 4 (feature 040): built (#315-#318); store methods checked on real Postgres, the page driven in Chromium as a
+  learner and as the admin. Deviations: `/api/me` and the admin add route keep piece 2's shapes (the plan guessed
+  others); `canExplain` accepts both; check options from `check.options`. Review follow-up #320/#321 (quiz route
+  validates before storing; the check result names the option; the check heading always shows), re-verified (issue
+  #322). Whole suite: 1042.
