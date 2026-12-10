@@ -1,0 +1,181 @@
+# AWS assist tutor
+
+A tutor inside `aws-assist-ui` for junior developers preparing for the AWS Solutions Architect Associate exam
+(SAA-C03). A learner asks about an AWS component; the answer is always one validated Pydantic shape, grounded in
+curated notes, the repository's own docs and the live diagram of this cluster, and every conversation is kept per
+learner in Postgres, backed up to S3 across a destroy. A skeleton `aws-assist-mcp` server lets an admin's MCP
+client use the same API. Built in 6 pieces, in order, merged into `epic/aws-assist-tutor`.
+
+## Rules for every piece
+
+- **One module, no web framework**: `aws-assist-ui/app.py` keeps `http.server`. Its only dependencies are
+  `aws-assist-ui/requirements.txt` (exactly `pydantic==2.14.4`, `psycopg[binary]==3.3.9`); `aws-assist-mcp` adds
+  `mcp==1.30.0` in its own `requirements.txt`. The root `requirements-dev.txt` `-r`-includes both, so the pipeline
+  installs them for tests. No other package.
+- **A learner is the tenant.** Every stored row carries `learner_id`; a learner never sees another learner's data
+  (`404`, not `403`, for another learner's conversation). The admin is any user name + `ASSIST_UI_TOKEN` (today's
+  login, the LiteLLM master key). Learner routes answer the admin `403`; admin routes answer learners `403`.
+- **One answer shape**: the tutor's reply is always `models.TutorAnswer`, validated before it is stored or shown,
+  stored as JSONB with its `schema_version`. Exam domains are SAA-C03's: `secure` 30, `resilient` 26,
+  `performant` 24, `cost` 20 (percent weights).
+- **Secrets**: learner tokens are `secrets.token_urlsafe(24)`, shown once, stored only as SHA-256 hex, compared with
+  `hmac.compare_digest`. No script or log prints a token, a password or `DATABASE_URL`.
+- **No new GitHub secrets or variables**: reuse `LITELLM_MASTER_KEY`, `S3_BUCKET`, `S3_AWS_REGION`. A new env name
+  a manifest or workflow reads goes into `docs/settings.md` in the same piece (`tests/test_settings_doc.py`).
+- **Tests**: pytest, offline: no Postgres, LiteLLM, AWS or Docker. Storage goes through `store.Store`;
+  `store.MemoryStore` is the test double, and `PostgresStore`'s SQL is checked as text. LiteLLM is a local fake
+  HTTP server or an injected callable. Shell scripts are tested with fake `kubectl`/`aws`/`docker` on `PATH`.
+- **Page safety**: `index.html` stays one file with no CDN; model or learner text is only ever set with
+  `textContent`, never `innerHTML`.
+- **Workflow step names never change**; new steps are added. Every container keeps
+  `runAsNonRoot`, `readOnlyRootFilesystem` and drops all capabilities.
+- **Never in scope**: embeddings or pgvector, ingesting AWS documentation, per-learner LiteLLM keys, TLS, MCP tools
+  that change the cluster.
+
+## Facts the plan must not guess
+
+Read from the code on 2026-12-10 (main at 5b37f21).
+
+- `aws-assist-ui/app.py`: `make_handler(settings, page, collect=None)`, `ROUTES = ("/healthz", "/", "/api/graph")`,
+  every non-GET is `405` (pinned by `test_non_get_returns_405` in `tests/test_aws_assist_ui_app.py`), JSON via
+  `_send(status, payload)`, Basic auth any user + `settings.token`. Graph cached 60 s.
+- `graph.collect(client, regions)` returns `{"generated", "regions", "graphs": [{"region", "nodes": [{"id", "kind",
+  "label", "detail", "flags"}], "edges": [{"from", "to", "label"}], "errors"}]}`; kinds `internet`, `eip`,
+  `instance`, `volume`, `nat_gateway`, `load_balancer`, `eks_cluster`, `k8s_service`; ids like `lb:<name>`,
+  `svc:<namespace>/<name>`, `i:<instance-id>`.
+- `aws-assist-ui/deploy/up.sh` ships `app.py`, `graph.py`, `index.html`, `pod-inspector/aws.py` in ConfigMap
+  `aws-assist-ui-app`, Secret `aws-assist-ui` key `token`, `__CHECKSUM__`/`__REGIONS__` in
+  `aws-assist-ui/deploy/aws-assist-ui.yaml`; image `python:3.13-alpine@sha256:9ef1…` (pinned by
+  `test_aws_assist_ui_uses_pod_inspector_image`). Deployment, Service `aws-assist-ui`, namespace `aws-assist`.
+- Deploy job: `VERSION: ${{ github.sha }}`; step `Login to Amazon ECR` (id `login-ecr`, output `registry`), then
+  `Build images`, `Push images to ECR`, …, `Deploy LiteLLM gateway`, `Deploy pod inspector`, `Deploy AWS assist UI`.
+  Destroy job: `Delete LiteLLM (releases its volume and load balancer)` comes before `Delete AWS assist UI (releases
+  its load balancer)`. Workflow env has `S3_BUCKET`, `S3_AWS_REGION`.
+- Terraform `ecr_repositories` default `["video-streaming", "s3-storage", "gco"]` (`terraform/variables.tf`);
+  `aws_ecr_lifecycle_policy.gco` in `terraform/container-registry.tf` is the lifecycle pattern.
+- Postgres: StatefulSet `litellm-db` in `llm` (`postgres:17-alpine`, superuser `litellm`, db `litellm`), Service
+  `litellm-db.llm.svc.cluster.local:5432`. `gco-dev/deploy/db.sh` is the pattern: SQL to `psql` on stdin through
+  `kubectl exec -i -n llm statefulset/litellm-db -c postgres`, a new password each `create`, prints only the URL.
+  NetworkPolicy `litellm-db` admits pods `app: litellm` and namespaces labelled `app.kubernetes.io/part-of: gco-dev`;
+  NetworkPolicy `litellm` (port 4000) admits `gco-dev` and `llm` namespaces.
+- LiteLLM: `http://litellm.llm.svc.cluster.local:4000`, OpenAI-compatible `POST /v1/chat/completions`,
+  `Authorization: Bearer <LITELLM_MASTER_KEY>`, model aliases `summary` and `scorecard-vision`; the reply text is
+  `choices[0].message.content`; the request's `user` field records spend per end user. LiteLLM is optional: the
+  deploy skips it without `LITELLM_MASTER_KEY`.
+- Base image `python:3.13.18-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7`.
+- `mcp==1.30.0`: `from mcp.server.fastmcp import FastMCP`; `@server.tool()`; `await server.list_tools()` (items
+  have `.name`, `.inputSchema`); `await server.call_tool(name, args)` returns a list whose items' `.text` is JSON.
+- The pipeline's test environment installs a root `requirements-dev.txt`; otherwise only pytest (`yaml` is absent;
+  tests use `pytest.importorskip("yaml")`).
+
+## Done
+
+Empty.
+
+## Piece 1: The module ships as an image
+
+The diagram works exactly as today, now from an ECR image that can carry Pydantic and the Postgres driver.
+
+- `aws-assist-ui/requirements.txt` (the two pins); root `requirements-dev.txt`: `-r aws-assist-ui/requirements.txt`.
+- `aws-assist-ui/Dockerfile`, built from the repository root: the base image above, `pip install --no-cache-dir -r`,
+  `COPY` of `aws-assist-ui/*.py`, `aws-assist-ui/index.html`, `pod-inspector/aws.py` into `/app`, `USER 65534`,
+  `CMD ["python", "-B", "/app/app.py"]`. Root `.dockerignore`: `*`, then `!aws-assist-ui/`, `!pod-inspector/aws.py`.
+- `aws-assist-ui/deploy/build-image.sh` (env `ECR_REGISTRY`, `VERSION`, both required): `docker build -f
+  aws-assist-ui/Dockerfile -t <registry>/aws-assist-ui:<version> .`, `docker push`, prints the image reference only.
+- Terraform: `aws-assist-ui` added to `ecr_repositories`; `aws_ecr_lifecycle_policy.aws_assist_ui` keeps the newest
+  10 images.
+- Deploy job: new step `Build and push AWS assist UI image` after `Push images to ECR` (env `ECR_REGISTRY` from
+  `login-ecr`), writing `AWS_ASSIST_UI_IMAGE=<ref>` to `$GITHUB_ENV`; `Deploy AWS assist UI` passes it.
+- `up.sh`: requires `AWS_ASSIST_UI_IMAGE` (exit 2 before any kubectl); no ConfigMap (deletes `aws-assist-ui-app`
+  with `--ignore-not-found`); the manifest's `__IMAGE__` replaces the pinned image; the ConfigMap volume and
+  `__CHECKSUM__` go. Secret, `REGIONS`, NLB and port-forward behaviour stay.
+- Tests: the Dockerfile (base, `USER 65534`, copies), `build-image.sh` with a fake `docker`, the step order, the ECR
+  list and lifecycle, `up.sh` image handling; the ConfigMap and checksum tests are replaced.
+
+## Piece 2: Learners and their history store
+
+The admin can create learners; a learner logs in with their own name and token.
+
+- `aws-assist-ui/schema.sql`, idempotent (`IF NOT EXISTS`): `learners` (`id serial`, `name` unique matching
+  `^[a-z][a-z0-9-]{1,31}$`, `token_sha256`, `disabled bool`, `created_at`), `conversations` (`id uuid default
+  gen_random_uuid()`, `learner_id`, `mode` in `learn`/`quiz`/`compare`/`explain`, `title`, `node_id` null,
+  `created_at`), `messages` (`id bigserial`, `conversation_id`, `learner_id`, `question`, `answer jsonb`,
+  `schema_version`, `model`, `prompt_tokens`, `completion_tokens`, `latency_ms`, `quiz_choice` null, `created_at`),
+  `progress` (`learner_id`, `domain`, `service`, `quiz_correct`, `quiz_total`, `last_seen`; key the first three).
+  Row-level security ENABLE + FORCE on the last three, policy `learner_rows`: `learner_id =
+  current_setting('app.learner_id', true)::int OR current_setting('app.admin', true) = 'on'`.
+- `aws-assist-ui/models.py`: Pydantic `Learner`, `Conversation`, `Message`. `aws-assist-ui/store.py`: `Store`
+  (`create_learner`, `list_learners`, `learner_by_name`, `disable_learner`, `create_conversation`,
+  `list_conversations`, `get_conversation(learner_id, id)` (None if not theirs), `add_message`,
+  `questions_today(learner_id)`, `record_quiz`), `MemoryStore`, and `PostgresStore(url)` (applies `schema.sql` at
+  start; sets `app.learner_id`/`app.admin` with `set_config(..., true)` in every transaction).
+- Auth: Basic user = learner name, password = their token → that learner (disabled → 401); any user +
+  `ASSIST_UI_TOKEN` → admin. Routes: `GET /api/me` → `{"name": <learner or null>, "admin": bool}`; admin:
+  `GET /api/admin/learners`, `POST /api/admin/learners {"name"}` → `201 {"name", "token"}` (409 duplicate, 400 bad
+  name), `POST /api/admin/learners/<name>/disable`. JSON bodies at most 64 KiB (413), invalid JSON 400.
+  `DATABASE_URL` empty → these routes `503 {"error": "history store unavailable"}`; the diagram still works.
+- Deploy: `aws-assist-ui/deploy/db.sh create|drop` (role and database `aws_assist`, the gco pattern); `up.sh` runs
+  `create` when `litellm-db` exists and stores the URL in Secret key `database_url` (else empty); env `DATABASE_URL`
+  from it. NetworkPolicy `litellm-db` also admits namespace `aws-assist` (`kubernetes.io/metadata.name`). The
+  Dockerfile also copies `schema.sql`.
+
+## Piece 3: The tutor API
+
+A learner asks a question in a conversation and gets a validated, cited `TutorAnswer`.
+
+- `aws-assist-ui/notes/`: 8 curated SAA-C03 notes (`vpc-networking`, `load-balancing`, `eks-and-iam`,
+  `storage-ebs-s3`, `ecr-and-images`, `cost`, `resilience`, `well-architected`), each `# <title>`, a line
+  `Domain: <domain>`, `##` sections that use this cluster as the example.
+- `aws-assist-ui/corpus.py`: chunks at `## ` headings, id `<path>#<heading-slug>`, from the notes, `docs/*.md`,
+  `README.md` and `*/README.md` (copied into the image under `/app/corpus/` at the same relative paths); `search(q,
+  k=6)` is BM25 (k1 1.2, b 0.75) over lower-case word tokens → `[{"chunk_id", "source", "text", "score"}]`.
+- `models.py` adds `Citation(chunk_id, source)`, `ClusterEvidence(node_id, why)`, `CheckQuestion(question, options`
+  4 items`, answer_index 0-3, explanation)` and `TutorAnswer(schema_version "1", services >=1, summary <=600 chars,
+  key_concepts 2-6, in_this_cluster, architect_lens dict of Well-Architected pillar → text, exam_domain,
+  common_traps, check optional, citations >=1, confidence high|medium|low)`.
+- `aws-assist-ui/tutor.py`: `ask(question, mode, history, chunks, graph, llm) -> TutorAnswer`: a versioned system
+  prompt, the retrieved chunks with ids, a compact graph (id, kind, label, flags; at most 150 nodes), the last 6
+  turns; temperature 0; `response_format` json_schema from `TutorAnswer.model_json_schema()`. Valid only if it
+  parses, every citation is a retrieved chunk and every `node_id` is in the graph; otherwise one retry with the
+  errors, then `502 {"error": "the tutor's answer did not validate"}` (nothing stored).
+- Learner routes: `POST /api/conversations {"mode", "title"?, "node_id"?}` → 201; `GET /api/conversations`; `GET
+  /api/conversations/<id>` (with messages); `POST /api/conversations/<id>/messages {"question"}` (1-2000 chars) → 201
+  with the stored message; `GET /api/search?q=` (learner or admin). `TUTOR_DAILY_LIMIT` (50) → 429; LiteLLM down →
+  502. Env `LITELLM_URL` (the address above), `LITELLM_API_KEY` (Secret key `token`), `TUTOR_MODEL` (`summary`).
+- NetworkPolicy `litellm` also admits namespace `aws-assist`; Dockerfile and `.dockerignore` add the corpus.
+
+## Piece 4: The tutor page
+
+The page gets a Tutor tab beside the unchanged diagram.
+
+- Conversations list, New (mode), the messages. A `TutorAnswer` renders as sections: summary, key concepts, in this
+  cluster (a node id highlights that node in the diagram), architect lens, exam-domain badge, common traps, check
+  question, sources.
+- `POST /api/messages/<id>/quiz {"choice"}` → `{"correct", "answer_index", "explanation"}`, one attempt (409 again);
+  updates `progress` for `(exam_domain, services[0])`. `GET /api/progress` (admin: `?learner=<name>`) →
+  `{"domains": [{"domain", "weight", "quiz_correct", "quiz_total", "topics_seen"}]}`; a progress strip on the page.
+- The diagram's node detail gets **Explain this**: a new `explain` conversation with `node_id`, asking about that
+  node. Admin view: learners list, Add learner (token shown once), Disable.
+
+## Piece 5: History survives a destroy
+
+- `aws-assist-ui/deploy/backup.sh` (env `S3_BUCKET`, `S3_AWS_REGION`): no `litellm-db` or no `aws_assist` database →
+  "nothing to back up", exit 0; else `pg_dump --format=custom --no-owner` through `kubectl exec` piped to `aws s3
+  cp - s3://<bucket>/aws-assist-backups/aws_assist-<UTC %Y%m%dT%H%M%SZ>.dump` and `latest.dump`; keeps the newest
+  10 timestamped dumps.
+- `aws-assist-ui/deploy/restore.sh`: if `aws_assist` has no `learners` table and `latest.dump` exists, `pg_restore
+  --no-owner --role=aws_assist`. `up.sh` runs it after `db.sh create`, before the Deployment, when `S3_BUCKET` is
+  set.
+- Destroy: new step `Back up AWS assist history` before `Delete LiteLLM (releases its volume and load balancer)`;
+  on failure a `::warning::` and the destroy continues. Deploy passes `S3_BUCKET`/`S3_AWS_REGION` to `Deploy AWS
+  assist UI`.
+
+## Piece 6: The aws-assist-mcp skeleton
+
+- `aws-assist-mcp/server.py`: `FastMCP("aws-assist")` on stdio, run on the admin's machine; env `AWS_ASSIST_URL`
+  (the NLB or a port-forward) and `AWS_ASSIST_TOKEN` (the master key, Basic auth). Standard-library HTTP. Tools:
+  `cluster_graph(region=None)` (counts by kind and flagged nodes), `search_notes(query, k=5)`, `list_learners()`,
+  `create_learner(name)`, `learner_progress(name)`. An HTTP error raises with its status and the API's error text,
+  never the token.
+- `aws-assist-mcp/README.md` (setup, a `claude mcp add` example), `aws-assist-mcp/requirements.txt`; root
+  `requirements-dev.txt` includes it. Tests: the tool list and each tool against a local fake aws-assist-ui server.
