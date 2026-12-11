@@ -189,3 +189,119 @@ def test_api_wrong_token_against_real_app_is_401_without_token(env):
     assert str(raised.value).startswith("401")
     assert expected in str(raised.value)
     assert "wrong-token" not in str(raised.value)
+
+
+# Phase 2: each tool against the real app handler.
+
+FIXED_GRAPH = {
+    "generated": "2026-01-01T00:00:00Z",
+    "regions": ["eu-west-1", "us-east-1", "us-west-2"],
+    "graphs": [
+        {"region": "eu-west-1",
+         "nodes": [{"id": "i-1", "kind": "instance", "label": "web", "detail": {}, "flags": ["public"]},
+                   {"id": "i-2", "kind": "instance", "label": "db", "detail": {}, "flags": []},
+                   {"id": "vol-1", "kind": "volume", "label": "data", "detail": {}, "flags": []}],
+         "edges": [], "errors": []},
+        {"region": "us-east-1",
+         "nodes": [{"id": "lb:one", "kind": "load_balancer", "label": "lb", "detail": {}, "flags": ["unused"]}],
+         "edges": [], "errors": ["boom"]},
+        {"region": "us-west-2", "nodes": [], "edges": [], "errors": []},
+    ],
+}
+ZERO_DOMAINS = [{"domain": domain, "weight": weight, "quiz_correct": 0, "quiz_total": 0, "topics_seen": 0}
+                for domain, weight in app.DOMAINS]
+
+
+def test_tool_cluster_graph_counts_flagged_and_empty_region(env):
+    with _app_server("right-token", store_module.MemoryStore(), collect=lambda: FIXED_GRAPH) as base:
+        env(url=base, token="right-token")
+        result = _call("cluster_graph", {})
+    assert result == {"regions": [
+        {"region": "eu-west-1", "nodes": {"instance": 2, "volume": 1},
+         "flagged": [{"id": "i-1", "label": "web", "flags": ["public"]}], "errors": []},
+        {"region": "us-east-1", "nodes": {"load_balancer": 1},
+         "flagged": [{"id": "lb:one", "label": "lb", "flags": ["unused"]}], "errors": ["boom"]},
+        {"region": "us-west-2", "nodes": {}, "flagged": [], "errors": []}]}
+    for region in result["regions"]:
+        assert set(region) == {"region", "nodes", "flagged", "errors"}
+        for flagged in region["flagged"]:
+            assert set(flagged) == {"id", "label", "flags"}
+
+
+def test_tool_cluster_graph_filters_region(env):
+    with _app_server("right-token", store_module.MemoryStore(), collect=lambda: FIXED_GRAPH) as base:
+        env(url=base, token="right-token")
+        one = _call("cluster_graph", {"region": "eu-west-1"})
+        none = _call("cluster_graph", {"region": "nope"})
+    assert [region["region"] for region in one["regions"]] == ["eu-west-1"]
+    assert none == {"regions": []}
+
+
+def test_tool_search_notes_returns_api_dict_with_explicit_k(env):
+    with _app_server("right-token", store_module.MemoryStore(), collect=lambda: FIXED_GRAPH) as base:
+        env(url=base, token="right-token")
+        result = _call("search_notes", {"query": "vpc", "k": 3})
+        expected = _get_json(base, "right-token", "/api/search?q=vpc&k=3")
+    assert result == expected
+    assert "results" in result
+    assert 0 < len(result["results"]) <= 3
+
+
+def test_tool_search_notes_defaults_to_k_5(env):
+    with _app_server("right-token", store_module.MemoryStore(), collect=lambda: FIXED_GRAPH) as base:
+        env(url=base, token="right-token")
+        result = _call("search_notes", {"query": "vpc"})
+        expected = _get_json(base, "right-token", "/api/search?q=vpc&k=5")
+    assert result == expected
+    assert len(result["results"]) == 5
+
+
+def test_tool_list_learners_returns_wrapped_learner_list(env):
+    memory_store = store_module.MemoryStore()
+    memory_store.create_learner("alice")
+    with _app_server("right-token", memory_store) as base:
+        env(url=base, token="right-token")
+        result = _call("list_learners", {})
+        expected = _get_json(base, "right-token", "/api/admin/learners")
+    assert result == {"learners": expected}
+    assert result["learners"][0]["name"] == "alice"
+
+
+def test_tool_list_learners_empty(env):
+    with _app_server("right-token", store_module.MemoryStore()) as base:
+        env(url=base, token="right-token")
+        assert _call("list_learners", {}) == {"learners": []}
+
+
+def test_tool_create_learner_posts_and_returns_api_dict(env):
+    memory_store = store_module.MemoryStore()
+    with _app_server("right-token", memory_store) as base:
+        env(url=base, token="right-token")
+        result = _call("create_learner", {"name": "alice"})
+    assert set(result) == {"name", "token"}
+    assert result["name"] == "alice"
+    assert result["token"]
+    assert memory_store.learner_by_name("alice") is not None
+
+
+def test_tool_learner_progress_returns_api_domains(env):
+    # The API always reports the four SAA-C03 domains, summed from the store's progress rows.
+    memory_store = store_module.MemoryStore()
+    learner, _ = memory_store.create_learner("alice")
+    memory_store.record_quiz(learner.id, "secure", "Amazon VPC", 1, 2)
+    with _app_server("right-token", memory_store) as base:
+        env(url=base, token="right-token")
+        result = _call("learner_progress", {"name": "alice"})
+        expected = _get_json(base, "right-token", "/api/progress?learner=alice")
+    assert result == expected
+    assert [row["domain"] for row in result["domains"]] == [domain for domain, _ in app.DOMAINS]
+    secure = result["domains"][0]
+    assert (secure["quiz_correct"], secure["quiz_total"]) == (1, 2)
+
+
+def test_tool_learner_progress_empty(env):
+    memory_store = store_module.MemoryStore()
+    memory_store.create_learner("alice")
+    with _app_server("right-token", memory_store) as base:
+        env(url=base, token="right-token")
+        assert _call("learner_progress", {"name": "alice"}) == {"domains": ZERO_DOMAINS}
