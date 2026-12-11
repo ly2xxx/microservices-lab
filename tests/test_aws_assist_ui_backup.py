@@ -15,8 +15,9 @@ KEY_RE = r"aws-assist-backups/aws_assist-[0-9]{8}T[0-9]{6}Z\.dump"
 FAKE_KUBECTL = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$KUBECTL_LOG"
 case "$*" in
-  "get statefulset litellm-db -n llm"*) [ "${LITELLM_DB_EXISTS:-}" = 1 ] || exit 1 ;;
-  *"SELECT 1 FROM pg_database"*) [ "${AWS_ASSIST_DB_EXISTS:-}" = 1 ] && echo 1 ;;
+  "get statefulset litellm-db -n llm"*) [ -n "${KUBE_API_DOWN:-}" ] && exit 1
+                                       [ "${LITELLM_DB_EXISTS:-}" = 1 ] && echo statefulset.apps/litellm-db ;;
+  *"SELECT 1 FROM pg_database"*) [ -n "${PSQL_DOWN:-}" ] && exit 2; [ "${AWS_ASSIST_DB_EXISTS:-}" = 1 ] && echo 1 ;;
   *"pg_dump -U litellm -d aws_assist --format=custom --no-owner"*) printf 'FAKE-DUMP' ;;
 esac
 exit 0
@@ -47,7 +48,7 @@ def _setup(tmp_path: Path, seed: int = 0, db: bool = True, statefulset: bool = T
     folder = s3 / "bucket" / "aws-assist-backups"
     folder.mkdir(parents=True)
     for day in range(1, seed + 1):
-        (folder / f"aws_assist-202611{day:02d}T000000Z.dump").write_text("old")
+        (folder / f"aws_assist-200011{day:02d}T000000Z.dump").write_text("old")  # older than any real clock
     if seed:
         (folder / "latest.dump").write_text("old")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "FAKE_S3": str(s3),
@@ -112,7 +113,7 @@ def test_backup_deletes_only_oldest_dumps_above_ten(tmp_path):
     proc = _run(env)
     assert proc.returncode == 0, proc.stderr
     removed = [line.split()[2] for line in _log(env, "AWS_LOG") if line.startswith("s3 rm")]
-    assert removed == [f"s3://bucket/aws-assist-backups/aws_assist-202611{day:02d}T000000Z.dump" for day in (1, 2, 3)]
+    assert removed == [f"s3://bucket/aws-assist-backups/aws_assist-200011{day:02d}T000000Z.dump" for day in (1, 2, 3)]
     folder = Path(env["FAKE_S3"]) / "bucket" / "aws-assist-backups"
     names = sorted(p.name for p in folder.iterdir())
     assert "latest.dump" in names and len([n for n in names if n != "latest.dump"]) == 10
@@ -129,3 +130,11 @@ def test_backup_keeps_all_dumps_at_ten_or_fewer(tmp_path):
 def test_backup_script_is_executable_and_parses():
     assert os.access(ROOT / SCRIPT, os.X_OK)
     assert subprocess.run(["bash", "-n", SCRIPT], cwd=ROOT).returncode == 0
+
+
+def test_backup_fails_visibly_when_a_probe_fails(tmp_path):
+    env = _setup(tmp_path)
+    for broken in ("KUBE_API_DOWN", "PSQL_DOWN"):
+        proc = _run({**env, broken: "1"})
+        assert proc.returncode == 1 and "nothing to back up" not in proc.stdout, broken  # the workflow warns
+        assert not [line for line in _log(env, "AWS_LOG") if line.startswith("s3 cp")]

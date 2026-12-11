@@ -5,7 +5,8 @@
 #
 #   s3://$S3_BUCKET/aws-assist-backups/aws_assist-<UTC %Y%m%dT%H%M%SZ>.dump, copied to .../latest.dump
 #
-# and keeps the newest 10 timestamped dumps. No Postgres or no database: prints "nothing to back up", exit 0.
+# and keeps the newest 10 timestamped dumps. No Postgres or no database: prints "nothing to back up", exit 0; a
+# probe that fails exits 1.
 # The restore script beside this one puts latest.dump back on the next deploy. On success stdout is the two object keys.
 #
 # Env: S3_BUCKET, S3_AWS_REGION (both required). Run from the repository root with kubectl and aws configured.
@@ -19,12 +20,20 @@ fi
 prefix="aws-assist-backups"
 keep=10
 
-if ! kubectl get statefulset litellm-db -n llm >/dev/null 2>&1; then
+# Genuinely absent is success; a probe that fails (API or Postgres unreachable) fails the step, so the destroy warns.
+if ! found="$(kubectl get statefulset litellm-db -n llm --ignore-not-found -o name)"; then
+  echo "could not check for the LiteLLM Postgres" >&2
+  exit 1
+fi
+if [ -z "$found" ]; then
   echo "nothing to back up"
   exit 0
 fi
-exists="$(kubectl exec -n llm statefulset/litellm-db -c postgres -- \
-  psql -U litellm -d postgres -tA -c "SELECT 1 FROM pg_database WHERE datname = 'aws_assist'" 2>/dev/null || true)"
+if ! exists="$(kubectl exec -n llm statefulset/litellm-db -c postgres -- \
+  psql -U litellm -d postgres -tA -c "SELECT 1 FROM pg_database WHERE datname = 'aws_assist'")"; then
+  echo "could not query the LiteLLM Postgres" >&2
+  exit 1
+fi
 if [ "$(printf '%s' "$exists" | tr -d '[:space:]')" != "1" ]; then
   echo "nothing to back up"
   exit 0
