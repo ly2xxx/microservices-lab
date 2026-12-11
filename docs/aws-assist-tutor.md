@@ -130,6 +130,12 @@ Read from the code on 2026-12-10 (main at 5b37f21).
   `up.sh` runs `restore.sh` after `db.sh create` when `S3_BUCKET` is set; the destroy job's `Back up AWS assist
   history` step follows the kubeconfig step and warns on failure. Checked on real Postgres. Whole suite: 1063.
 
+- **Piece 6** (PR #343): `aws-assist-mcp/server.py` (`FastMCP("aws-assist")` on stdio; `_api()` as the admin,
+  timeout 60, errors `"<status>: <error>"` or `cannot reach …`, never the token; tools `cluster_graph` →
+  `{"regions"}`, `search_notes`, `list_learners` → `{"learners"}`, `create_learner`, `learner_progress`),
+  `aws-assist-mcp/requirements.txt` (`mcp==1.30.0`, in the root `requirements-dev.txt`), `aws-assist-mcp/README.md`.
+  Tests: `test_aws_assist_mcp.py` against the real handler. Checked over real stdio. Whole suite: 1083.
+
 ## Piece 1: The module ships as an image
 
 The diagram works exactly as today, now from an ECR image that can carry Pydantic and the Postgres driver.
