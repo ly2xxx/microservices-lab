@@ -31,6 +31,7 @@ case "$1 $2" in
     if [ "$3" = "-" ]; then mkdir -p "$(dirname "$(path "$4")")"; cat > "$(path "$4")"; cp "$(path "$4")" "$AWS_UPLOAD_STDIN";
     else cp "$(path "$3")" "$(path "$4")"; fi ;;
   "s3 ls")
+    [ -n "${LIST_FAILS:-}" ] && { echo "An error occurred (AccessDenied)" >&2; exit 254; }
     dir="$(path "$3")"; [ -d "$dir" ] || exit 1
     for f in $(ls "$dir"); do printf '2026-12-10 10:00:00        9 %s\n' "$f"; done ;;
   "s3 rm") rm "$(path "$3")" ;;
@@ -138,3 +139,11 @@ def test_backup_fails_visibly_when_a_probe_fails(tmp_path):
         proc = _run({**env, broken: "1"})
         assert proc.returncode == 1 and "nothing to back up" not in proc.stdout, broken  # the workflow warns
         assert not [line for line in _log(env, "AWS_LOG") if line.startswith("s3 cp")]
+
+
+def test_backup_still_reports_both_keys_when_the_retention_listing_fails(tmp_path):
+    env = _setup(tmp_path, seed=12)
+    proc = _run({**env, "LIST_FAILS": "1"})
+    assert proc.returncode == 0, proc.stderr
+    assert len(proc.stdout.splitlines()) == 2 and "none removed" in proc.stderr
+    assert not [line for line in _log(env, "AWS_LOG") if line.startswith("s3 rm")]
