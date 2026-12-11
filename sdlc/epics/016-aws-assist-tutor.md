@@ -1,6 +1,6 @@
 # AWS assist tutor: status
 
-Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base branch: `epic/aws-assist-tutor` (one pull request into `main` at the end) · State: building
+Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base branch: `epic/aws-assist-tutor` (one pull request into `main` at the end) · State: complete
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
@@ -9,7 +9,7 @@ Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base bra
 | 3: The tutor API | microservices-lab | 039-aws-assist-tutor-piece-3-tutor | #305, #312 | #310 | merged |
 | 4: The tutor page | microservices-lab | 040-aws-assist-tutor-piece-4-tutor | #314, #322 | #319 | merged |
 | 5: History survives a destroy | microservices-lab | 041-aws-assist-tutor-piece-5-history | #324, #329, #334, #337 | #330 | merged |
-| 6: The aws-assist-mcp skeleton | microservices-lab | | | | planned |
+| 6: The aws-assist-mcp skeleton | microservices-lab | 042-aws-assist-tutor-piece-6-aws | #339 | #343 | merged |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
 pipeline's pull request is open), `merged` (into the epic branch).
@@ -34,7 +34,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 6: open its `sdlc` issue with the design lines (rules, facts, done, piece-6).
+Nothing: every piece is merged. The epic's pull request into `main` removes the `base:` line from `.github/workflows/sdlc.yml`; the user reviews and merges it.
 
 ## Deviations and follow-ups
 
@@ -73,3 +73,7 @@ Piece 6: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   follow-ups: a failed probe exits 1, seeds dated 2000, `--single-transaction`, README wording (#331-#333); S3 errors
   in restore exit 1, retention best effort (#335, #336); re-verified (issue #337). Accepted review note: a failed
   retention listing still exits 0 (the dump is uploaded; the next backup prunes). Whole suite: 1063.
+- Piece 6 (feature 042): built (#340-#342); the server was also driven over real stdio by the `mcp` client against a
+  running UI. Deviation: `/api/progress` always returns the four domains, so the progress tests record a quiz and
+  expect four rows (zeros when empty), not a stubbed `progress`. Accepted review notes: the empty-list progress case
+  cannot come from the API; an empty `error` text falls back to the HTTP reason. Whole suite: 1083.

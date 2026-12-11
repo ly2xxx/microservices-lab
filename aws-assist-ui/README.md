@@ -82,6 +82,5 @@ no Kubernetes API, no model. A failing call shows its error above the diagram an
 
 ## Next
 
-The tutor itself (docs/aws-assist-tutor.md): curated SAA-C03 notes, retrieval, validated `TutorAnswer`s through
-LiteLLM, and the Tutor tab. Then `aws-assist-mcp`: an MCP server that lets an admin use this module's API (graph,
-search, learners) from an MCP client.
+Admins can use this module's API (graph, search, learners, progress) from an MCP client through `aws-assist-mcp`
+(aws-assist-mcp/README.md). Later: AWS documentation in the tutor's corpus, and more admin tools.
