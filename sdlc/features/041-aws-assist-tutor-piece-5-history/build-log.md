@@ -30,4 +30,9 @@
   `tests/test_gco_dev_sweep.py` (PR #328).
 - Verify: the plan's block — passed (139). Whole suite: 1060.
 - Deviations: none.
+- Review follow-up (PRs #331, #332, #333): `backup.sh` tells "absent" (`--ignore-not-found -o name` empty: nothing to
+  back up) from a failed probe (exit 1, so the destroy step warns) instead of skipping silently; `restore.sh` adds
+  `--single-transaction` (checked on Postgres 17: a truncated dump fails and leaves the database empty, so the next
+  deploy retries); the retention test's seeds are dated 2000 (clock-independent); the README says where the backup
+  runs. Whole suite: 1061.
 - Not testable here: a real Destroy writing to the S3 bucket and the next Deploy restoring — closing checklist.
