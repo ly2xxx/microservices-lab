@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = "aws-assist-ui/deploy/restore.sh"
-RESTORE = "pg_restore -U litellm -d aws_assist --no-owner --role=aws_assist --exit-on-error"
+RESTORE = "pg_restore -U litellm -d aws_assist --no-owner --role=aws_assist --exit-on-error --single-transaction"
 
 FAKE_KUBECTL = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$KUBECTL_LOG"
