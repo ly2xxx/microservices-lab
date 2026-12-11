@@ -46,7 +46,11 @@ kubectl exec -i -n llm statefulset/litellm-db -c postgres -- pg_dump -U litellm 
 aws s3 cp "s3://${S3_BUCKET}/${key}" "s3://${S3_BUCKET}/${prefix}/latest.dump" --region "$S3_AWS_REGION" --quiet >&2
 
 # Keep the newest $keep timestamped dumps; their names sort by time. `aws s3 ls <prefix>/` prints bare names in field 4.
-listing="$(aws s3 ls "s3://${S3_BUCKET}/${prefix}/" --region "$S3_AWS_REGION")"
+# Best effort: the backup is already written, so a failed listing only skips the clean-up.
+if ! listing="$(aws s3 ls "s3://${S3_BUCKET}/${prefix}/" --region "$S3_AWS_REGION")"; then
+  echo "warning: could not list old backups; none removed" >&2
+  listing=""
+fi
 dumps="$(printf '%s\n' "$listing" | awk '{print $4}' | grep -E '^aws_assist-[0-9]{8}T[0-9]{6}Z\.dump$' | sort || true)"
 count="$(printf '%s' "$dumps" | grep -c . || true)"
 if [ "$count" -gt "$keep" ]; then
