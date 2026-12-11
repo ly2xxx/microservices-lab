@@ -184,7 +184,9 @@ def readme_section(text: str) -> str:
 def test_destroy_job_has_gco_dev_step_between_existing_steps():
     names = step_names(read(".github/workflows/deploy.yaml"))
     i = names.index("Update kubeconfig for EKS (tolerate a missing cluster)")
-    assert names[i + 1:i + 3] == ["Delete gco dev instances (releases their load balancers)",
+    # The AWS assist tutor's backup runs first, before anything is deleted (aws-assist-ui/deploy/backup.sh).
+    assert names[i + 1:i + 4] == ["Back up AWS assist history",
+                                  "Delete gco dev instances (releases their load balancers)",
                                   "Delete application resources (releases the LoadBalancer)"]
 
 
