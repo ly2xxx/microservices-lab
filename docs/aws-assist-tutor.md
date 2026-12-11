@@ -122,6 +122,14 @@ Read from the code on 2026-12-10 (main at 5b37f21).
   `progressRows`, `answerSections`, `regionOfNode`, `canExplain`, `explainQuestion`, `checkResultText`. Checked in
   Chromium against the real app and Postgres. Whole suite: 1042.
 
+- **Piece 5** (PR #330): `aws-assist-ui/deploy/backup.sh` (needs `S3_BUCKET`/`S3_AWS_REGION`, exit 2 without; no
+  `litellm-db` or no database → `nothing to back up`; a failed probe exits 1; `pg_dump --format=custom --no-owner`
+  streamed to `s3://$S3_BUCKET/aws-assist-backups/aws_assist-<UTC>.dump`, copied to `latest.dump`, the newest 10
+  kept, best effort; prints the two keys) and `restore.sh` (only when `public.learners` is missing and `latest.dump`
+  exists; an S3 error exits 1; `pg_restore --no-owner --role=aws_assist --exit-on-error --single-transaction`).
+  `up.sh` runs `restore.sh` after `db.sh create` when `S3_BUCKET` is set; the destroy job's `Back up AWS assist
+  history` step follows the kubeconfig step and warns on failure. Checked on real Postgres. Whole suite: 1063.
+
 ## Piece 1: The module ships as an image
 
 The diagram works exactly as today, now from an ECR image that can carry Pydantic and the Postgres driver.
@@ -260,10 +268,30 @@ The tutor's history is dumped to S3 before a destroy and restored into the next 
 
 ## Piece 6: The aws-assist-mcp skeleton
 
-- `aws-assist-mcp/server.py`: `FastMCP("aws-assist")` on stdio, run on the admin's machine; env `AWS_ASSIST_URL`
-  (the NLB or a port-forward) and `AWS_ASSIST_TOKEN` (the master key, Basic auth). Standard-library HTTP. Tools:
-  `cluster_graph(region=None)` (counts by kind and flagged nodes), `search_notes(query, k=5)`, `list_learners()`,
-  `create_learner(name)`, `learner_progress(name)`. An HTTP error raises with its status and the API's error text,
-  never the token.
-- `aws-assist-mcp/README.md` (setup, a `claude mcp add` example), `aws-assist-mcp/requirements.txt`; root
-  `requirements-dev.txt` includes it. Tests: the tool list and each tool against a local fake aws-assist-ui server.
+An admin's MCP client (Claude Code, Claude Desktop) can use the aws-assist-ui API: the cluster graph, the notes,
+learners and their progress. It makes no AWS or Kubernetes calls of its own.
+
+- `aws-assist-mcp/server.py`: `server = FastMCP("aws-assist")`, run on stdio (`server.run()` under `__main__`) on the
+  admin's machine. Env `AWS_ASSIST_URL` (the NLB URL, or `http://127.0.0.1:8080` through `kubectl port-forward -n
+  aws-assist svc/aws-assist-ui 8080:80`) and `AWS_ASSIST_TOKEN` (the master key): HTTP Basic, user `admin`.
+  Standard-library HTTP (`urllib.request`, timeout 60 s); `_api(method, path, body=None) -> dict | list` raises
+  `RuntimeError(f"{status}: {error}")` with the API's `error` text on an HTTP error, `RuntimeError("cannot reach
+  …")` when unreachable, and never puts the token in a message. Missing env → `RuntimeError` naming the variable.
+- Tools (each a `@server.tool()` with a docstring the client shows):
+  - `cluster_graph(region: str | None = None) -> dict`: `GET /api/graph` → per region `{"region", "nodes":
+    {kind: count}, "flagged": [{"id", "label", "flags"}], "errors"}`, only `region` when given.
+  - `search_notes(query: str, k: int = 5) -> dict`: `GET /api/search?q=&k=` → `{"results": [{"chunk_id", "source",
+    "text"}]}` as the API returns it.
+  - `list_learners() -> dict`: `GET /api/admin/learners` → `{"learners": [{"name", "disabled"}]}`.
+  - `create_learner(name: str) -> dict`: `POST /api/admin/learners` → `{"name", "token"}` (the token shown once).
+  - `learner_progress(name: str) -> dict`: `GET /api/progress?learner=<name>` → `{"domains": [...]}`.
+- `aws-assist-mcp/README.md` (what it is, setup with `claude mcp add aws-assist -e AWS_ASSIST_URL=… -e
+  AWS_ASSIST_TOKEN=… -- python3 aws-assist-mcp/server.py`, the tools), `aws-assist-mcp/requirements.txt`
+  (`mcp==1.30.0`); root `requirements-dev.txt` adds `-r aws-assist-mcp/requirements.txt`. The root README's
+  `## AWS assist UI` section points to it.
+- Tests (`tests/test_aws_assist_mcp.py`, loading `server.py` by path): `await server.list_tools()` names exactly the
+  five tools; each tool against the real `app.make_handler` on 127.0.0.1 with a `MemoryStore` and a fixed graph
+  (`await server.call_tool(name, args)`, parse `result[0].text`: every tool returns a dict, so it is one JSON text);
+  the Basic header carries `admin:<token>`. Errors are tested on `_api` directly (FastMCP wraps a tool's exception
+  in `ToolError`): a wrong token gives `RuntimeError` starting `401` with no token in it; missing env; an unreachable
+  URL.
