@@ -37,6 +37,18 @@ AWS_ACCESS_KEY_ID=… AWS_SECRET_ACCESS_KEY=… python3 aws-assist-ui/app.py   #
 # open http://127.0.0.1:8080/
 ```
 
+## Backup and restore history
+
+A destroy deletes the LiteLLM Postgres with its volume, so the tutor's history would go with it. Right after the
+destroy job sets up kubectl, and before anything is deleted, its step `Back up AWS assist history` runs
+`aws-assist-ui/deploy/backup.sh`: a `pg_dump` of `aws_assist` to
+`s3://$S3_BUCKET/aws-assist-backups/aws_assist-<UTC time>.dump` and `latest.dump` (region `S3_AWS_REGION`), keeping
+the newest 10. A failed backup (or a failed check for Postgres) warns and the destroy goes on. On the next deploy, `aws-assist-ui/deploy/up.sh` runs
+`aws-assist-ui/deploy/restore.sh` right after creating the database and before the Deployment, when `S3_BUCKET` is
+set: it restores `latest.dump` only into an empty database, in one transaction, so a running cluster's history is never
+overwritten and a failed restore is tried again on the next deploy.
+Both use the deploy workflow's AWS credentials; nothing in the cluster needs S3 access.
+
 ## Settings
 
 | Name | Default | What it does |
