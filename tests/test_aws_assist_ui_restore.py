@@ -23,7 +23,8 @@ exit 0
 FAKE_AWS = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$AWS_LOG"
 case "$1 $2" in
-  "s3 ls") [ -n "$BACKUP_EXISTS" ] || exit 1; echo "2026-12-10 10:00:00       13 latest.dump" ;;
+  "s3 ls") [ -n "${S3_DENIED:-}" ] && { echo "An error occurred (AccessDenied) when calling the ListObjectsV2 operation" >&2; exit 254; }
+           [ -n "$BACKUP_EXISTS" ] || exit 1; echo "2026-12-10 10:00:00       13 latest.dump" ;;
   "s3 cp") printf 'RESTORE-BYTES' ;;
 esac
 """
@@ -85,3 +86,10 @@ def test_restore_skips_when_required_env_missing(tmp_path):
 def test_restore_script_is_executable_and_parses():
     assert os.access(ROOT / SCRIPT, os.X_OK)
     assert subprocess.run(["bash", "-n", SCRIPT], cwd=ROOT).returncode == 0
+
+
+def test_restore_fails_when_s3_cannot_be_checked(tmp_path):
+    env = _env(tmp_path)
+    proc = _run({**env, "S3_DENIED": "1"})
+    assert proc.returncode == 1 and "AccessDenied" in proc.stderr and "skipping" not in proc.stdout
+    assert not [line for line in _log(env, "KUBECTL_LOG") if "pg_restore" in line]
