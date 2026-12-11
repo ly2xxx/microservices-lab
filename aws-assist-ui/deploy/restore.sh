@@ -23,8 +23,14 @@ if [ "$(printf '%s' "$empty" | tr -d '[:space:]')" != "t" ]; then
   echo "learners table exists; skipping restore"
   exit 0
 fi
-# `aws s3 ls` of a missing object prints nothing and exits 1.
-found="$(aws s3 ls "s3://${S3_BUCKET}/${latest}" --region "$S3_AWS_REGION" || true)"
+# `aws s3 ls` of a missing object prints nothing and exits 1; a real failure (credentials, network, access) also
+# writes an error to stderr, and then the deploy stops rather than start on an empty history it would never fill.
+errors="$(mktemp)"
+trap 'rm -f "$errors"' EXIT
+if ! found="$(aws s3 ls "s3://${S3_BUCKET}/${latest}" --region "$S3_AWS_REGION" 2>"$errors")" && [ -s "$errors" ]; then
+  echo "could not check for ${latest}: $(head -c 300 "$errors")" >&2
+  exit 1
+fi
 if [ -z "$found" ]; then
   echo "no backup at ${latest}; skipping restore"
   exit 0
