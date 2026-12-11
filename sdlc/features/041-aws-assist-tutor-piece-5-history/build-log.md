@@ -35,4 +35,8 @@
   `--single-transaction` (checked on Postgres 17: a truncated dump fails and leaves the database empty, so the next
   deploy retries); the retention test's seeds are dated 2000 (clock-independent); the README says where the backup
   runs. Whole suite: 1061.
+- Second review follow-up (PRs #335, #336): `restore.sh` stops (exit 1, so the deploy fails) when `aws s3 ls` fails
+  with an error on stderr, instead of treating it as "no backup" (which would let the app create empty tables and
+  every later deploy skip the restore); `backup.sh`'s retention listing is best effort once both objects are written.
+  Whole suite: 1063.
 - Not testable here: a real Destroy writing to the S3 bucket and the next Deploy restoring — closing checklist.
