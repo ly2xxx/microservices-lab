@@ -4,7 +4,8 @@
 # while it is still empty (no learners table) and s3://$S3_BUCKET/aws-assist-backups/latest.dump exists. Run by
 # aws-assist-ui/deploy/up.sh after db.sh create and before the Deployment, so the app does not create empty tables
 # first. pg_dump writes the row-level security policies after the data, so the tables come back owned by aws_assist
-# with their policies (checked against Postgres 17).
+# with their policies (checked against Postgres 17). --single-transaction: a failed restore leaves the database empty,
+# so the next deploy tries again instead of starting on a partial history.
 #
 # Env: S3_BUCKET, S3_AWS_REGION; without them it skips. Run from the repository root with kubectl and aws configured.
 #
@@ -31,5 +32,5 @@ fi
 
 aws s3 cp "s3://${S3_BUCKET}/${latest}" - --region "$S3_AWS_REGION" --quiet |
   kubectl exec -i -n llm statefulset/litellm-db -c postgres -- \
-    pg_restore -U litellm -d aws_assist --no-owner --role=aws_assist --exit-on-error
+    pg_restore -U litellm -d aws_assist --no-owner --role=aws_assist --exit-on-error --single-transaction
 echo "restored ${latest}"
