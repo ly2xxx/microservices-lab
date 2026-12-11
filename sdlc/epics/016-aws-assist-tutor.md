@@ -8,7 +8,7 @@ Design: [`docs/aws-assist-tutor.md`](../../docs/aws-assist-tutor.md) · Base bra
 | 2: Learners and their history store | microservices-lab | 038-aws-assist-tutor-piece-2-learners | #293, #297 | #302 | merged |
 | 3: The tutor API | microservices-lab | 039-aws-assist-tutor-piece-3-tutor | #305, #312 | #310 | merged |
 | 4: The tutor page | microservices-lab | 040-aws-assist-tutor-piece-4-tutor | #314, #322 | #319 | merged |
-| 5: History survives a destroy | microservices-lab | | | | planned |
+| 5: History survives a destroy | microservices-lab | 041-aws-assist-tutor-piece-5-history | #324, #329, #334, #337 | #330 | merged |
 | 6: The aws-assist-mcp skeleton | microservices-lab | | | | planned |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
@@ -34,7 +34,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 5: open its `sdlc` issue with the design lines (rules, facts, done, piece-5).
+Piece 6: open its `sdlc` issue with the design lines (rules, facts, done, piece-6).
 
 ## Deviations and follow-ups
 
@@ -66,3 +66,10 @@ Piece 5: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   others); `canExplain` accepts both; check options from `check.options`. Review follow-up #320/#321 (quiz route
   validates before storing; the check result names the option; the check heading always shows), re-verified (issue
   #322). Whole suite: 1042.
+- Piece 5 (feature 041): built (#325-#328); the scripts were checked against a real Postgres 17 (a restore recreates
+  the tables owned by `aws_assist` with row-level security; a truncated dump leaves the database empty) with a fake
+  S3. Deviations: retention matches the bare names `aws s3 ls` prints; the backup script's header does not name
+  `restore.sh` (the path guard). The build wait timed out after a worker restart (verify issue #329). Review
+  follow-ups: a failed probe exits 1, seeds dated 2000, `--single-transaction`, README wording (#331-#333); S3 errors
+  in restore exit 1, retention best effort (#335, #336); re-verified (issue #337). Accepted review note: a failed
+  retention listing still exits 0 (the dump is uploaded; the next backup prunes). Whole suite: 1063.
