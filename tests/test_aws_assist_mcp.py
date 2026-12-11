@@ -305,3 +305,26 @@ def test_tool_learner_progress_empty(env):
     with _app_server("right-token", memory_store) as base:
         env(url=base, token="right-token")
         assert _call("learner_progress", {"name": "alice"}) == {"domains": ZERO_DOMAINS}
+
+
+# Phase 3: documentation and dependencies.
+
+def test_requirements_pin_mcp_and_dev_requirements_include_both():
+    assert (ROOT / "aws-assist-mcp/requirements.txt").read_text().splitlines() == ["mcp==1.30.0"]
+    dev = (ROOT / "requirements-dev.txt").read_text().splitlines()
+    assert "-r aws-assist-ui/requirements.txt" in dev
+    assert "-r aws-assist-mcp/requirements.txt" in dev
+
+
+def test_mcp_readme_documents_env_tools_and_claude_command():
+    text = (ROOT / "aws-assist-mcp/README.md").read_text(encoding="utf-8")
+    for part in ("AWS_ASSIST_URL", "AWS_ASSIST_TOKEN", *sorted(TOOLS), "claude mcp add aws-assist",
+                 "-e AWS_ASSIST_URL=", "-e AWS_ASSIST_TOKEN=", "-- python3 aws-assist-mcp/server.py"):
+        assert part in text, part
+
+
+def test_root_readme_aws_assist_ui_points_to_mcp_readme():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = text.index("## AWS assist UI")
+    end = text.find("\n## ", start + 1)
+    assert "aws-assist-mcp/README.md" in text[start:end if end != -1 else len(text)]

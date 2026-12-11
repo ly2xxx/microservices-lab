@@ -43,6 +43,7 @@ microservices-lab/                  # one folder per component; scripts run from
 ├── gco-dev/deploy/                 # gco dev instances: gco-dev.yaml, up/down/namespace/db/smoke/sweep.sh
 ├── pod-inspector/                  # pod inspector app; deploy/ holds its manifests, up.sh, down.sh
 ├── aws-assist-ui/                  # AWS assist UI app; deploy/ holds its manifests, up.sh, down.sh
+├── aws-assist-mcp/                 # MCP server for admins, run locally: server.py talks to the AWS assist UI API
 ├── platform/                       # cluster-wide pieces every component relies on
 │   ├── verify-cluster.sh           # fails unless cluster + ECR repos exist
 │   ├── wait-for-endpoint.sh        # waits for a Service's load balancer address
@@ -104,7 +105,8 @@ their volumes and the EKS cluster. Every line is a link AWS records (a public IP
 balancer's targets and their health, a volume attachment, a tag), never a guess from names; idle IPs, unattached
 volumes, load balancers with no targets, unhealthy targets and stopped instances are flagged. Click a box for its
 details and connections. It is the `aws-assist-ui/` module: see [aws-assist-ui/README.md](aws-assist-ui/README.md).
-An `aws-assist-mcp` module for admins comes next.
+Admins can also use its API from an MCP client (Claude Code, Claude Desktop) through the local `aws-assist-mcp`
+server: see [aws-assist-mcp/README.md](aws-assist-mcp/README.md) for its five tools and setup.
 
 Every **Deploy** run installs it in namespace `aws-assist` (`aws-assist-ui/deploy/up.sh`) and **Destroy** removes it
 (`aws-assist-ui/deploy/down.sh`). Its AWS access is its own read-only EKS Pod Identity role
