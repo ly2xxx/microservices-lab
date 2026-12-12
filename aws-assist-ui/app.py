@@ -213,6 +213,10 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
 
         def _handle(self, method):
             path = urlsplit(self.path).path
+            # A cross-site form can send the cookie but not this header (CSRF); Basic-auth callers are unaffected.
+            if method not in ("GET", "HEAD") and self._session_auth() is not None \
+                    and self.headers.get("X-Requested-With") != "aws-assist-ui":
+                return self._send(403, {"error": "missing X-Requested-With"})
             if method == "POST" and path == "/api/login":
                 return self._login()
             if method == "POST" and path == "/api/logout":
@@ -239,10 +243,10 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return self._send(404, {"error": "not found"})
             if path == "/healthz":
                 return self._send(200, {"status": "ok"})
-            if settings.token and not self._authorized():
-                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
-            if path == "/":
+            if path == "/":  # the page holds no data: it shows its own login form when a read answers 401
                 return self._send(200, page, "text/html; charset=utf-8")
+            if settings.token and not self._authorized():
+                return self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
             if collect is None:
                 return self._send(503, {"error": "collection unavailable"})
             refresh = parse_qs(urlsplit(self.path).query).get("refresh", [""])[0] == "1"
@@ -266,7 +270,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return None
             auth = self._auth()
             if not auth.valid:
-                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
                 return None
             if auth.admin:
                 self._send(403, {"error": "admin cannot use learner routes"})
@@ -311,7 +315,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return None
             auth = self._auth()
             if not auth.valid:
-                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
                 return None
             if not auth.admin:
                 return auth.learner
@@ -339,7 +343,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def _search(self):
             auth = self._auth()
             if not auth.valid:
-                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                return self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
             query = parse_qs(urlsplit(self.path).query)
             try:
                 k = int(query.get("k", [str(SEARCH_K)])[0])
@@ -415,6 +419,19 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def _auth(self) -> Auth:
             return authenticate(settings, store, self.headers.get("Authorization"), self.headers.get("Cookie"))
 
+        def _session_auth(self) -> Auth | None:
+            """The live session in the request's cookie, or None."""
+            if store is None:
+                return None
+            auth = authenticate(settings, store, None, self.headers.get("Cookie"))
+            return auth if auth.valid else None
+
+        def _challenge_headers(self) -> dict[str, str] | None:
+            """The Basic challenge, except on the page's own requests (no browser prompt over its login form)."""
+            if self.headers.get("X-Requested-With") == "aws-assist-ui":
+                return None
+            return {"WWW-Authenticate": 'Basic realm="aws-assist-ui"'}
+
         def _history_unavailable(self) -> bool:
             if store is None:
                 self._send(503, {"error": "history store unavailable"})
@@ -425,7 +442,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             """True for the admin; otherwise sends 401 (no valid login) or 403 (a learner) and returns False."""
             auth = self._auth()
             if not auth.valid:
-                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
                 return False
             if not auth.admin:
                 self._send(403, {"error": "forbidden"})
@@ -510,7 +527,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return self._send(400, {"error": "invalid request body"})
             auth = _check_credentials(settings, store, login.name, login.password)
             if not auth.valid:
-                return self._send(401, {"error": "invalid credentials"})
+                return self._send(401, {"error": "invalid credentials"}, extra_headers=self._challenge_headers())
             if auth.admin:
                 token, payload = store.create_session(None, True), {"name": login.name, "admin": True}
             else:

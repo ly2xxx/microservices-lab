@@ -244,3 +244,48 @@ def test_api_me_basic_still_works(server):
     assert _json(_call(f"{base}/api/me", auth=("alice", token))) == (200, {"name": "alice", "admin": False})
     assert _json(_call(f"{base}/api/me", auth=ADMIN)) == (200, {"name": None, "admin": True})
 
+
+
+# Phase 3: the header rule, the challenge rule and the open page.
+
+def test_cookie_authenticated_non_get_without_header_returns_403(server):
+    base = server(_settings(), store=MemoryStore())
+    _, _, session = _login(base, "alice", _create(base, "alice"))
+    cookie = {"Cookie": f"aws_assist_session={session}"}
+    status, _, text = _request(f"{base}/api/logout", "POST", headers=cookie)
+    assert (status, json.loads(text)) == (403, {"error": "missing X-Requested-With"})
+    assert _request(f"{base}/api/me", headers=cookie)[0] == 200
+
+
+def test_basic_authenticated_non_get_without_header_is_not_missing_header(server):
+    from test_aws_assist_ui_learners import ADMIN, _call, _json
+    base = server(_settings(), store=MemoryStore())
+    status, body = _json(_call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "bob"}))
+    assert status == 201 and body["name"] == "bob" and body["token"]
+    assert body != {"error": "missing X-Requested-With"}
+
+
+def test_protected_route_401_has_challenge_without_ui_header(server):
+    base = server(_settings(), store=MemoryStore(), collect=lambda: {"graphs": []})
+    status, headers, _ = _request(f"{base}/api/graph")
+    assert status == 401 and headers["WWW-Authenticate"] == 'Basic realm="aws-assist-ui"'
+
+
+def test_protected_route_401_has_no_challenge_with_ui_header(server):
+    base = server(_settings(), store=MemoryStore(), collect=lambda: {"graphs": []})
+    status, headers, _ = _request(f"{base}/api/graph", headers=UI)
+    assert status == 401 and "WWW-Authenticate" not in headers
+
+
+def test_root_serves_page_without_credentials_or_bad_basic(server):
+    base = server(_settings(token="admin-secret"), store=MemoryStore(), page="<html>PAGE</html>")
+    wrong = "Basic " + __import__("base64").b64encode(b"alice:wrong").decode()
+    for headers in ({}, {"Authorization": wrong}):
+        status, _, text = _request(f"{base}/", headers=headers)
+        assert status == 200 and "PAGE" in text
+
+
+def test_api_graph_still_requires_login_with_token(server):
+    base = server(_settings(token="admin-secret"), store=MemoryStore(), collect=lambda: {"graphs": []})
+    status, headers, _ = _request(f"{base}/api/graph")
+    assert status == 401 and headers["WWW-Authenticate"] == 'Basic realm="aws-assist-ui"'
