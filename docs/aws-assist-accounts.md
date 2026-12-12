@@ -94,6 +94,11 @@ The admin picks a learner on the Tutor tab and sees their conversations, answers
   `"?learner=" + encodeURIComponent(name)`; `api()` paths for progress and conversations append it.
 - Tests: the admin's GETs (200 with that learner's rows, 400, 404), a learner's `?learner=` ignored, admin POST still
   403; `viewAsQuery`.
+- This changes a pinned test, which the piece updates (and must not freeze):
+  `tests/test_aws_assist_ui_tutor_routes.py::test_other_learners_conversation_returns_404_and_admin_403` expects the
+  admin's `GET /api/conversations` and `GET /api/conversations/<uuid>` to be 403; they are now 400 `{"error":
+  "learner is required"}` (no `learner`), while its two admin POSTs stay 403. `GET /api/progress` answers
+  `{"domains": [...]}` (a dict, not a list).
 
 ## Piece 3: Sessions (API)
 
