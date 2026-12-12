@@ -23,15 +23,17 @@ import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
 import psycopg
+from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.py sit beside this file
 import corpus  # noqa: E402
 import tutor  # noqa: E402
-from models import Learner  # noqa: E402
-from store import AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
+from models import Learner, LoginRequest  # noqa: E402
+from store import SESSION_SECONDS, AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
 
 MAX_BODY = 64 * 1024  # bytes of a JSON request body
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -77,6 +79,22 @@ def load_settings(env) -> Settings:
                     database_url=env.get("DATABASE_URL", ""), litellm_url=env.get("LITELLM_URL", ""),
                     litellm_api_key=env.get("LITELLM_API_KEY", ""), tutor_model=env.get("TUTOR_MODEL", "") or "summary",
                     tutor_daily_limit=int(env.get("TUTOR_DAILY_LIMIT", "") or "50"))
+
+
+SESSION_COOKIE = "aws_assist_session"
+
+
+def _session_token_from_cookie(header: str | None) -> str | None:
+    """The session token in a Cookie header, or None."""
+    if not header:
+        return None
+    cookie = SimpleCookie()
+    try:
+        cookie.load(header)
+    except CookieError:
+        return None
+    morsel = cookie.get(SESSION_COOKIE)
+    return morsel.value if morsel is not None else None
 
 
 @dataclass(frozen=True)
@@ -185,6 +203,10 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
 
         def _handle(self, method):
             path = urlsplit(self.path).path
+            if method == "POST" and path == "/api/login":
+                return self._login()
+            if method == "POST" and path == "/api/logout":
+                return self._logout()
             if method == "GET" and path in ("/api/me", "/api/admin/learners"):
                 return self._learner_get(path)
             if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)
@@ -464,6 +486,35 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             except ValueError:
                 return self._send(400, {"error": "invalid name"})
             return self._send(201, {"name": learner.name, "token": token})  # the only time the token is shown
+
+        def _login(self):
+            """A Basic-auth check of {"name", "password"}; valid: a session cookie (HttpOnly, SameSite=Strict)."""
+            if self._history_unavailable():
+                return None
+            body = self._read_json_body()
+            if body is None:
+                return None
+            try:
+                login = LoginRequest.model_validate(body)
+            except ValidationError:  # its message would echo the input, password included
+                return self._send(400, {"error": "invalid login request"})
+            basic = base64.b64encode(f"{login.name}:{login.password}".encode("utf-8")).decode("ascii")
+            auth = authenticate(settings, store, f"Basic {basic}")
+            if not auth.valid:
+                return self._send(401, {"error": "invalid credentials"})
+            if auth.admin:
+                token, payload = store.create_session(None, True), {"name": login.name, "admin": True}
+            else:
+                token, payload = store.create_session(auth.learner.id, False), {"name": auth.learner.name, "admin": False}
+            cookie = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+            return self._send(200, payload, extra_headers={"Set-Cookie": cookie})
+
+        def _logout(self):
+            token = _session_token_from_cookie(self.headers.get("Cookie"))
+            if token is not None and store is not None:
+                store.delete_session(token)
+            return self._send(200, {"ok": True},
+                              extra_headers={"Set-Cookie": f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
 
         def _authorized(self) -> bool:
             """The page and the graph: the admin or an enabled learner (authenticate checks both)."""

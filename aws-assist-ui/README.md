@@ -68,6 +68,8 @@ Any other method or path combination gets `405` (an unknown `GET` path, `404`). 
 | `GET /healthz` | `{"status": "ok"}`, never needs a login |
 | `GET /` | the page |
 | `GET /api/graph` | `{"generated", "regions", "graphs": [{"region", "nodes", "edges", "errors"}]}`; cached 60 seconds, `refresh=1` collects again; `503` when no collector is configured |
+| `POST /api/login` | body `{"name", "password"}` (the same as a Basic login): `200 {"name", "admin"}` + cookie `aws_assist_session` (HttpOnly, SameSite=Strict, 12 hours); `401` invalid credentials, `400` bad body, `503` no history store |
+| `POST /api/logout` | ends the session in the cookie (if any) and clears the cookie: `200 {"ok": true}` |
 | `GET /api/me` | `{"name": <learner or null>, "admin": bool}`; no login: `{"name": null, "admin": false}`; a login that matches nobody: `401` |
 | `GET /api/admin/learners` | admin: `[{"name", "disabled"}]`; a learner: `403`; no login: `401` |
 | `POST /api/admin/learners` | admin, body `{"name"}` (`^[a-z][a-z0-9-]{1,31}$`): `201 {"name", "token"}`; `409` duplicate, `400` bad name or JSON, `413` over 64 KiB |
