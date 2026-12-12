@@ -112,10 +112,12 @@ def test_healthz_is_open_when_token_set(server):
 
 def test_root_and_api_graph_require_basic_auth_when_token_set(server):
     url, _ = server(_settings("tok"), collect=lambda: GRAPH)
-    for path in ("/", "/api/graph"):
-        status, headers, body = _get(url + path)
-        assert status == 401 and headers["WWW-Authenticate"] and b"tok" not in body
-    assert _get(url + "/", auth="alice:wrong")[0] == 401
+    # The page is open (it shows its own login form; docs/aws-assist-accounts.md, piece 3); the data needs a login.
+    for auth in (None, "alice:wrong"):
+        status, _, body = _get(url + "/", auth=auth)
+        assert status == 200 and b"PAGE-BODY" in body
+    status, headers, body = _get(url + "/api/graph")
+    assert status == 401 and headers["WWW-Authenticate"] == 'Basic realm="aws-assist-ui"' and b"tok" not in body
 
 
 def test_correct_basic_auth_any_username_is_accepted(server):
