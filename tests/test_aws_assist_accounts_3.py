@@ -170,23 +170,24 @@ def test_login_admin_returns_submitted_name_admin_true_and_cookie(server):
     assert store.session(session) == (None, True)
 
 
-@pytest.mark.parametrize("raw", [b"", b"{not json", json.dumps({"name": "alice"}).encode(),
+@pytest.mark.parametrize("raw", [b"", b"{not json", b"{}", json.dumps({"name": "alice"}).encode(),
                                  json.dumps({"name": "a", "password": "b", "extra": 1}).encode(),
                                  json.dumps({"name": "", "password": "b"}).encode(),
                                  json.dumps({"name": "a", "password": ""}).encode()])
 def test_login_bad_request_returns_400_without_cookie(server, raw):
     base = server(_settings(), store=MemoryStore())
     status, headers, text = _request(f"{base}/api/login", "POST", raw=raw)
-    assert status == 400
+    assert status == 400 and "error" in json.loads(text)
     assert "aws_assist_session" not in (headers.get("Set-Cookie") or "")
 
 
 def test_login_invalid_credentials_returns_401_without_cookie(server):
     base = server(_settings(), store=MemoryStore())
     _create(base, "alice")
-    status, headers, text = _request(f"{base}/api/login", "POST", {"name": "alice", "password": "wrong"})
-    assert (status, json.loads(text)) == (401, {"error": "invalid credentials"})
-    assert "aws_assist_session" not in (headers.get("Set-Cookie") or "")
+    for login in ({"name": "nobody", "password": "x"}, {"name": "alice", "password": "wrong"}):
+        status, headers, text = _request(f"{base}/api/login", "POST", login)
+        assert (status, json.loads(text)) == (401, {"error": "invalid credentials"})
+        assert "aws_assist_session=" not in (headers.get("Set-Cookie") or "")
 
 
 def test_login_without_store_returns_503(server):
@@ -204,6 +205,7 @@ def test_logout_deletes_session_returns_ok_and_clears_cookie(server):
     assert (status, json.loads(text)) == (200, {"ok": True})
     assert "aws_assist_session=;" in headers["Set-Cookie"] and "Max-Age=0" in headers["Set-Cookie"]
     assert store.session(session) is None
+    assert _request(f"{base}/api/me", headers={"Cookie": f"aws_assist_session={session}"})[0] == 401
 
 
 def test_logout_without_session_returns_ok_and_clears_cookie(server):
@@ -217,3 +219,28 @@ def test_readme_routes_lists_login_and_logout():
     text = (ROOT / "aws-assist-ui" / "README.md").read_text(encoding="utf-8")
     routes = text[text.index("## Routes"):].split("\n## ", 1)[0]
     assert "| `POST /api/login` |" in routes and "| `POST /api/logout` |" in routes
+
+
+def test_api_me_uses_session_cookie_before_basic(server):
+    base = server(_settings(token="admin-secret"), store=MemoryStore())
+    _, _, session = _login(base, "alice", _create(base, "alice"))
+    admin_basic = "Basic " + __import__("base64").b64encode(b"any:admin-secret").decode()
+    status, _, text = _request(f"{base}/api/me", headers={"Cookie": f"aws_assist_session={session}",
+                                                          "Authorization": admin_basic})
+    assert (status, json.loads(text)) == (200, {"name": "alice", "admin": False})
+
+
+def test_api_me_admin_session_returns_null_name(server):
+    base = server(_settings(token="admin-secret"), store=MemoryStore())
+    _, _, session = _login(base, "admin-name", "admin-secret")
+    status, _, text = _request(f"{base}/api/me", headers={"Cookie": f"aws_assist_session={session}"})
+    assert (status, json.loads(text)) == (200, {"name": None, "admin": True})
+
+
+def test_api_me_basic_still_works(server):
+    from test_aws_assist_ui_learners import ADMIN, _call, _json
+    base = server(_settings(token="admin-secret"), store=MemoryStore())
+    token = _create(base, "alice")
+    assert _json(_call(f"{base}/api/me", auth=("alice", token))) == (200, {"name": "alice", "admin": False})
+    assert _json(_call(f"{base}/api/me", auth=ADMIN)) == (200, {"name": None, "admin": True})
+
