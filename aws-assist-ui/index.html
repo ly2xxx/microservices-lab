@@ -275,6 +275,27 @@ function checkResultText(outcome, options) {
   return (outcome.correct ? "Right: " : "Not quite: the answer is ") + right + ". " + (outcome.explanation || "");
 }
 
+// The admin gives a learner a new token (POST /api/admin/learners/<name>/token): shown once.
+function tokenMessage(name, token) {
+  return `New token for ${name} (shown once, give it to them now): ${token}`;
+}
+function tokenConfirm(name) {
+  return `Give ${name} a new token? The old one stops working.`;
+}
+function tokenPath(name) {
+  return `/api/admin/learners/${encodeURIComponent(name)}/token`;
+}
+function newTokenButtonLabel(learner) {
+  return "New token";  // on every row: a reset also enables a disabled learner
+}
+function applyTokenReset(learner, token) {
+  return { message: tokenMessage(learner.name, token), learner: { name: learner.name, disabled: false } };
+}
+async function requestNewToken(name, confirmFn = confirm, apiFn = api) {
+  if (!confirmFn(tokenConfirm(name))) return null;
+  return apiFn(tokenPath(name), { method: "POST" });
+}
+
 function explainQuestion(node) {
   return "Explain " + node.label + " (" + node.kind + ") in this cluster and why it matters for SAA-C03.";
 }
@@ -675,6 +696,20 @@ if (typeof document !== "undefined") {
       });
       item.appendChild(disable);
     }
+    const newToken = element("button", newTokenButtonLabel(learner));
+    newToken.type = "button";
+    newToken.addEventListener("click", async () => {
+      try {
+        const body = await requestNewToken(learner.name, confirm, api);
+        if (body === null) return;
+        const applied = applyTokenReset(learner, body.token);
+        document.querySelector("#learner-token").textContent = applied.message;
+        item.replaceWith(learnerRow(applied.learner));  // redrawn enabled
+      } catch (error) {
+        $("learner-token").textContent = error.message;
+      }
+    });
+    item.appendChild(newToken);
     return item;
   }
 

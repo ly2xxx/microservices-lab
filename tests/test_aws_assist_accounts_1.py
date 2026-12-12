@@ -129,3 +129,61 @@ def test_reset_token_route_is_documented_in_readme():
     row = next(line for line in text.splitlines() if "POST /api/admin/learners/<name>/token" in line)
     for part in ("404", "403", "401", "503"):
         assert part in row, part
+
+
+# Phase 3: the page's New token button.
+
+import json  # noqa: E402,F401
+
+from test_aws_assist_ui_app import _node  # noqa: E402
+
+INDEX = ROOT / "aws-assist-ui" / "index.html"
+
+
+def test_token_message_exact_text():
+    assert _node('console.log(JSON.stringify(tokenMessage("alice", "tok")))') == (
+        "New token for alice (shown once, give it to them now): tok")
+
+
+def test_new_token_button_label_is_same_for_enabled_and_disabled():
+    out = _node('console.log(JSON.stringify([newTokenButtonLabel({name: "alice", disabled: false}), '
+                'newTokenButtonLabel({name: "alice", disabled: true})]))')
+    assert out == ["New token", "New token"]
+
+
+def test_new_token_request_cancel_makes_no_api_call():
+    out = _node("""(async () => {
+      const asked = [], calls = [];
+      const result = await requestNewToken("alice", (m) => { asked.push(m); return false; },
+                                           (p, o) => { calls.push([p, o]); return {}; });
+      console.log(JSON.stringify({asked, calls, result}));
+    })();""")
+    assert out == {"asked": ["Give alice a new token? The old one stops working."], "calls": [], "result": None}
+
+
+def test_new_token_request_accept_posts_to_admin_token_route():
+    out = _node("""(async () => {
+      const calls = [];
+      const result = await requestNewToken("alice", () => true, async (p, o) => {
+        calls.push([p, o]); return {name: "alice", token: "newtok", disabled: false}; });
+      console.log(JSON.stringify({calls, result}));
+    })();""")
+    assert out["calls"] == [["/api/admin/learners/alice/token", {"method": "POST"}]]
+    assert out["result"] == {"name": "alice", "token": "newtok", "disabled": False}
+
+
+def test_new_token_success_applies_message_and_disabled_false():
+    out = _node('console.log(JSON.stringify([applyTokenReset({name: "alice", disabled: true}, "newtok"), '
+                'tokenMessage("alice", "newtok")]))')
+    applied, message = out
+    assert applied["message"] == message
+    assert applied["learner"] == {"name": "alice", "disabled": False}
+
+
+def test_index_html_wires_new_token_button_without_innerhtml():
+    text = INDEX.read_text(encoding="utf-8")
+    body = text[text.index("function learnerRow(learner)"):text.index("async function loadLearners")]
+    assert "newTokenButtonLabel(learner)" in body
+    assert "applyTokenReset" in body
+    assert 'document.querySelector("#learner-token").textContent' in body
+    assert "innerHTML" not in text
