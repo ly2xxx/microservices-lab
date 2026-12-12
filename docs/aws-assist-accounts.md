@@ -77,6 +77,12 @@ logout. This epic fixes them in four pieces, in order: token reset, read-only vi
   → 403 `{"error": "missing X-Requested-With"}`; `/api/me` is anonymous only with neither Basic nor a session cookie
   (a stale cookie → 401); `GET /` is served before the login gate. Whole suite: 1169.
 
+- **Piece 4** (PR #385): the page has `<form id="login">` and `<header id="session-bar">` (`#whoami`, `#logout`),
+  pure `loginView(me, status)` and `whoLabel(me)`, `showLogin()`; `api()` sends `X-Requested-With: aws-assist-ui` and
+  shows the form on any 401 (so does the graph request); login reloads the page, logout returns to the form (a failed
+  logout says so). README `## Login and logout`. The browser's Basic prompt never appears; Basic stays for scripts and
+  the MCP server. Whole suite: 1181.
+
 ## Piece 1: Token reset
 
 The admin can give a learner a new token from the page or the MCP server; the old token stops working.
