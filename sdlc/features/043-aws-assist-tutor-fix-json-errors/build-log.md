@@ -14,3 +14,10 @@
 - `CONNECT_TIMEOUT = 10` and both `psycopg.connect` calls in `PostgresStore` (`_apply_schema`, `_tx`) pass `connect_timeout=CONNECT_TIMEOUT`.
 - Verify: `python -m pytest tests/test_aws_assist_ui_errors.py -v`: 7 passed.
 - Deviations: none.
+
+## Phase 3: Secret SHA annotation and restart trigger
+
+- Status: built. Files: `aws-assist-ui/deploy/aws-assist-ui.yaml`, `aws-assist-ui/deploy/up.sh`, `tests/test_aws_assist_ui_errors.py`.
+- The pod template carries `aws-assist-ui/secret-sha256: "__SECRET_SHA256__"`; `up.sh` hashes the two base64 Secret values and replaces it in the existing `sed`, printing it nowhere, so a new database password (or token) changes the template and Kubernetes rolls the pod.
+- Verify: `python -m pytest tests/test_aws_assist_ui_errors.py -v`: 11 passed. Whole suite: 1094 passed.
+- Deviations: the `sed` line is wrapped onto two lines (the `|` stays on the first); the fake `kubectl` in `_run_up_with_stub_db` also accepts `create`, and the run drops `S3_*` from the environment so `restore.sh` is not called.

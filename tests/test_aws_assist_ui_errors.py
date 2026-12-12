@@ -115,3 +115,90 @@ def test_postgres_store_connect_calls_use_ten_second_timeout(monkeypatch):
         pass
     assert len(calls) == 2
     assert all(kwargs["connect_timeout"] == 10 for _, kwargs in calls)
+
+
+# Phase 3: a redeploy restarts the pod when its Secret changes.
+
+import os  # noqa: E402
+import re  # noqa: E402
+import shutil  # noqa: E402
+import subprocess  # noqa: E402
+
+from tests.test_aws_assist_ui_deploy import _stdin_docs, _up  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _secret_sha_from_docs(text: str) -> str:
+    for doc in text.split("\n---\n"):
+        if "kind: Deployment" in doc and "name: aws-assist-ui" in doc:
+            for line in doc.splitlines():
+                if line.strip().startswith("aws-assist-ui/secret-sha256:"):
+                    return line.split(":", 1)[1].strip().strip('"')
+    raise AssertionError("no aws-assist-ui/secret-sha256 annotation in the applied Deployment")
+
+
+def _run_up_with_stub_db(tmp_path: Path, token: str, database_url: str) -> str:
+    deploy = tmp_path / "aws-assist-ui" / "deploy"
+    deploy.mkdir(parents=True)
+    for name in ("up.sh", "aws-assist-ui.yaml"):
+        shutil.copy(ROOT / "aws-assist-ui" / "deploy" / name, deploy / name)
+    (deploy / "db.sh").write_text('#!/usr/bin/env bash\nprintf \'%s\\n\' "$STUB_DATABASE_URL"\n')
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    record = tmp_path / "record"
+    kubectl = bin_dir / "kubectl"
+    kubectl.write_text(f"""#!/usr/bin/env bash
+case "$1" in
+  apply) cat >> "{record}"; printf '\\n---\\n' >> "{record}" ;;
+  get|delete|rollout|create) ;;
+esac
+exit 0
+""")
+    kubectl.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("S3_")}
+    env.update({"PATH": f"{bin_dir}:{os.environ['PATH']}", "AWS_ASSIST_UI_IMAGE": "image:tag",
+                "AWS_ASSIST_UI_TOKEN": token, "DEPLOY_PROFILE": "production", "STUB_DATABASE_URL": database_url})
+    proc = subprocess.run(["bash", "aws-assist-ui/deploy/up.sh"], cwd=tmp_path, env=env, capture_output=True,
+                          text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    return record.read_text()
+
+
+def _applied_sha(tmp_path: Path, token: str) -> str:
+    proc, record = _up(tmp_path, {"AWS_ASSIST_UI_IMAGE": "image:tag", "AWS_ASSIST_UI_TOKEN": token,
+                                  "DEPLOY_PROFILE": "production"})
+    assert proc.returncode == 0, proc.stderr
+    return _secret_sha_from_docs("\n---\n".join(_stdin_docs(record)))
+
+
+def test_up_stamps_secret_sha256_annotation(tmp_path):
+    proc, record = _up(tmp_path, {"AWS_ASSIST_UI_IMAGE": "image:tag", "AWS_ASSIST_UI_TOKEN": "token-one",
+                                  "DEPLOY_PROFILE": "production"})
+    assert proc.returncode == 0, proc.stderr
+    value = _secret_sha_from_docs("\n---\n".join(_stdin_docs(record)))
+    assert re.fullmatch(r"[0-9a-f]{64}", value)
+    assert "__SECRET_SHA256__" not in value and "token-one" not in value
+    assert value not in proc.stdout and value not in proc.stderr
+
+
+def test_up_stamps_secret_sha256_with_empty_inputs(tmp_path):
+    value = _applied_sha(tmp_path, "")
+    assert re.fullmatch(r"[0-9a-f]{64}", value)
+    assert "__SECRET_SHA256__" not in value
+
+
+def test_up_secret_sha256_is_stable_and_token_sensitive(tmp_path):
+    hashes = []
+    for n, token in enumerate(("one", "two", "one")):
+        run = tmp_path / str(n)
+        run.mkdir()
+        hashes.append(_applied_sha(run, token))
+    assert hashes[0] == hashes[2]
+    assert hashes[0] != hashes[1]
+
+
+def test_up_secret_sha256_is_database_url_sensitive(tmp_path):
+    one = _secret_sha_from_docs(_run_up_with_stub_db(tmp_path / "a", "same-token", "postgresql://one"))
+    two = _secret_sha_from_docs(_run_up_with_stub_db(tmp_path / "b", "same-token", "postgresql://two"))
+    assert one != two
