@@ -170,6 +170,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def _dispatch(self, method: str) -> None:
             """Every request gets a JSON answer: an escaped exception would close the socket with no response (the
             browser's "Failed to fetch"). The traceback goes to the pod log; the reply names only the class."""
+            self._started = False  # per request, should a connection ever carry several
             try:
                 self._handle(method)
             except psycopg.Error as exc:

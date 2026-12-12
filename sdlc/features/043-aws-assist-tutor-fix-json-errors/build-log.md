@@ -28,3 +28,10 @@
 - A `## Troubleshooting` section (before `## Next`): the 503/500 class-name errors, `kubectl logs -n aws-assist deploy/aws-assist-ui`, the 10 s connect timeout, and that a redeploy restarts the pod when the Secret changes.
 - Verify: `python -m pytest tests/test_aws_assist_ui_errors.py -v`: 12 passed. Local `sdlc_stage.py verify --phase 4 --full`: PASSED (whole suite and phases 1-4).
 - Deviations: none.
+
+## Review follow-up (phase 1 targets)
+
+- `_dispatch` resets `_started` at the start of every request (harmless under HTTP/1.0, one request per handler, but safe if a connection ever carries several).
+- New tests: `test_send_marks_the_response_started_before_sending` (a fake whose `send_response` records `_started` sees `True`), `test_dispatch_resets_started_for_each_request`. `test_dispatch_after_response_started_logs_only` now starts the response inside `_handle`, since `_dispatch` resets the flag; same assertions. The README test compares with whitespace collapsed, so a reflow can't break it.
+- Not changed: the empty-database-URL hash case is already exercised (the deploy tests' fake has no `litellm-db` unless `LITELLM_DB_EXISTS=1`, so `database_url` is empty in `test_up_stamps_secret_sha256_with_empty_inputs`).
+- `python -m pytest tests/test_aws_assist_ui_errors.py -q`: 14 passed. Whole suite: 1097 passed.
