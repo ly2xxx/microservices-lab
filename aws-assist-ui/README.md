@@ -76,6 +76,21 @@ Any other method or path combination gets `405` (an unknown `GET` path, `404`). 
 | `POST /api/admin/learners/<name>/disable` | admin: `200 {"name", "disabled": true}`; `404` unknown learner; the learner's login then fails |
 | `POST /api/admin/learners/<name>/token` | admin: `200 {"name", "token", "disabled": false}`: a new token, shown once; the old one stops working and a disabled learner is enabled again; `404` unknown learner, `403` a learner, `401` no login, `503` no history store |
 
+
+## Login and logout
+
+Open `/` in a browser and sign in with the same name and password Basic auth uses: the admin name and
+`ASSIST_UI_TOKEN`, or a learner's name and that learner's token. The form posts to `POST /api/login` and the
+server sets the `aws_assist_session` cookie (12 hours). The page then reloads.
+
+Click **Log out** to send `POST /api/logout`, end the browser session and return to the login form. A browser that
+still remembers Basic credentials from before keeps sending them until it is closed.
+
+Basic auth still works for scripts: send `Authorization: Basic ...` with the same name and password (the
+`aws-assist-mcp` server does). The page's login form is only a convenience for people.
+
+**Plain HTTP:** without TLS the session cookie is as exposed as Basic credentials. TLS needs a domain and an ACM
+certificate, which is out of scope for this piece.
 ## AWS calls (the IAM actions it needs)
 
 All read-only and free: EC2 `DescribeAddresses`, `DescribeNetworkInterfaces`, `DescribeInstances`,
