@@ -10,7 +10,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class Learner(BaseModel):
@@ -80,3 +80,10 @@ class TutorAnswer(BaseModel):
     check: CheckQuestion | None = None
     citations: list[Citation] = Field(min_length=1)
     confidence: Literal["high", "medium", "low"]
+
+
+class LoginRequest(BaseModel):
+    """POST /api/login's body: the same name and password a Basic-auth login uses."""
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
