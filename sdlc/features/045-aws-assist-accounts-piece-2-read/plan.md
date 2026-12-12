@@ -1,6 +1,6 @@
-<!-- sdlc stage=plan model=deepseek-v4.1-flash:cloud from=intent.md,spec.md,docs/aws-assist-accounts.md#rules-for-every-piece,docs/aws-assist-accounts.md#facts-the-plan-must-not-guess,docs/aws-assist-accounts.md#done,docs/aws-assist-accounts.md#piece-2@4baa17e -->
+<!-- sdlc stage=plan model=deepseek-v4.1-flash:cloud from=intent.md,spec.md,docs/aws-assist-accounts.md#rules-for-every-piece,docs/aws-assist-accounts.md#facts-the-plan-must-not-guess,docs/aws-assist-accounts.md#done,docs/aws-assist-accounts.md#piece-2@ab912d7 -->
 ## Approach
-Add one `Handler._reader()` helper in `app.py` that resolves the current learner — the logged-in learner for learner auth, or the admin's `?learner=` name (400/404 on missing/unknown) — and switch `_progress()` plus the two existing conversation GET handlers to it, leaving routes, store methods and response shapes untouched. Then add the admin Tutor-tab view-as selector and read-only state to `index.html` with pure `viewAsQuery`, `viewAsOptions` and `viewAsBannerText` helpers, a `currentViewAs` module value, an `applyViewAs` DOM toggle, and query-appending progress/conversation loaders.
+Add one backend `_reader()` helper so the admin's `?learner=` selects a learner while a learner's query is ignored, then wire the existing conversation/progress GETs through it; on the page, add the admin-only `#view-as` controls, pure view-as functions, and a small DOM apply function that toggles the existing read-only controls and appends `viewAsQuery(...)` to the existing API paths.
 
 ## Coverage
 
@@ -9,117 +9,194 @@ Add one `Handler._reader()` helper in `app.py` that resolves the current learner
 | Admin requests to `GET /api/conversations?learner=<name>` and `GET /api/conversations/<uuid>?learner=<name>` return 200 with that learner's rows in the existing conversation/message shapes; missing `learner` returns 400 `{"error": "learner is required"}` and an unknown learner returns 404 `{"error": "learner not found"}`. | 1, 2, 3, 4, 8 | Phase 1 |
 | A learner's `?learner=<other name>` is ignored: `GET /api/conversations` and the conversation detail still return only that learner's own rows. | 5, 6 | Phase 1 |
 | An admin POST to the learner-only tutor/conversation routes still returns 403, so view-as cannot write history or spend a learner's daily limit. | 7 | Phase 1 |
-| The admin's Tutor tab has a `#view-as` select with "— pick a learner —" plus every learner, refreshed when learners change; picking one shows `#progress`, `#conversations`, `#tutor-main` and banner `#view-as-banner` "Viewing as <name> (read-only)", and hides `#new-conversation`, `#mode`'s label, `#ask` and the check-answer buttons; the empty choice hides them again. | 9, 10, 11, 12, 13, 14, 15, 16, 21 | Phase 2 |
-| `viewAsQuery(me, name)` returns `""` for a learner or no name, otherwise `"?learner=" + encodeURIComponent(name)`, and the page's progress and conversations API paths append it. | 17, 18, 19, 20 | Phase 2 |
-| The existing tests still pass. | 22 | Phase 1, Phase 2 |
+| The admin's Tutor tab has a `#view-as` select with "— pick a learner —" plus every learner, refreshed when learners change; picking one shows `#progress`, `#conversations`, `#tutor-main` and banner `#view-as-banner` "Viewing as <name> (read-only)", and hides `#new-conversation`, `#mode`'s label, `#ask` and the check-answer buttons; the empty choice hides them again. | 9, 10, 11, 12, 13, 14, 15, 16, 21 | Phase 2, Phase 3 |
+| `viewAsQuery(me, name)` returns `""` for a learner or no name, otherwise `"?learner=" + encodeURIComponent(name)`, and the page's progress and conversations API paths append it. | 17, 18, 19, 20 | Phase 2, Phase 3 |
+| The existing tests still pass. | 22 | Phase 1, Phase 2, Phase 3 |
 
-## Phase 1: Conversation GETs read a selected learner
+## Phase 1: Backend read-as learner selection
+
 <!-- phase: 1 -->
-<!-- targets: aws-assist-ui/app.py, tests/test_aws_assist_accounts_2.py -->
-<!-- frozen: aws-assist-ui/store.py, aws-assist-ui/models.py, aws-assist-mcp/server.py, tests/test_aws_assist_ui_learners.py, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_history.py, tests/test_aws_assist_ui_tutor.py, tests/test_aws_assist_ui_tutor_routes.py, tests/test_aws_assist_ui_store.py, tests/test_aws_assist_ui_store_messages.py, tests/test_aws_assist_accounts_1.py, tests/test_aws_assist_mcp.py -->
+<!-- targets: aws-assist-ui/app.py, tests/test_aws_assist_accounts_2.py, tests/test_aws_assist_ui_tutor_routes.py -->
+<!-- frozen: tests/test_aws_assist_ui_learners.py, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_store.py -->
 
-**Goal:** An admin's `GET /api/conversations` and `GET /api/conversations/<uuid>` accept `?learner=<name>` and return that learner's rows, while learner logins ignore the parameter and admin POSTs still 403.
+**Goal:** The two conversation GETs and `/api/progress` use one `_reader()` helper: learners always read their own rows, admins read the learner named by `?learner=`, and no POST route becomes admin-usable.
 
 **Changes:**
-- `aws-assist-ui/app.py`: add `Handler._reader(self) -> Learner | None` with exactly this behaviour (reuse the store reference and the 401 call the file already uses in `_learner_only()`; reuse the `urllib.parse` imports already at the top of the file for `_progress()`):
-  - `if self._history_unavailable(): return None` (this must run first, so a missing store is 503 before any login or `learner` checks).
-  - `auth = self._auth()`; if `not auth.valid`, send the same 401 that `_learner_only()` sends today (`WWW-Authenticate: Basic realm="aws-assist-ui"`, e.g. `self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})`) and `return None`.
-  - If `not auth.admin`, `return auth.learner` (a learner login ignores the `learner` query parameter).
-  - Otherwise parse `name = (parse_qs(urlparse(self.path).query).get("learner") or [""])[0]` (an empty `?learner=` yields `""`, same as missing); if `not name`, `self._send(400, {"error": "learner is required"})` and `return None`.
-  - `learner = <store>.learner_by_name(name)`; if `None`, `self._send(404, {"error": "learner not found"})` and `return None`; else `return learner`.
-- `aws-assist-ui/app.py`: in the existing `Handler._progress(self)`, delete the store/login/`learner`-parameter prologue and use `learner = self._reader(); if learner is None: return`; keep the existing success `_send` and response shape unchanged.
-- `aws-assist-ui/app.py`: in the existing handler for `GET /api/conversations` (the one reached from `_handle(method)` that today resolves a learner before `self.store.list_conversations(learner.id)`), replace that resolution with `learner = self._reader(); if learner is None: return`; keep the existing list construction and `_send` call.
-- `aws-assist-ui/app.py`: in the existing handler for `GET /api/conversations/<uuid>`, do the same replacement before the existing `get_conversation(learner.id, id)` / `list_messages(learner.id, id)` calls and the existing `{"conversation", "messages"}` `_send`; keep the existing not-found error.
-- No route names, `Store`/`MemoryStore`/`PostgresStore`, settings, dependencies or README route rows change.
+- `aws-assist-ui/app.py`: add `Handler._reader(self) -> Learner | None`. It calls `self._auth()`: if `auth.learner is not None`, return that learner. Otherwise read the query parameter `learner` with the same query parser already used by `_progress()` (`urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("learner", [""])[0]` if inlining is needed). If the value is `""`, call `self._send(400, {"error": "learner is required"})` and return `None`. Look the name up with the same store expression already used by `_progress()` (do not add a new store attribute). If the lookup returns `None`, call `self._send(404, {"error": "learner not found"})` and return `None`. Otherwise return the `Learner`.
+- `aws-assist-ui/app.py`: change `Handler._progress(self)` to start with `learner = self._reader(); if learner is None: return`, then keep its existing computation and response exactly as `{"domains": [...]}` using `learner.id`.
+- `aws-assist-ui/app.py`: in `_handle`, for `GET /api/conversations` and `GET /api/conversations/<uuid>`, keep the existing `_history_unavailable()` check first, then call `learner = self._reader(); if learner is None: return`. Use `store.list_conversations(learner.id)` for the list route and the existing `store.get_conversation(learner.id, UUID(uuid))` plus `store.list_messages(learner.id, conversation.id)` for the detail route. Keep their existing JSON shapes and existing 404 shape for a conversation that is not the reader's.
+- `aws-assist-ui/app.py`: remove `_learner_only()` from these two GET paths only. Do not change any `_learner_only()` POST route, any `Store`/`MemoryStore`/`PostgresStore` method, or any route name.
+- `tests/test_aws_assist_ui_tutor_routes.py`: update only `test_other_learners_conversation_returns_404_and_admin_403`. Its admin `GET /api/conversations` and admin `GET /api/conversations/<uuid>` assertions become 400 `{"error": "learner is required"}`; its two admin POST assertions stay 403.
+- `tests/test_aws_assist_accounts_2.py`: new file importing `test_aws_assist_ui_learners as learners` and using the existing `MemoryStore`, `learners._call`, `learners._json`, `learners.ADMIN`, `learners._settings`, and `learners._create` helpers. Define a local `ui_server` fixture that starts the real handler with `MemoryStore`, yields `(base_url, store)`, and stops the HTTP server in fixture teardown.
 
 **Definition of done:**
-- [ ] `tests/test_aws_assist_accounts_2.py` (new file; imports `test_aws_assist_ui_app`, and `from test_aws_assist_ui_learners import ADMIN, _call, _create, _json, _settings, server`, plus `from store import MemoryStore` after putting `aws-assist-ui/` on `sys.path`), test `test_admin_conversations_with_learner_returns_only_that_learners_rows`: `store = MemoryStore(); base = server(_settings(), store=store)`; `_create(base, "alice")`, `_create(base, "bob")`; seed `store.create_conversation(alice.id, "learn", "Alice chat")` and the same for bob; `GET /api/conversations?learner=alice` as `ADMIN`; assert 200, titles `["Alice chat"]`, each row's keys exactly `{"id","learner_id","mode","title","node_id","created_at"}`, and `learner_id == alice.id`. Proves spec 1.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_admin_conversation_detail_with_learner_returns_conversation_and_messages`: same fixture with one alice conversation and no messages; `GET /api/conversations/<conv.id>?learner=alice` as `ADMIN`; assert 200, `set(body) == {"conversation","messages"}`, `body["conversation"]["title"] == "Alice chat"`, `body["messages"] == []`. Proves spec 2.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_conversation_gets_without_or_empty_learner_return_400`: as `ADMIN`, request `/api/conversations`, `/api/conversations?learner=`, and `/api/conversations/<uuid4()>` with no query; each is 400 `{"error": "learner is required"}`. Proves spec 3 and the empty-value assumption.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_conversation_gets_with_unknown_learner_return_404`: as `ADMIN`, `/api/conversations?learner=nobody` and `/api/conversations/<uuid4()>?learner=nobody`; each is 404 `{"error": "learner not found"}`. Proves spec 4.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_learner_learner_query_is_ignored_for_conversation_list`: `_create` alice (returns token) and bob, seed one conversation each; `GET /api/conversations?learner=bob` with `auth=("alice", alice_token)`; assert 200 and titles `["Alice chat"]`. Proves spec 5.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_learner_learner_query_is_ignored_for_conversation_detail`: `GET /api/conversations/<alice_conv.id>?learner=bob` as alice is 200 with `body["conversation"]["title"] == "Alice chat"`; `GET /api/conversations/<bob_conv.id>` with and without `?learner=bob` as alice produce equal `(status, body)` tuples. Proves spec 6.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_admin_post_to_learner_only_routes_returns_403_and_writes_nothing`: parametrised over a module constant `LEARNER_POSTS` filled with every POST path in `Handler._handle(method)` whose handler begins with `learner = self._learner_only()`, at minimum `("/api/conversations", {"mode": "learn", "title": "Admin write"})`; send each as `ADMIN` with `body=<body>`; assert 403 `{"error": "admin cannot use learner routes"}`, `store.list_conversations(alice.id) == []`, and `store.questions_today(alice.id) == 0`. Proves spec 7.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_conversation_gets_without_store_return_503`: `base = server(_settings(), store=None)`; as `ADMIN`, request `/api/conversations`, `/api/conversations?learner=alice`, `/api/conversations/<uuid4()>` and `/api/conversations/<uuid4()>?learner=alice`; each is 503 `{"error": "history store unavailable"}`. Proves spec 8.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_progress_still_uses_the_selected_learner_and_errors`: as `ADMIN`, `/api/progress?learner=alice` is 200 with a list, `/api/progress` is 400 `{"error": "learner is required"}`, `/api/progress?learner=nobody` is 404 `{"error": "learner not found"}`, and as alice `?learner=bob` returns the same `(status, body)` as without it. Proves the `_progress()` refactor preserves the existing behaviour.
-- [ ] No existing test is modified. Each test uses a fresh `MemoryStore` and the existing `server` fixture, which stops its handler after the test.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_admin_conversation_list_uses_selected_learner`: create alice and bob with `store.create_learner`, create one conversation for each with `store.create_conversation`, then `GET /api/conversations?learner=alice` with `auth=learners.ADMIN`; assert 200 and the returned list contains only alice's conversation id/title.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_admin_conversation_detail_uses_selected_learner`: seed alice's conversation and one message with `store.add_message(alice.id, conv.id, "alice question", {"summary": "answer"}, 1, "test-model", 1, 2, 3)`, then `GET /api/conversations/<conv.id>?learner=alice` with admin auth; assert 200, `body["conversation"]["id"] == str(conv.id)`, and `body["messages"][0]["question"] == "alice question"`.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_admin_conversation_gets_require_non_empty_learner`: parametrize over the list path and detail path and over missing `learner` and `?learner=`; call with admin auth; assert 400 and `{"error": "learner is required"}` each time.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_admin_conversation_gets_unknown_learner_404`: parametrize over the list path and detail path with `?learner=nobody`; call with admin auth; assert 404 and `{"error": "learner not found"}`.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_learner_query_is_ignored_for_list_and_detail`: create alice and bob, log in as alice using her token, `GET /api/conversations?learner=bob` returns only alice's conversation; `GET /api/conversations/<alice-conv>?learner=bob` returns alice's conversation; `GET /api/conversations/<bob-conv>?learner=bob` returns 404 with the same body already asserted by the existing pinned test.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_admin_post_learner_routes_still_403`: POST to the same two learner-only paths already exercised by `test_other_learners_conversation_returns_404_and_admin_403` with admin auth; assert 403 `{"error": "admin cannot use learner routes"}` and assert `store.list_conversations(alice.id)` and `store.questions_today(alice.id)` are unchanged before/after.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_conversation_gets_without_store_503`: start with `store=None`; call both GET paths with `auth=learners.ADMIN` and with `("alice", "x")`; assert 503 `{"error": "history store unavailable"}`.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_admin_progress_uses_reader_and_keeps_domains_shape`: admin `GET /api/progress?learner=alice`; assert 200 and `isinstance(body["domains"], list)`.
+- [ ] `tests/test_aws_assist_ui_tutor_routes.py::test_other_learners_conversation_returns_404_and_admin_403` is updated exactly as described above and still passes.
+- [ ] The local `ui_server` fixture stops its HTTP server on teardown; no background fixture threads remain.
 
 **Verify:**
 ```bash
-python -m pytest tests/test_aws_assist_accounts_2.py -v
+python -m pytest tests/test_aws_assist_accounts_2.py tests/test_aws_assist_ui_tutor_routes.py -v -k "not view_as"
 ```
 
 **Attempt budget:** 3 failed attempts, then stop and revise this plan instead of retrying.
 
-## Phase 2: Tutor tab view-as selector and read-only state
+## Phase 2: Page pure view-as functions and controls
+
 <!-- phase: 2 -->
 <!-- targets: aws-assist-ui/index.html, tests/test_aws_assist_accounts_2.py -->
-<!-- frozen: aws-assist-ui/app.py, aws-assist-ui/store.py, aws-assist-ui/models.py, aws-assist-mcp/server.py, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_learners.py, tests/test_aws_assist_ui_history.py, tests/test_aws_assist_ui_tutor.py, tests/test_aws_assist_ui_tutor_routes.py, tests/test_aws_assist_accounts_1.py, tests/test_aws_assist_mcp.py -->
+<!-- frozen: tests/test_aws_assist_ui_learners.py, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_tutor_routes.py -->
 
-**Goal:** The admin's Tutor tab lists every learner in `#view-as`, shows a read-only banner and learner data when one is picked, hides write/answer controls, and appends the learner query to progress/conversation requests; learners never see it.
+**Goal:** The page has the admin-only `#view-as` controls and exact pure functions for query building, option building, visibility state, and banner text, with node tests.
 
 **Changes:**
-- `aws-assist-ui/index.html`, top of the page's `<script>` (the pure-function section above the `if (typeof document ...)` block), add:
-  - `viewAsQuery(me, name)`: `if (!me || !me.admin || !name) return ""; return "?learner=" + encodeURIComponent(name);`
-  - `viewAsOptions(learners)`: returns `[{label: "— pick a learner —", value: ""}]` followed by `{label: entry.name, value: entry.name}` for every entry in `learners` (do not filter on `disabled`).
-  - `viewAsBannerText(name)`: `return name ? "Viewing as " + name + " (read-only)" : "";`
-- `aws-assist-ui/index.html`, inside the existing `#learners` admin block (next to `#learner-list`), add `<label for="view-as">View as</label>`, `<select id="view-as"><option value="">— pick a learner —</option></select>` and `<div id="view-as-banner" hidden></div>`. Because `loadMe()` already hides `#learners` for non-admins, a learner never sees them; also set `document.getElementById('view-as').hidden = !currentMe.admin` inside `loadMe()`.
-- `aws-assist-ui/index.html`, inside the DOM block, add `let currentViewAs = "";` and exactly this function (single quotes on ids so the phase tests can assert the lines):
-```js
-function applyViewAs(name) {
-  currentViewAs = name || "";
-  const on = !!currentViewAs;
-  document.getElementById('view-as-banner').textContent = viewAsBannerText(currentViewAs);
-  document.getElementById('view-as-banner').hidden = !on;
-  document.getElementById('progress').hidden = !on;
-  document.getElementById('conversations').hidden = !on;
-  document.getElementById('tutor-main').hidden = !on;
-  document.getElementById('new-conversation').hidden = on;
-  document.getElementById('ask').hidden = on;
-  const mode = document.getElementById('mode');
-  const modeLabel = document.querySelector('label[for="mode"]') || (mode ? mode.closest('label') : null);
-  if (modeLabel) modeLabel.hidden = on;
-  document.querySelectorAll('[data-view-as-hide]').forEach(function (button) {
-    button.hidden = on;
-  });
-}
-```
-- `aws-assist-ui/index.html`: in the existing function that renders the admin learner list from `GET /api/admin/learners`, after rendering the `learnerRow()` rows, rebuild `#view-as` without `innerHTML`: `select.replaceChildren()`, then for each result of `viewAsOptions(learners)` create an `<option>` with `document.createElement('option')`, set `.value = choice.value` and `.textContent = choice.label`, and append it; then call `applyViewAs(currentViewAs)`.
-- `aws-assist-ui/index.html`: wire the selector once with `document.getElementById('view-as').addEventListener('change', function (event) { applyViewAs(event.target.value); if (currentViewAs) { loadProgress(); loadConversations(); } });` — use the page's existing progress and conversation loader names if they differ from `loadProgress`/`loadConversations`.
-- `aws-assist-ui/index.html`: in the existing loaders, append the query to the fetch paths: `api('/api/progress' + viewAsQuery(currentMe, currentViewAs), ...)`, `api('/api/conversations' + viewAsQuery(currentMe, currentViewAs), ...)`, and in the conversation-detail loader `api('/api/conversations/' + id + viewAsQuery(currentMe, currentViewAs), ...)`. Do not add a second fetch helper.
-- `aws-assist-ui/index.html`: where the page creates the check-answer buttons for a saved answer (`answer.check`), call `button.setAttribute('data-view-as-hide', '')` and `button.hidden = !!currentViewAs` on every such button, so `applyViewAs` can hide and restore them and newly rendered answers inherit the current state.
+- `aws-assist-ui/index.html`: in the existing admin-only block that contains `#learners`, add:
+  ```html
+  <label for="view-as">View as</label>
+  <select id="view-as"><option value="">— pick a learner —</option></select>
+  <div id="view-as-banner" hidden></div>
+  ```
+  Keep the default option text exactly `— pick a learner —`. Do not add a new id for the check-answer buttons.
+- `aws-assist-ui/index.html`: at the top of the page's `<script>`, before the `if (typeof document ...)` DOM block, add these exact pure functions:
+  ```js
+  function viewAsQuery(me, name) {
+    if (!me || me.admin !== true || !name) return "";
+    return "?learner=" + encodeURIComponent(name);
+  }
+
+  function viewAsOptions(learners) {
+    const options = [{ value: "", label: "— pick a learner —" }];
+    for (const learner of learners || []) {
+      options.push({ value: learner.name, label: learner.name });
+    }
+    return options;
+  }
+
+  function viewAsVisibility(name) {
+    const selected = Boolean(name);
+    return {
+      progress: selected,
+      conversations: selected,
+      tutorMain: selected,
+      banner: selected,
+      newConversation: !selected,
+      modeLabel: !selected,
+      ask: !selected,
+      checkButtons: !selected,
+    };
+  }
+
+  function viewAsBannerText(name) {
+    return name ? `Viewing as ${name} (read-only)` : "";
+  }
+  ```
+- `tests/test_aws_assist_accounts_2.py`: extend the file with node-driven tests using `test_aws_assist_ui_app._node`. Each test calls `_node('console.log(JSON.stringify(...));')`, parses stdout with `json.loads`, and asserts exact values.
 
 **Definition of done:**
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_view_as_query_admin_appends_encoded_learner`: `out = test_aws_assist_ui_app._node("process.stdout.write(JSON.stringify(viewAsQuery({name: 'any', admin: true}, 'a b/c')));")`; `json.loads(out) == "?learner=a%20b%2Fc"`. Proves spec 17.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_view_as_query_empty_for_learner_or_blank_name`: node-evaluate `[viewAsQuery({name: 'alice', admin: false}, 'bob'), viewAsQuery({name: 'any', admin: true}, ''), viewAsQuery({name: 'any', admin: true}, null)]`; equals `["", "", ""]`. Proves spec 18 and the no-name half of spec 20.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_view_as_options_placeholder_plus_every_learner_including_disabled`: node-evaluate `viewAsOptions([{name: 'alice', disabled: false}, {name: 'bob', disabled: true}])`; equals `[{"label": "— pick a learner —", "value": ""}, {"label": "alice", "value": "alice"}, {"label": "bob", "value": "bob"}]`. Proves spec 9.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_view_as_options_empty_list_is_placeholder_only`: node-evaluate `viewAsOptions([])`; equals `[{"label": "— pick a learner —", "value": ""}]`. Proves spec 10.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_view_as_banner_text_is_exact`: node-evaluate `[viewAsBannerText('alice'), viewAsBannerText('')]`; equals `["Viewing as alice (read-only)", ""]`. Proves spec 12.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_index_html_has_view_as_select_banner_and_placeholder`: read `aws-assist-ui/index.html`; assert `id="view-as"`, `id="view-as-banner"` and `— pick a learner —` are present, and that the select and banner sit inside the `#learners` markup (assert the substring between `id="learners"` and the next `id="progress"` contains both ids). Proves the visible-placement half of spec 21.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_index_html_apply_view_as_toggles_every_required_id`: assert the page contains `function applyViewAs(name)`, `viewAsBannerText(`, `document.getElementById('view-as-banner').hidden = !on`, `document.getElementById('progress').hidden = !on`, `document.getElementById('conversations').hidden = !on`, `document.getElementById('tutor-main').hidden = !on`, `document.getElementById('new-conversation').hidden = on`, `document.getElementById('ask').hidden = on`, `document.querySelector('label[for="mode"]')`, and `document.querySelectorAll('[data-view-as-hide]')`. Together with `viewAsBannerText`, proves specs 11, 13, 14, 15 and the hidden-at-start half of 16.
-- [ ] `tests/test_aws_assist_accounts_2.py`, test `test_index_html_view_as_wiring_hides_select_from_learners_and_appends_query`: assert the page contains `document.getElementById('view-as').hidden = !currentMe.admin`, `"view-as').addEventListener('change'"`, `viewAsOptions(`, `createElement('option')`, `data-view-as-hide`, and at least three occurrences of `viewAsQuery(currentMe, currentViewAs)` (the progress loader, the conversations loader and the conversation-detail loader). Proves specs 19, 20 and the learner-invisibility half of 21.
-- [ ] Re-run the Phase 1 tests in the same file: the admin/learner conversation GET cases, the 400/404/503 cases and the admin-POST 403 case still pass.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_query_admin_encodes_and_learner_or_empty_returns_empty`: `_node` asserts `viewAsQuery({name:"any", admin:true}, "a b&c") == "?learner=a%20b%26c"`, `viewAsQuery({name:"any", admin:true}, "") == ""`, and `viewAsQuery({name:"alice", admin:false}, "bob") == ""`.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_options_empty_and_all_learners_including_disabled`: `_node` asserts `viewAsOptions([])` is exactly `[{"value":"","label":"— pick a learner —"}]` and `viewAsOptions([{name:"alice",disabled:false},{name:"bob",disabled:true}])` is exactly `[{"value":"","label":"— pick a learner —"},{"value":"alice","label":"alice"},{"value":"bob","label":"bob"}]`.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_visibility_selected_and_empty`: `_node` asserts selected name gives `progress/conversations/tutorMain/banner` true and `newConversation/modeLabel/ask/checkButtons` false; empty name gives the inverse.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_banner_text_selected_and_empty`: `_node` asserts `viewAsBannerText("alice") == "Viewing as alice (read-only)"` and `viewAsBannerText("") == ""`.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_controls_present_in_admin_block`: read `aws-assist-ui/index.html` and assert it contains `id="view-as"`, `— pick a learner —`, `id="view-as-banner"`, and that `id="view-as"` appears after `id="learners"` in the source.
 
 **Verify:**
 ```bash
-python -m pytest tests/test_aws_assist_accounts_2.py -v
+python -m pytest tests/test_aws_assist_accounts_2.py -v -k "test_view_as_query or test_view_as_options or test_view_as_visibility or test_view_as_banner or test_view_as_controls"
+```
+
+**Attempt budget:** 3 failed attempts, then stop and revise this plan instead of retrying.
+
+## Phase 3: Page DOM wiring and API query appending
+
+<!-- phase: 3 -->
+<!-- targets: aws-assist-ui/index.html, tests/test_aws_assist_accounts_2.py -->
+<!-- frozen: tests/test_aws_assist_ui_learners.py, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_tutor_routes.py -->
+
+**Goal:** Selecting a learner shows the read-only banner/data and hides write controls; the empty choice restores them; progress and conversation API paths append `viewAsQuery(currentMe, selectedName)` for admins only.
+
+**Changes:**
+- `aws-assist-ui/index.html`: add `data-check-answer` to every existing check-answer button element in the static HTML; if any check-answer button is created dynamically, set `button.dataset.checkAnswer = ""` when it is created. Do not add a new id.
+- `aws-assist-ui/index.html`: at the top of the page's `<script>`, below the Phase 2 pure functions, add:
+  ```js
+  function applyViewAs(doc, name) {
+    const state = viewAsVisibility(name);
+    doc.getElementById("progress").hidden = !state.progress;
+    doc.getElementById("conversations").hidden = !state.conversations;
+    doc.getElementById("tutor-main").hidden = !state.tutorMain;
+    const banner = doc.getElementById("view-as-banner");
+    banner.hidden = !state.banner;
+    banner.textContent = viewAsBannerText(name);
+    doc.getElementById("new-conversation").hidden = !state.newConversation;
+    const modeLabel = doc.querySelector('label[for="mode"]');
+    if (modeLabel) modeLabel.hidden = !state.modeLabel;
+    doc.getElementById("ask").hidden = !state.ask;
+    for (const button of doc.querySelectorAll("[data-check-answer]")) {
+      button.hidden = !state.checkButtons;
+    }
+  }
+
+  function populateViewAs(doc, learners) {
+    const select = doc.getElementById("view-as");
+    const previous = select.value;
+    const options = viewAsOptions(learners);
+    select.replaceChildren();
+    for (const option of options) {
+      const element = doc.createElement("option");
+      element.value = option.value;
+      element.textContent = option.label;
+      select.appendChild(element);
+    }
+    select.value = options.some((option) => option.value === previous) ? previous : "";
+    applyViewAs(doc, select.value);
+  }
+
+  function selectedLearnerName(doc) {
+    const select = doc.getElementById("view-as");
+    return select ? (select.value || "") : "";
+  }
+
+  function learnerQuery(me, doc) {
+    return viewAsQuery(me, selectedLearnerName(doc));
+  }
+  ```
+- `aws-assist-ui/index.html`: inside the page's DOM block, wire `#view-as` with `addEventListener("change", ...)`. On change, call `applyViewAs(document, event.target.value)`. If the value is non-empty, call the existing progress reload and conversations reload functions; if they are not already named functions, extract them as `loadProgress()` and `loadConversations()` with no arguments and call those. Do not call them for the empty admin choice.
+- `aws-assist-ui/index.html`: change the existing progress fetch path to `api("/api/progress" + learnerQuery(currentMe, document))`; change the conversation list path to `api("/api/conversations" + learnerQuery(currentMe, document))`; change the conversation detail path to `api("/api/conversations/" + conversationId + learnerQuery(currentMe, document))`.
+- `aws-assist-ui/index.html`: in `loadMe()`, after the admin learner list is fetched, call `populateViewAs(document, learners)` so `#view-as` is refreshed with every learner including disabled learners. For a non-admin, hide `#view-as` and `#view-as-banner` if present, and do not call `populateViewAs`; leave the learner's existing progress/conversations/tutor-main visibility unchanged.
+- `tests/test_aws_assist_accounts_2.py`: add node tests using `_node` with a fake document object (plain JS object with `getElementById`, `querySelector`, `querySelectorAll`, `createElement`, and `appendChild`) and source checks of `aws-assist-ui/index.html`.
+
+**Definition of done:**
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_page_apply_view_as_toggles_visibility`: `_node` builds fake elements for `progress`, `conversations`, `tutor-main`, `view-as-banner`, `new-conversation`, `ask`, a `label[for="mode"]`, and two `[data-check-answer]` buttons; calls `applyViewAs(doc, "alice")`; asserts `progress/conversations/tutor-main/banner` are visible, banner text is `Viewing as alice (read-only)`, and `new-conversation/modeLabel/ask/checkButtons` are hidden. Then calls `applyViewAs(doc, "")` and asserts the inverse.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_page_populate_options_and_keeps_selection`: `_node` with a fake select and `createElement`/`appendChild` asserts `populateViewAs(doc, [{name:"alice",disabled:false},{name:"bob",disabled:true}])` creates options `["— pick a learner —","alice","bob"]`, leaves value `""`, and hides progress; then sets `select.value="bob"`, calls again with the same learners, and asserts value stays `"bob"` and progress is visible.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_page_learner_query_uses_current_me_and_select`: `_node` with a fake select value `"a b"` asserts `learnerQuery({name:"any", admin:true}, doc) == "?learner=a%20b"`, `learnerQuery({name:"alice", admin:false}, doc) == ""`, and `learnerQuery({name:"any", admin:true}, emptyDoc) == ""`.
+- [ ] `tests/test_aws_assist_accounts_2.py`, `test_view_as_page_wires_api_paths_and_change_listener`: read `aws-assist-ui/index.html` and assert it contains `"/api/progress" + learnerQuery(currentMe, document)`, `"/api/conversations" + learnerQuery(currentMe, document)`, `"/api/conversations/"` with `learnerQuery(currentMe, document)`, `addEventListener("change"`, `populateViewAs(document`, `querySelectorAll("[data-check-answer]")`, `label[for="mode"]`, and at least one `data-check-answer`.
+- [ ] The page keeps `#view-as` and `#view-as-banner` inside the admin-only block/role branch so a learner never sees them; the source test also asserts the non-admin guard exists.
+
+**Verify:**
+```bash
+python -m pytest tests/test_aws_assist_accounts_2.py -v -k "test_view_as_page"
 ```
 
 **Attempt budget:** 3 failed attempts, then stop and revise this plan instead of retrying.
 
 ## Risks
-- `_reader()` changes what an admin gets from the two conversation GETs (previously `_learner_only()` 403, now 200/400/404). If an existing history or tutor-route test pins the old admin 403, Phase 1's new file still passes but the final whole-suite run fails; stop and revise this plan rather than silently editing the frozen test.
-- `_progress()` is refactored onto `_reader()`; a wrong store/401 branch would regress progress for learners. The Phase 1 progress test and the frozen history/tutor tests catch it.
-- The page's `hidden` toggles assume the existing hide mechanism works for `#progress`/`#conversations`/`#tutor-main` (it already does for the admin's initial load); if a stylesheet overrides `[hidden]`, the static page tests pass but the state is visually wrong, so the reviewer must check `applyViewAs` against the page's existing hiding style.
-- The check-answer buttons are created by page code whose function name is not in the facts; if the builder cannot find the renderer, `data-view-as-hide` is never set and the Phase 2 static test fails, forcing a plan revision.
-- The Phase 2 static tests assert exact strings in `applyViewAs`; reformatting those statements fails the tests even if behaviour is right, so write them exactly as specified.
+- `_reader()` is called before the history-store check, so no-store requests return 401/404 instead of 503; Phase 1 `test_conversation_gets_without_store_503` catches this.
+- The GET conversation handlers still call `_learner_only()` and return 403 to admins; Phase 1 `test_admin_conversation_list_uses_selected_learner` and `test_admin_conversation_detail_uses_selected_learner` catch this.
+- A learner's `?learner=` is accidentally honored; Phase 1 `test_learner_query_is_ignored_for_list_and_detail` catches this.
+- `_progress()` is not switched to `_reader()` and loses admin view-as; Phase 1 `test_admin_progress_uses_reader_and_keeps_domains_shape` catches this.
+- The pinned tutor-routes test is not updated and still expects 403 for admin GETs; Phase 1 Verify fails immediately.
+- `#view-as` is not refreshed after the admin learner list reloads; Phase 3 `test_view_as_page_populate_options_and_keeps_selection` and the source wiring check catch this.
+- The empty admin choice accidentally calls `/api/progress` without `learner=` and gets 400; Phase 3 change-listener wiring only reloads for non-empty names, and the source test checks the handler.
+- Check-answer buttons are not all toggled because they lack `data-check-answer`; Phase 3 fake-document test and source check catch this.
 
 ## Open questions
-- The exact POST paths guarded by `_learner_only()` beyond `POST /api/conversations` are not in the facts; the Phase 1 test enumerates them from `Handler._handle(method)` at build time and uses each handler's own body shape. Assumption: `_learner_only()` runs before body parsing, so a minimal valid body is enough to observe the 403.
-- The spec types `_reader(self) -> Learner`; the plan implements `Learner | None` because the helper sends error responses and returns, matching the existing `_learner_only()` convention.
-- The 401 body text of the existing `_learner_only()` branch is not in the facts; `_reader()` must reuse that exact call rather than invent a body (no new test asserts the 401 body).
-- The names of the existing learner-list renderer, progress/conversation loaders and check-answer renderer are not in the facts; the plan identifies them by the API path or element they handle, and the new page tests assert the documented behaviour plus the new names (`viewAsQuery`, `viewAsOptions`, `viewAsBannerText`, `applyViewAs`, `currentViewAs`), not the old internal names.
-- An empty `?learner=` is treated as missing (400) for the admin, per the spec's open-question assumption; `parse_qs` without `keep_blank_values` gives this.
+None.
 
 ## Hand back
 When every phase is built and its Verify block passes:
