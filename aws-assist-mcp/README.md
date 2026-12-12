@@ -38,6 +38,7 @@ shared configuration: it is the LiteLLM master key.
 | `list_learners()` | `GET /api/admin/learners` | `{"learners": [{"name", "disabled"}]}` |
 | `create_learner(name)` | `POST /api/admin/learners` | `{"name", "token"}`: the token is shown only this once; give it to the learner |
 | `learner_progress(name)` | `GET /api/progress?learner=` | `{"domains": [{"domain", "weight", "quiz_correct", "quiz_total", "topics_seen"}]}` |
+| `reset_learner_token(name)` | `POST /api/admin/learners/<name>/token` | `{"name", "token", "disabled": false}`: the token is shown only this once; the old token stops working |
 
 The learner and progress tools need the UI's history store (`DATABASE_URL`); without it they fail with
 `503: history store unavailable`.

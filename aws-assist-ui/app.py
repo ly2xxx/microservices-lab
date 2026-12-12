@@ -23,19 +23,22 @@ import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from http.cookies import CookieError, SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 
 import psycopg
+from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.py sit beside this file
 import corpus  # noqa: E402
 import tutor  # noqa: E402
-from models import Learner  # noqa: E402
-from store import AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
+from models import Learner, LoginRequest  # noqa: E402
+from store import SESSION_SECONDS, AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
 
 MAX_BODY = 64 * 1024  # bytes of a JSON request body
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 _DISABLE_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/disable")
+_TOKEN_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/token")
 _CONVERSATION_RE = re.compile(r"/api/conversations/([0-9a-fA-F-]{36})(/messages)?")
 _QUIZ_RE = re.compile(r"/api/messages/([0-9]{1,18})/quiz")
 DOMAINS = (("secure", 30), ("resilient", 26), ("performant", 24), ("cost", 20))  # SAA-C03 domains and weights
@@ -78,6 +81,22 @@ def load_settings(env) -> Settings:
                     tutor_daily_limit=int(env.get("TUTOR_DAILY_LIMIT", "") or "50"))
 
 
+SESSION_COOKIE = "aws_assist_session"
+
+
+def _session_token_from_cookie(header: str | None) -> str | None:
+    """The session token in a Cookie header, or None."""
+    if not header:
+        return None
+    cookie = SimpleCookie()
+    try:
+        cookie.load(header)
+    except CookieError:
+        return None
+    morsel = cookie.get(SESSION_COOKIE)
+    return morsel.value or None if morsel is not None else None
+
+
 @dataclass(frozen=True)
 class Auth:
     """Who a request's Basic credentials name: the admin, a learner, or nobody (valid False)."""
@@ -98,16 +117,26 @@ def _parse_basic(header: str | None) -> tuple[str, str] | None:
     return (user, password) if sep else None
 
 
-def authenticate(settings: Settings, store: Store | None, authorization: str | None) -> Auth:
+def _check_credentials(settings: Settings, store: Store | None, name: str, password: str) -> Auth:
     """The admin is any user name + ASSIST_UI_TOKEN (checked first); a learner is their name + their token."""
+    if settings.token and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8")):
+        return Auth(None, True, True)
+    learner = store.verify_token(name, password) if store is not None else None
+    return Auth(learner, False, True) if learner is not None and not learner.disabled else Auth(None, False, False)
+
+
+def authenticate(settings: Settings, store: Store | None, authorization: str | None, cookie: str | None = None) -> Auth:
+    """A live session cookie (POST /api/login) first, then Basic credentials."""
+    if store is not None:
+        token = _session_token_from_cookie(cookie)
+        found = store.session(token) if token is not None else None
+        if found is not None:
+            learner, admin = found
+            return Auth(learner, admin, True)
     credentials = _parse_basic(authorization)
     if credentials is None:
         return Auth(None, False, False)
-    user, password = credentials
-    if settings.token and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8")):
-        return Auth(None, True, True)
-    learner = store.verify_token(user, password) if store is not None else None
-    return Auth(learner, False, True) if learner is not None else Auth(None, False, False)
+    return _check_credentials(settings, store, *credentials)
 
 
 def _corpus_root() -> Path:
@@ -184,9 +213,18 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
 
         def _handle(self, method):
             path = urlsplit(self.path).path
+            # A cross-site form can send the cookie but not this header (CSRF); Basic-auth callers are unaffected.
+            if method not in ("GET", "HEAD") and self._session_auth() is not None \
+                    and self.headers.get("X-Requested-With") != "aws-assist-ui":
+                return self._send(403, {"error": "missing X-Requested-With"})
+            if method == "POST" and path == "/api/login":
+                return self._login()
+            if method == "POST" and path == "/api/logout":
+                return self._logout()
             if method == "GET" and path in ("/api/me", "/api/admin/learners"):
                 return self._learner_get(path)
-            if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)):
+            if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)
+                                     or _TOKEN_RE.fullmatch(path)):
                 return self._learner_post(path)
             if path == "/api/search" and method == "GET":
                 return self._search()
@@ -205,10 +243,10 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return self._send(404, {"error": "not found"})
             if path == "/healthz":
                 return self._send(200, {"status": "ok"})
-            if settings.token and not self._authorized():
-                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
-            if path == "/":
+            if path == "/":  # the page holds no data: it shows its own login form when a read answers 401
                 return self._send(200, page, "text/html; charset=utf-8")
+            if settings.token and not self._authorized():
+                return self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
             if collect is None:
                 return self._send(503, {"error": "collection unavailable"})
             refresh = parse_qs(urlsplit(self.path).query).get("refresh", [""])[0] == "1"
@@ -232,7 +270,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return None
             auth = self._auth()
             if not auth.valid:
-                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
                 return None
             if auth.admin:
                 self._send(403, {"error": "admin cannot use learner routes"})
@@ -270,20 +308,31 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             return self._send(200, {"correct": correct, "answer_index": check["answer_index"],
                                     "explanation": check.get("explanation", "")})
 
-        def _progress(self):
+        def _reader(self) -> Learner | None:
+            """Whose rows a read shows: a learner's own (their ?learner= is ignored), or, for the admin, the learner
+            ?learner=<name> names (read-only view-as). None after sending 503, 401, 400 or 404."""
             if self._history_unavailable():
                 return None
             auth = self._auth()
             if not auth.valid:
-                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
-            learner = auth.learner
-            if auth.admin:
-                name = parse_qs(urlsplit(self.path).query).get("learner", [""])[0]
-                if not name:
-                    return self._send(400, {"error": "learner is required"})
-                learner = store.learner_by_name(name)
-                if learner is None:
-                    return self._send(404, {"error": "learner not found"})
+                self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
+                return None
+            if not auth.admin:
+                return auth.learner
+            name = (parse_qs(urlsplit(self.path).query).get("learner") or [""])[0]
+            if not name:
+                self._send(400, {"error": "learner is required"})
+                return None
+            learner = store.learner_by_name(name)
+            if learner is None:
+                self._send(404, {"error": "learner not found"})
+                return None
+            return learner
+
+        def _progress(self):
+            learner = self._reader()
+            if learner is None:
+                return None
             rows, seen = store.progress(learner.id), store.domain_counts(learner.id)
             domains = [{"domain": domain, "weight": weight,
                         "quiz_correct": sum(r["quiz_correct"] for r in rows if r["domain"] == domain),
@@ -294,7 +343,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def _search(self):
             auth = self._auth()
             if not auth.valid:
-                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                return self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
             query = parse_qs(urlsplit(self.path).query)
             try:
                 k = int(query.get("k", [str(SEARCH_K)])[0])
@@ -304,7 +353,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             return self._send(200, {"results": corpus.search(chunks, query.get("q", [""])[0], k=k)})
 
         def _conversations(self, method, path, match):
-            learner = self._learner_only()
+            # Reads may be the admin's view-as; writes stay the learner's own (the admin gets 403).
+            learner = self._reader() if method == "GET" else self._learner_only()
             if learner is None:
                 return None
             if path == "/api/conversations":
@@ -367,7 +417,20 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         # ------------------------------------------------ learners (the history store; admin = ASSIST_UI_TOKEN)
 
         def _auth(self) -> Auth:
-            return authenticate(settings, store, self.headers.get("Authorization"))
+            return authenticate(settings, store, self.headers.get("Authorization"), self.headers.get("Cookie"))
+
+        def _session_auth(self) -> Auth | None:
+            """The live session in the request's cookie, or None."""
+            if store is None:
+                return None
+            auth = authenticate(settings, store, None, self.headers.get("Cookie"))
+            return auth if auth.valid else None
+
+        def _challenge_headers(self) -> dict[str, str] | None:
+            """The Basic challenge, except on the page's own requests (no browser prompt over its login form)."""
+            if self.headers.get("X-Requested-With") == "aws-assist-ui":
+                return None
+            return {"WWW-Authenticate": 'Basic realm="aws-assist-ui"'}
 
         def _history_unavailable(self) -> bool:
             if store is None:
@@ -379,7 +442,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             """True for the admin; otherwise sends 401 (no valid login) or 403 (a learner) and returns False."""
             auth = self._auth()
             if not auth.valid:
-                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                self._send(401, {"error": "unauthorized"}, extra_headers=self._challenge_headers())
                 return False
             if not auth.admin:
                 self._send(403, {"error": "forbidden"})
@@ -411,7 +474,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             if self._history_unavailable():
                 return None
             if path == "/api/me":
-                if not self.headers.get("Authorization"):
+                if not self.headers.get("Authorization") and _session_token_from_cookie(self.headers.get("Cookie")) is None:
                     return self._send(200, {"name": None, "admin": False})
                 auth = self._auth()
                 if not auth.valid:
@@ -424,6 +487,13 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def _learner_post(self, path):
             if self._history_unavailable() or not self._require_admin():
                 return None
+            reset = _TOKEN_RE.fullmatch(path)
+            if reset:  # a new token, shown once; the old one stops working and the learner is enabled again
+                result = store.reset_token(reset.group(1))
+                if result is None:
+                    return self._send(404, {"error": "learner not found"})
+                learner, token = result
+                return self._send(200, {"name": learner.name, "token": token, "disabled": False})
             match = _DISABLE_RE.fullmatch(path)
             if match:
                 name = match.group(1)
@@ -443,6 +513,34 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             except ValueError:
                 return self._send(400, {"error": "invalid name"})
             return self._send(201, {"name": learner.name, "token": token})  # the only time the token is shown
+
+        def _login(self):
+            """A Basic-auth check of {"name", "password"}; valid: a session cookie (HttpOnly, SameSite=Strict)."""
+            if self._history_unavailable():
+                return None
+            body = self._read_json_body()
+            if body is None:
+                return None
+            try:
+                login = LoginRequest.model_validate(body)
+            except ValidationError:  # its message would echo the input, password included
+                return self._send(400, {"error": "invalid request body"})
+            auth = _check_credentials(settings, store, login.name, login.password)
+            if not auth.valid:
+                return self._send(401, {"error": "invalid credentials"}, extra_headers=self._challenge_headers())
+            if auth.admin:
+                token, payload = store.create_session(None, True), {"name": login.name, "admin": True}
+            else:
+                token, payload = store.create_session(auth.learner.id, False), {"name": auth.learner.name, "admin": False}
+            cookie = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+            return self._send(200, payload, extra_headers={"Set-Cookie": cookie})
+
+        def _logout(self):
+            token = _session_token_from_cookie(self.headers.get("Cookie"))
+            if token is not None and store is not None:
+                store.delete_session(token)
+            return self._send(200, {"ok": True},
+                              extra_headers={"Set-Cookie": f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
 
         def _authorized(self) -> bool:
             """The page and the graph: the admin or an enabled learner (authenticate checks both)."""

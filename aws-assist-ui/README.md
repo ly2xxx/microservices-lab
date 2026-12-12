@@ -68,11 +68,29 @@ Any other method or path combination gets `405` (an unknown `GET` path, `404`). 
 | `GET /healthz` | `{"status": "ok"}`, never needs a login |
 | `GET /` | the page |
 | `GET /api/graph` | `{"generated", "regions", "graphs": [{"region", "nodes", "edges", "errors"}]}`; cached 60 seconds, `refresh=1` collects again; `503` when no collector is configured |
+| `POST /api/login` | body `{"name", "password"}` (the same as a Basic login): `200 {"name", "admin"}` + cookie `aws_assist_session` (HttpOnly, SameSite=Strict, 12 hours); `401` invalid credentials, `400` bad body, `503` no history store |
+| `POST /api/logout` | ends the session in the cookie (if any) and clears the cookie: `200 {"ok": true}` |
 | `GET /api/me` | `{"name": <learner or null>, "admin": bool}`; no login: `{"name": null, "admin": false}`; a login that matches nobody: `401` |
 | `GET /api/admin/learners` | admin: `[{"name", "disabled"}]`; a learner: `403`; no login: `401` |
 | `POST /api/admin/learners` | admin, body `{"name"}` (`^[a-z][a-z0-9-]{1,31}$`): `201 {"name", "token"}`; `409` duplicate, `400` bad name or JSON, `413` over 64 KiB |
 | `POST /api/admin/learners/<name>/disable` | admin: `200 {"name", "disabled": true}`; `404` unknown learner; the learner's login then fails |
+| `POST /api/admin/learners/<name>/token` | admin: `200 {"name", "token", "disabled": false}`: a new token, shown once; the old one stops working and a disabled learner is enabled again; `404` unknown learner, `403` a learner, `401` no login, `503` no history store |
 
+
+## Login and logout
+
+Open `/` in a browser and sign in with the same name and password Basic auth uses: the admin name and
+`ASSIST_UI_TOKEN`, or a learner's name and that learner's token. The form posts to `POST /api/login` and the
+server sets the `aws_assist_session` cookie (12 hours). The page then reloads.
+
+Click **Log out** to send `POST /api/logout`, end the browser session and return to the login form. A browser that
+still remembers Basic credentials from before keeps sending them until it is closed.
+
+Basic auth still works for scripts: send `Authorization: Basic ...` with the same name and password (the
+`aws-assist-mcp` server does). The page's login form is only a convenience for people.
+
+**Plain HTTP:** without TLS the session cookie is as exposed as Basic credentials. TLS needs a domain and an ACM
+certificate, which is out of scope for this piece.
 ## AWS calls (the IAM actions it needs)
 
 All read-only and free: EC2 `DescribeAddresses`, `DescribeNetworkInterfaces`, `DescribeInstances`,

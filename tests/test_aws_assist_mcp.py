@@ -32,7 +32,7 @@ sys.modules[_SPEC.name] = server_module
 _SPEC.loader.exec_module(server_module)
 server = server_module.server
 
-TOOLS = {"cluster_graph", "search_notes", "list_learners", "create_learner", "learner_progress"}
+TOOLS = {"cluster_graph", "search_notes", "list_learners", "create_learner", "learner_progress", "reset_learner_token"}
 
 
 def _call(name: str, args: dict) -> dict:
@@ -110,10 +110,10 @@ def env(monkeypatch):
 
 # Phase 1: the tool list, auth and errors.
 
-def test_server_lists_exactly_five_tools():
+def test_server_lists_exactly_six_tools():
     tools = asyncio.run(server.list_tools())
     assert {tool.name for tool in tools} == TOOLS
-    assert len(tools) == 5
+    assert len(tools) == 6
 
 
 def test_api_uses_basic_auth_and_60_second_timeout(env, monkeypatch):
@@ -319,7 +319,8 @@ def test_requirements_pin_mcp_and_dev_requirements_include_both():
 def test_mcp_readme_documents_env_tools_and_claude_command():
     text = (ROOT / "aws-assist-mcp/README.md").read_text(encoding="utf-8")
     for part in ("AWS_ASSIST_URL", "AWS_ASSIST_TOKEN", *sorted(TOOLS), "claude mcp add aws-assist",
-                 "-e AWS_ASSIST_URL=", "-e AWS_ASSIST_TOKEN=", "-- python3 aws-assist-mcp/server.py"):
+                 "-e AWS_ASSIST_URL=", "-e AWS_ASSIST_TOKEN=", "-- python3 aws-assist-mcp/server.py",
+                 "reset_learner_token(name)", "POST /api/admin/learners/<name>/token"):
         assert part in text, part
 
 

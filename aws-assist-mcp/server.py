@@ -107,5 +107,12 @@ def learner_progress(name: str) -> dict:
     return _api("GET", "/api/progress?" + urllib.parse.urlencode({"learner": name}))
 
 
+
+@server.tool()
+def reset_learner_token(name: str) -> dict:
+    """Reset a learner's token. The old token stops working immediately; a disabled learner is enabled again.
+    Returns the new token, shown only this once: give it to the learner."""
+    return _api("POST", f"/api/admin/learners/{name}/token")
+
 if __name__ == "__main__":
     server.run()

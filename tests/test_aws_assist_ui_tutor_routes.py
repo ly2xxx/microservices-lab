@@ -154,10 +154,12 @@ def test_other_learners_conversation_returns_404_and_admin_403(server, fake_llm)
     assert _call(f"{url}/messages", "POST", bob, {"question": "q"})[0] == 404
     assert _call(f"{base}/api/conversations/00000000-0000-0000-0000-000000000000", auth=alice)[0] == 404
     assert _call(f"{base}/api/conversations", auth=bob) == (200, [])
-    for method, path, body in (("POST", "/api/conversations", {"mode": "learn"}), ("GET", "/api/conversations", None),
-                               ("GET", f"/api/conversations/{conversation['id']}", None),
+    for method, path, body in (("POST", "/api/conversations", {"mode": "learn"}),
                                ("POST", f"/api/conversations/{conversation['id']}/messages", {"question": "q"})):
         assert _call(f"{base}{path}", method, ADMIN, body)[0] == 403, path
+    # The admin's reads are view-as (docs/aws-assist-accounts.md, piece 2): they need ?learner=<name>.
+    for path in ("/api/conversations", f"/api/conversations/{conversation['id']}"):
+        assert _call(f"{base}{path}", "GET", ADMIN) == (400, {"error": "learner is required"}), path
     assert _call(f"{base}/api/conversations")[0] == 401
     assert fake_llm.calls == []
 

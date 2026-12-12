@@ -67,3 +67,14 @@ DROP POLICY IF EXISTS learner_rows ON progress;
 CREATE POLICY learner_rows ON progress
     USING (learner_id = NULLIF(current_setting('app.learner_id', true), '')::int OR current_setting('app.admin', true) = 'on')
     WITH CHECK (learner_id = NULLIF(current_setting('app.learner_id', true), '')::int OR current_setting('app.admin', true) = 'on');
+
+-- Login sessions (docs/aws-assist-accounts.md, piece 3): the cookie's token, stored only as SHA-256. Reached only in
+-- the app's admin transactions, so no row-level security; a disabled learner's or reset token's sessions are deleted.
+CREATE TABLE IF NOT EXISTS sessions (
+    token_sha256 text PRIMARY KEY,
+    learner_id integer REFERENCES learners(id) ON DELETE CASCADE,
+    admin boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    CHECK (admin OR learner_id IS NOT NULL)
+);
