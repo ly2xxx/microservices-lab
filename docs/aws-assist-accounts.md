@@ -50,6 +50,15 @@ logout. This epic fixes them in four pieces, in order: token reset, read-only vi
 
 ## Done
 
+- **Piece 1** (PR #361): `Store.reset_token(name) -> tuple[Learner, str] | None` (re-enables);
+  `_TOKEN_RE`, `POST /api/admin/learners/<name>/token` → 200 `{"name", "token", "disabled": false}` (routed into
+  `_learner_post`: no store → 503 before the login checks, as every history route); page: pure `tokenMessage`,
+  `tokenConfirm`, `tokenPath`, `newTokenButtonLabel`, `applyTokenReset`, `requestNewToken(name, confirmFn, apiFn)`
+  (call it with `confirm, api`: `api` lives inside the page's `if (typeof document ...)` block); a "New token"
+  button on every learner row. MCP `reset_learner_token(name)`; the MCP tests pin six tools. Tests:
+  `tests/test_aws_assist_accounts_1.py` (imports `test_aws_assist_ui_learners`, `test_aws_assist_ui_app._node`,
+  `test_aws_assist_mcp._call` by bare module name). Whole suite: 1115.
+
 ## Piece 1: Token reset
 
 The admin can give a learner a new token from the page or the MCP server; the old token stops working.
