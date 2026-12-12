@@ -60,9 +60,10 @@ def test_dispatch_after_response_started_logs_only(capsys):
     Handler = app.make_handler(_settings(), "<html>PAGE</html>")
 
     class Fake:
-        _started = True
+        _started = False
 
         def _handle(self, method):
+            self._started = True  # the route had begun its response when it failed
             raise RuntimeError("secret detail")
 
         def _send(self, *args, **kwargs):
@@ -71,6 +72,41 @@ def test_dispatch_after_response_started_logs_only(capsys):
     Handler._dispatch(Fake(), "GET")
     err = capsys.readouterr().err
     assert "Traceback (most recent call last)" in err and "secret detail" in err
+
+
+def test_send_marks_the_response_started_before_sending():
+    Handler = app.make_handler(_settings(), "<html>PAGE</html>")
+    seen = []
+
+    class Fake:
+        _started = False
+        command = "GET"
+        path = "/x"
+
+        def send_response(self, status):
+            seen.append(self._started)
+            raise OSError("client went away")
+
+    with pytest.raises(OSError):
+        Handler._send(Fake(), 200, {"ok": True})
+    assert seen == [True]
+
+
+def test_dispatch_resets_started_for_each_request(capsys):
+    Handler = app.make_handler(_settings(), "<html>PAGE</html>")
+    sent = []
+
+    class Fake:
+        _started = True  # left over from an earlier request
+
+        def _handle(self, method):
+            raise RuntimeError("later failure")
+
+        def _send(self, status, payload, **kwargs):
+            sent.append((status, payload))
+
+    Handler._dispatch(Fake(), "GET")
+    assert sent == [(500, {"error": "internal error: RuntimeError"})]
 
 
 def test_healthz_still_returns_ok(server):
@@ -209,7 +245,7 @@ def test_up_secret_sha256_is_database_url_sensitive(tmp_path):
 def test_readme_has_troubleshooting_section():
     text = (Path(__file__).resolve().parents[1] / "aws-assist-ui/README.md").read_text(encoding="utf-8")
     assert "## Troubleshooting" in text
-    section = text.split("## Troubleshooting", 1)[1].split("\n## ", 1)[0]
+    section = " ".join(text.split("## Troubleshooting", 1)[1].split("\n## ", 1)[0].split())  # any line wrapping
     for part in ("history store error: <Class>", "internal error: <Class>",
-                 "kubectl logs -n aws-assist deploy/aws-assist-ui", "a redeploy\nrestarts the pod when the Secret changes"):
+                 "kubectl logs -n aws-assist deploy/aws-assist-ui", "a redeploy restarts the pod when the Secret changes"):
         assert part in section, part
