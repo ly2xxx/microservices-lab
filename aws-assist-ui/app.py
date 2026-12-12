@@ -94,7 +94,7 @@ def _session_token_from_cookie(header: str | None) -> str | None:
     except CookieError:
         return None
     morsel = cookie.get(SESSION_COOKIE)
-    return morsel.value if morsel is not None else None
+    return morsel.value or None if morsel is not None else None
 
 
 @dataclass(frozen=True)
@@ -117,16 +117,26 @@ def _parse_basic(header: str | None) -> tuple[str, str] | None:
     return (user, password) if sep else None
 
 
-def authenticate(settings: Settings, store: Store | None, authorization: str | None) -> Auth:
+def _check_credentials(settings: Settings, store: Store | None, name: str, password: str) -> Auth:
     """The admin is any user name + ASSIST_UI_TOKEN (checked first); a learner is their name + their token."""
+    if settings.token and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8")):
+        return Auth(None, True, True)
+    learner = store.verify_token(name, password) if store is not None else None
+    return Auth(learner, False, True) if learner is not None and not learner.disabled else Auth(None, False, False)
+
+
+def authenticate(settings: Settings, store: Store | None, authorization: str | None, cookie: str | None = None) -> Auth:
+    """A live session cookie (POST /api/login) first, then Basic credentials."""
+    if store is not None:
+        token = _session_token_from_cookie(cookie)
+        found = store.session(token) if token is not None else None
+        if found is not None:
+            learner, admin = found
+            return Auth(learner, admin, True)
     credentials = _parse_basic(authorization)
     if credentials is None:
         return Auth(None, False, False)
-    user, password = credentials
-    if settings.token and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8")):
-        return Auth(None, True, True)
-    learner = store.verify_token(user, password) if store is not None else None
-    return Auth(learner, False, True) if learner is not None else Auth(None, False, False)
+    return _check_credentials(settings, store, *credentials)
 
 
 def _corpus_root() -> Path:
@@ -403,7 +413,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         # ------------------------------------------------ learners (the history store; admin = ASSIST_UI_TOKEN)
 
         def _auth(self) -> Auth:
-            return authenticate(settings, store, self.headers.get("Authorization"))
+            return authenticate(settings, store, self.headers.get("Authorization"), self.headers.get("Cookie"))
 
         def _history_unavailable(self) -> bool:
             if store is None:
@@ -447,7 +457,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             if self._history_unavailable():
                 return None
             if path == "/api/me":
-                if not self.headers.get("Authorization"):
+                if not self.headers.get("Authorization") and _session_token_from_cookie(self.headers.get("Cookie")) is None:
                     return self._send(200, {"name": None, "admin": False})
                 auth = self._auth()
                 if not auth.valid:
@@ -497,9 +507,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             try:
                 login = LoginRequest.model_validate(body)
             except ValidationError:  # its message would echo the input, password included
-                return self._send(400, {"error": "invalid login request"})
-            basic = base64.b64encode(f"{login.name}:{login.password}".encode("utf-8")).decode("ascii")
-            auth = authenticate(settings, store, f"Basic {basic}")
+                return self._send(400, {"error": "invalid request body"})
+            auth = _check_credentials(settings, store, login.name, login.password)
             if not auth.valid:
                 return self._send(401, {"error": "invalid credentials"})
             if auth.admin:
