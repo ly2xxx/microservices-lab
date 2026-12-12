@@ -27,6 +27,7 @@ from models import Conversation, Learner, Message
 LEARNER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 MODES = ("learn", "quiz", "compare", "explain")
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+CONNECT_TIMEOUT = 10  # seconds: an unreachable database fails the request instead of hanging it
 
 
 class DuplicateLearner(Exception):
@@ -224,12 +225,12 @@ class PostgresStore(Store):
         self._apply_schema()
 
     def _apply_schema(self) -> None:
-        with psycopg.connect(self.url, autocommit=True) as conn, conn.cursor() as cur:
+        with psycopg.connect(self.url, autocommit=True, connect_timeout=CONNECT_TIMEOUT) as conn, conn.cursor() as cur:
             cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     @contextmanager
     def _tx(self, learner_id: int | None, admin: bool):
-        with psycopg.connect(self.url, row_factory=dict_row) as conn, conn.cursor() as cur:
+        with psycopg.connect(self.url, row_factory=dict_row, connect_timeout=CONNECT_TIMEOUT) as conn, conn.cursor() as cur:
             cur.execute("SELECT set_config('app.learner_id', %s, true)", ("" if learner_id is None else str(learner_id),))
             cur.execute("SELECT set_config('app.admin', %s, true)", ("on" if admin else "off",))
             yield cur
