@@ -6,7 +6,7 @@ Design: [`docs/aws-assist-accounts.md`](../../docs/aws-assist-accounts.md) · Ba
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: Token reset | microservices-lab | 044-aws-assist-accounts-piece-1-token | #356 | #361 | merged |
 | 2: Read-only view-as | microservices-lab | 045-aws-assist-accounts-piece-2-read | #363, #365 | #369 | merged |
-| 3: Sessions (API) | microservices-lab | | | | planned |
+| 3: Sessions (API) | microservices-lab | 046-aws-assist-accounts-piece-3-sessions | #371, #375 | #379 | merged |
 | 4: The login page | microservices-lab | | | | planned |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
@@ -26,7 +26,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-3).
+Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-4).
 
 ## Deviations and follow-ups
 
@@ -40,3 +40,10 @@ Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   them). Deviations: `_reader()` checks the login (401) before the admin branch; the check button is tagged when
   rendered; `for="mode"` on the Mode label; `loadLearners()` after adding a learner. Accepted review notes: some page
   wiring is proven by source checks plus the browser run; the progress test checks the shape. Whole suite: 1136.
+- Piece 3 (feature 046): the first plan froze `tests/test_aws_assist_ui_learners.py`, which pins `/` to 401 for a
+  disabled learner; the design named it (#374) and the piece was re-planned (issue #375), keeping the store and
+  login routes already built (#372, #373) and topping them up (#376, #377); phase 3 #378. Checked on real Postgres
+  (store sessions; the cookie flow with curl). Deviations: disable and reset end sessions in one SQL statement; a
+  validation error answers a fixed message (Pydantic's would echo the password); closure `store`/`settings`.
+  Accepted review notes: the Postgres session paths are checked by hand, not in CI; a stale cookie on `/api/me` is
+  401; the login 401 carries the challenge without the page's header. Whole suite: 1169.

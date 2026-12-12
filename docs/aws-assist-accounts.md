@@ -68,6 +68,15 @@ logout. This epic fixes them in four pieces, in order: token reset, read-only vi
   `loadLearners()`. Tests: `tests/test_aws_assist_accounts_2.py` (a `FAKE_DOC` stand-in document for node).
   Whole suite: 1136.
 
+- **Piece 3** (PR #379): table `sessions`; `store.SESSION_SECONDS = 43200`, `Store.create_session`, `session`,
+  `delete_session` (disable and reset end sessions, in one statement on Postgres); `models.LoginRequest`; `app.py`:
+  `SESSION_COOKIE = "aws_assist_session"`, `_session_token_from_cookie(header)`, `_check_credentials(settings, store,
+  name, password)`, `authenticate(..., cookie=None)` (a live session first); `POST /api/login` (400 `{"error":
+  "invalid request body"}`, 401 `{"error": "invalid credentials"}`), `POST /api/logout`; `Handler._session_auth()`,
+  `_challenge_headers()` (no challenge with `X-Requested-With: aws-assist-ui`); a cookie non-GET without that header
+  → 403 `{"error": "missing X-Requested-With"}`; `/api/me` is anonymous only with neither Basic nor a session cookie
+  (a stale cookie → 401); `GET /` is served before the login gate. Whole suite: 1169.
+
 ## Piece 1: Token reset
 
 The admin can give a learner a new token from the page or the MCP server; the old token stops working.
@@ -153,3 +162,6 @@ The page has its own login form and a logout button instead of the browser's pro
 - README: how to log in and out; Basic auth still works for scripts; plain HTTP means the cookie is as exposed as
   Basic credentials (TLS needs a domain and an ACM certificate, out of scope).
 - Tests: `loginView`, `whoLabel`, the page has the form's ids and sends the header.
+- Keep `tests/test_aws_assist_ui_app.py`'s page source checks passing unchanged (e.g. `api("/api/admin/learners")`,
+  `<div id="learners" hidden>`, no `innerHTML`, at least five `textContent`): add to the page, don't rewrite those
+  lines. The page's 401 handling covers `/api/graph`, `/api/me` and every other `api()` call.
