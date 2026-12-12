@@ -26,8 +26,7 @@ def test_memory_store_create_session_for_learner_returns_identity():
     store = MemoryStore()
     learner, _ = store.create_learner("alice")
     token = store.create_session(learner.id, False)
-    assert store.session(token)[0].name == "alice"
-    assert store.session(token)[1] is False
+    assert store.session(token) == (learner, False)
 
 
 def test_memory_store_create_session_for_admin_returns_admin():
@@ -42,8 +41,10 @@ def test_memory_store_session_unknown_returns_none():
 
 def test_memory_store_expired_session_returns_none(monkeypatch):
     store = MemoryStore()
-    monkeypatch.setattr(store_module, "SESSION_SECONDS", -1)
-    token = store.create_session(None, True)
+    learner, _ = store.create_learner("alice")
+    start = store_module.time.time()
+    token = store.create_session(learner.id, False)
+    monkeypatch.setattr(store_module.time, "time", lambda: start + store_module.SESSION_SECONDS + 1)
     assert store.session(token) is None
 
 
@@ -90,6 +91,31 @@ def test_postgres_store_create_session_hashes_token_and_sets_expiry():
     assert sql.startswith("INSERT INTO sessions")
     assert params == (store_module._hash(token), 7, False, store_module.SESSION_SECONDS)
     assert token not in str(calls)
+
+
+def test_postgres_store_reset_token_deletes_sessions_in_same_execute():
+    from datetime import datetime, timezone
+    from models import Learner
+    calls = []
+    row = {"id": 1, "name": "alice", "disabled": False, "created_at": datetime(2024, 1, 1, tzinfo=timezone.utc)}
+
+    class FakeCursor:
+        def execute(self, sql, params=None):
+            calls.append((sql, params))
+
+        def fetchone(self):
+            return row
+
+    @contextmanager
+    def fake_tx():
+        yield FakeCursor()
+
+    store = object.__new__(PostgresStore)
+    store._tx = lambda learner_id, admin: fake_tx()
+    learner, new_token = store.reset_token("alice")
+    assert len(calls) == 1
+    assert "UPDATE learners" in calls[0][0] and "DELETE FROM sessions" in calls[0][0]
+    assert (learner, new_token) == (Learner(**row), new_token) and new_token
 
 
 # Phase 2: login and logout.
