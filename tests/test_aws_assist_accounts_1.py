@@ -72,3 +72,60 @@ def test_postgres_store_reset_token_uses_approved_statement_and_returns_new_toke
     assert params[1] == "alice"
     assert params[0] == hashlib.sha256(token.encode()).hexdigest()
     assert learner.disabled is False
+
+
+# Phase 2: the admin route.
+
+from urllib.error import HTTPError  # noqa: E402
+from urllib.request import Request, urlopen  # noqa: E402
+
+from test_aws_assist_ui_learners import ADMIN, _call, _create, _json, _settings  # noqa: E402
+from test_aws_assist_ui_learners import server as ui_server  # noqa: E402,F401
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_reset_token_route_returns_200_and_re_enables_learner(ui_server):
+    base = ui_server(_settings(token="admin-secret"), store=MemoryStore())
+    old_token = _create(base, "alice")
+    assert _json(_call(f"{base}/api/admin/learners/alice/disable", "POST", ADMIN))[0] == 200
+    status, body = _json(_call(f"{base}/api/admin/learners/alice/token", "POST", ADMIN))
+    assert status == 200
+    assert set(body) == {"name", "token", "disabled"}
+    assert body["name"] == "alice" and isinstance(body["token"], str) and body["token"] != old_token
+    assert body["disabled"] is False
+    assert _json(_call(f"{base}/api/me", auth=("alice", body["token"]))) == (200, {"name": "alice", "admin": False})
+
+
+def test_reset_token_route_unknown_learner_returns_404(ui_server):
+    base = ui_server(_settings(token="admin-secret"), store=MemoryStore())
+    assert _json(_call(f"{base}/api/admin/learners/nobody/token", "POST", ADMIN)) == (404, {"error": "learner not found"})
+
+
+def test_reset_token_route_learner_returns_403(ui_server):
+    base = ui_server(_settings(token="admin-secret"), store=MemoryStore())
+    token = _create(base, "alice")
+    assert _json(_call(f"{base}/api/admin/learners/alice/token", "POST", ("alice", token))) == (403, {"error": "forbidden"})
+
+
+def test_reset_token_route_without_login_returns_401_with_basic_realm(ui_server):
+    base = ui_server(_settings(token="admin-secret"), store=MemoryStore())
+    try:
+        urlopen(Request(base + "/api/admin/learners/alice/token", method="POST"), timeout=5)
+        raise AssertionError("expected 401")
+    except HTTPError as e:
+        assert e.code == 401
+        assert e.headers["WWW-Authenticate"] == 'Basic realm="aws-assist-ui"'
+
+
+def test_reset_token_route_without_store_returns_503(ui_server):
+    base = ui_server(_settings(token="admin-secret"), store=None)
+    assert _json(_call(f"{base}/api/admin/learners/alice/token", "POST", ADMIN)) == (
+        503, {"error": "history store unavailable"})
+
+
+def test_reset_token_route_is_documented_in_readme():
+    text = (ROOT / "aws-assist-ui" / "README.md").read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if "POST /api/admin/learners/<name>/token" in line)
+    for part in ("404", "403", "401", "503"):
+        assert part in row, part

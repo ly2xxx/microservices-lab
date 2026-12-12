@@ -72,6 +72,7 @@ Any other method or path combination gets `405` (an unknown `GET` path, `404`). 
 | `GET /api/admin/learners` | admin: `[{"name", "disabled"}]`; a learner: `403`; no login: `401` |
 | `POST /api/admin/learners` | admin, body `{"name"}` (`^[a-z][a-z0-9-]{1,31}$`): `201 {"name", "token"}`; `409` duplicate, `400` bad name or JSON, `413` over 64 KiB |
 | `POST /api/admin/learners/<name>/disable` | admin: `200 {"name", "disabled": true}`; `404` unknown learner; the learner's login then fails |
+| `POST /api/admin/learners/<name>/token` | admin: `200 {"name", "token", "disabled": false}`: a new token, shown once; the old one stops working and a disabled learner is enabled again; `404` unknown learner, `403` a learner, `401` no login, `503` no history store |
 
 ## AWS calls (the IAM actions it needs)
 
