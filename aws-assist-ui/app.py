@@ -272,20 +272,31 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             return self._send(200, {"correct": correct, "answer_index": check["answer_index"],
                                     "explanation": check.get("explanation", "")})
 
-        def _progress(self):
+        def _reader(self) -> Learner | None:
+            """Whose rows a read shows: a learner's own (their ?learner= is ignored), or, for the admin, the learner
+            ?learner=<name> names (read-only view-as). None after sending 503, 401, 400 or 404."""
             if self._history_unavailable():
                 return None
             auth = self._auth()
             if not auth.valid:
-                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
-            learner = auth.learner
-            if auth.admin:
-                name = parse_qs(urlsplit(self.path).query).get("learner", [""])[0]
-                if not name:
-                    return self._send(400, {"error": "learner is required"})
-                learner = store.learner_by_name(name)
-                if learner is None:
-                    return self._send(404, {"error": "learner not found"})
+                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                return None
+            if not auth.admin:
+                return auth.learner
+            name = (parse_qs(urlsplit(self.path).query).get("learner") or [""])[0]
+            if not name:
+                self._send(400, {"error": "learner is required"})
+                return None
+            learner = store.learner_by_name(name)
+            if learner is None:
+                self._send(404, {"error": "learner not found"})
+                return None
+            return learner
+
+        def _progress(self):
+            learner = self._reader()
+            if learner is None:
+                return None
             rows, seen = store.progress(learner.id), store.domain_counts(learner.id)
             domains = [{"domain": domain, "weight": weight,
                         "quiz_correct": sum(r["quiz_correct"] for r in rows if r["domain"] == domain),
@@ -306,7 +317,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             return self._send(200, {"results": corpus.search(chunks, query.get("q", [""])[0], k=k)})
 
         def _conversations(self, method, path, match):
-            learner = self._learner_only()
+            # Reads may be the admin's view-as; writes stay the learner's own (the admin gets 403).
+            learner = self._reader() if method == "GET" else self._learner_only()
             if learner is None:
                 return None
             if path == "/api/conversations":
