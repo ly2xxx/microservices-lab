@@ -5,7 +5,7 @@ Design: [`docs/aws-assist-accounts.md`](../../docs/aws-assist-accounts.md) · Ba
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: Token reset | microservices-lab | 044-aws-assist-accounts-piece-1-token | #356 | #361 | merged |
-| 2: Read-only view-as | microservices-lab | | | | planned |
+| 2: Read-only view-as | microservices-lab | 045-aws-assist-accounts-piece-2-read | #363, #365 | #369 | merged |
 | 3: Sessions (API) | microservices-lab | | | | planned |
 | 4: The login page | microservices-lab | | | | planned |
 
@@ -26,7 +26,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-2).
+Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-3).
 
 ## Deviations and follow-ups
 
@@ -34,3 +34,9 @@ Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   401, new 200, row enabled). Deviations: the route shares `_learner_post`'s check order (503 before 401);
   `requestNewToken` is called with `confirm, api`; the MCP helper is imported as `mcp_call`. Accepted review notes:
   that check order; the page's redraw is covered by the browser check, not a unit test. Whole suite: 1115.
+- Piece 2 (feature 045): the first plan froze `tests/test_aws_assist_ui_tutor_routes.py`, which pins the admin's
+  conversation GETs to 403; the design named it (#364) and the piece was re-planned (issue #365). Built (#366-#368),
+  checked in Chromium on real Postgres (banner, the learner's conversation, no Ask or New, the empty choice hides
+  them). Deviations: `_reader()` checks the login (401) before the admin branch; the check button is tagged when
+  rendered; `for="mode"` on the Mode label; `loadLearners()` after adding a learner. Accepted review notes: some page
+  wiring is proven by source checks plus the browser run; the progress test checks the shape. Whole suite: 1136.
