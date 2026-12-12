@@ -59,6 +59,15 @@ logout. This epic fixes them in four pieces, in order: token reset, read-only vi
   `tests/test_aws_assist_accounts_1.py` (imports `test_aws_assist_ui_learners`, `test_aws_assist_ui_app._node`,
   `test_aws_assist_mcp._call` by bare module name). Whole suite: 1115.
 
+- **Piece 2** (PR #369): `Handler._reader() -> Learner | None` (503 store, 401 login with the Basic challenge, then a
+  learner's own row, or the admin's `?learner=`: 400/404); `_progress()` and the conversation GETs use it, the
+  conversation POSTs keep `_learner_only()`. Page: pure `viewAsQuery`, `viewAsOptions`, `viewAsVisibility`,
+  `viewAsBannerText`, `applyViewAs(doc, name)`, `populateViewAs(doc, learners)`, `selectedLearnerName(doc)`,
+  `learnerQuery(me, doc)`; `#view-as`, `#view-as-banner` in `#learners`; reads append `learnerQuery(currentMe,
+  document)`; the check button carries `data-check-answer`; the Mode label has `for="mode"`; adding a learner calls
+  `loadLearners()`. Tests: `tests/test_aws_assist_accounts_2.py` (a `FAKE_DOC` stand-in document for node).
+  Whole suite: 1136.
+
 ## Piece 1: Token reset
 
 The admin can give a learner a new token from the page or the MCP server; the old token stops working.
@@ -120,8 +129,10 @@ A login can become a session cookie, and logout ends it; Basic auth keeps workin
 - A cookie-authenticated non-GET request needs `X-Requested-With: aws-assist-ui`, else 403 `{"error": "missing
   X-Requested-With"}` (cross-site forms can't set it).
 - A 401 carries `WWW-Authenticate` only when the request has no `X-Requested-With: aws-assist-ui` (so the page never
-  triggers the browser's prompt). `GET /` serves the page without a login; `/api/graph` still needs one: update the
-  pinned test for `/` only.
+  triggers the browser's prompt). `GET /` serves the page to anyone, whatever the credentials; `/api/graph` still
+  needs a login. Update (don't freeze) `tests/test_aws_assist_ui_app.py::
+  test_root_and_api_graph_require_basic_auth_when_token_set`: `/` without a login and with a wrong password is now
+  200 with the page; `/api/graph` stays 401 with `WWW-Authenticate`. New routes go before `_handle`'s non-GET 405.
 - Tests: the store's sessions (expiry, disable and reset end them), login/logout and the cookie's attributes, cookie
   auth on `/api/me`, the header rule, the challenge rule, Basic still works.
 
