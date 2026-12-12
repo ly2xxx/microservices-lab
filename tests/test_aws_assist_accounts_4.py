@@ -99,3 +99,19 @@ def test_readme_documents_login_logout_basic_auth_and_plain_http_caveat():
     for part in ("## Login and logout", "POST /api/login", "POST /api/logout", "Basic auth still works for scripts",
                  "as exposed as Basic credentials"):
         assert part in text, part
+
+
+# Review follow-up.
+
+def test_page_script_starts_with_use_strict():
+    html = INDEX.read_text(encoding="utf-8")
+    script = re.search(r"<script[^>]*>(.*?)</script>", html, re.S).group(1)
+    assert script.lstrip().startswith('"use strict";')
+    assert script.count('"use strict";') == 1
+
+
+def test_logout_failure_keeps_the_page_and_says_so():
+    html = INDEX.read_text(encoding="utf-8")
+    block = html[html.index('const logoutButton = document.getElementById("logout");'):]
+    block = block[:block.index("showLogin();")]
+    assert '"Log out failed: " + failure.message' in block and "return;" in block

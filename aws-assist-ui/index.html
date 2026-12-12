@@ -182,6 +182,7 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
 </main>
 </div>
 <script>
+"use strict";
 function loginView(me, status) {
   return status === 401 ? "login" : "app";
 }
@@ -190,7 +191,6 @@ function whoLabel(me) {
   if (me.admin === true) return "admin";
   return typeof me.name === "string" && me.name.length > 0 ? me.name : "";
 }
-"use strict";
 const COLUMN_ORDER = ["internet", "eip", "load_balancer", "nat_gateway", "k8s_service", "instance", "volume", "eks_cluster"];
 const COLUMN_TITLES = { internet: "Internet", eip: "Public IPs", load_balancer: "Load balancers", nat_gateway: "NAT gateways",
   k8s_service: "Kubernetes Services", instance: "Nodes", volume: "Volumes", eks_cluster: "EKS" };
@@ -957,7 +957,10 @@ if (typeof document !== "undefined") {
       event.preventDefault();
       try {
         await api("/api/logout", { method: "POST" });
-      } catch (failure) { /* the form still comes back */ }
+      } catch (failure) {  // the session may still be live: say so rather than look logged out
+        document.getElementById("whoami").textContent = "Log out failed: " + failure.message;
+        return;
+      }
       document.getElementById("login-password").value = "";
       showLogin();
     });
