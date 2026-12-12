@@ -36,6 +36,7 @@ from store import AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noq
 MAX_BODY = 64 * 1024  # bytes of a JSON request body
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 _DISABLE_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/disable")
+_TOKEN_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/token")
 _CONVERSATION_RE = re.compile(r"/api/conversations/([0-9a-fA-F-]{36})(/messages)?")
 _QUIZ_RE = re.compile(r"/api/messages/([0-9]{1,18})/quiz")
 DOMAINS = (("secure", 30), ("resilient", 26), ("performant", 24), ("cost", 20))  # SAA-C03 domains and weights
@@ -186,7 +187,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             path = urlsplit(self.path).path
             if method == "GET" and path in ("/api/me", "/api/admin/learners"):
                 return self._learner_get(path)
-            if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)):
+            if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)
+                                     or _TOKEN_RE.fullmatch(path)):
                 return self._learner_post(path)
             if path == "/api/search" and method == "GET":
                 return self._search()
@@ -424,6 +426,13 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def _learner_post(self, path):
             if self._history_unavailable() or not self._require_admin():
                 return None
+            reset = _TOKEN_RE.fullmatch(path)
+            if reset:  # a new token, shown once; the old one stops working and the learner is enabled again
+                result = store.reset_token(reset.group(1))
+                if result is None:
+                    return self._send(404, {"error": "learner not found"})
+                learner, token = result
+                return self._send(200, {"name": learner.name, "token": token, "disabled": False})
             match = _DISABLE_RE.fullmatch(path)
             if match:
                 name = match.group(1)

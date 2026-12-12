@@ -74,6 +74,10 @@ class Store:
     def disable_learner(self, name: str) -> Learner | None:
         raise NotImplementedError
 
+    def reset_token(self, name: str) -> tuple[Learner, str] | None:
+        """A new token for the learner (the old one stops working), re-enabled; None for an unknown name."""
+        raise NotImplementedError
+
     def create_conversation(self, learner_id: int, mode: str, title: str, node_id: str | None = None) -> Conversation:
         raise NotImplementedError
 
@@ -150,6 +154,15 @@ class MemoryStore(Store):
             return None
         self._learners[learner.id] = learner.model_copy(update={"disabled": True})
         return self._learners[learner.id]
+
+    def reset_token(self, name: str) -> tuple[Learner, str] | None:
+        for learner_id, learner in self._learners.items():
+            if learner.name == name:
+                token = secrets.token_urlsafe(24)
+                self._token_hashes[learner_id] = _hash(token)
+                self._learners[learner_id] = learner.model_copy(update={"disabled": False})
+                return self._learners[learner_id], token
+        return None
 
     def create_conversation(self, learner_id: int, mode: str, title: str, node_id: str | None = None) -> Conversation:
         _check_mode(mode)
@@ -272,6 +285,14 @@ class PostgresStore(Store):
                         (name,))
             row = cur.fetchone()
         return Learner(**row) if row else None
+
+    def reset_token(self, name: str) -> tuple[Learner, str] | None:
+        token = secrets.token_urlsafe(24)
+        with self._tx(None, True) as cur:
+            cur.execute("UPDATE learners SET token_sha256 = %s, disabled = false WHERE name = %s "
+                        "RETURNING id, name, disabled, created_at", (_hash(token), name))
+            row = cur.fetchone()
+        return (Learner(**row), token) if row else None
 
     def create_conversation(self, learner_id: int, mode: str, title: str, node_id: str | None = None) -> Conversation:
         _check_mode(mode)
