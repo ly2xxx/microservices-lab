@@ -119,3 +119,40 @@ def test_admin_progress_uses_reader_and_keeps_domains_shape(ui_server):
     _seed(store)
     status, body = _get(f"{base}/api/progress?learner=alice")
     assert status == 200 and isinstance(body["domains"], list)
+
+
+# Phase 2: the page's pure functions and controls.
+
+def _js(expr):
+    return test_aws_assist_ui_app._node(f"console.log(JSON.stringify({expr}));")
+
+
+def test_view_as_query_admin_encodes_and_learner_or_empty_returns_empty():
+    assert _js('[viewAsQuery({name: "any", admin: true}, "a b&c"), viewAsQuery({name: "any", admin: true}, ""), '
+               'viewAsQuery({name: "alice", admin: false}, "bob")]') == ["?learner=a%20b%26c", "", ""]
+
+
+def test_view_as_options_empty_and_all_learners_including_disabled():
+    placeholder = {"value": "", "label": "— pick a learner —"}
+    assert _js("viewAsOptions([])") == [placeholder]
+    assert _js('viewAsOptions([{name: "alice", disabled: false}, {name: "bob", disabled: true}])') == [
+        placeholder, {"value": "alice", "label": "alice"}, {"value": "bob", "label": "bob"}]
+
+
+def test_view_as_visibility_selected_and_empty():
+    shown, hidden = ["progress", "conversations", "tutorMain", "banner"], ["newConversation", "modeLabel", "ask",
+                                                                           "checkButtons"]
+    selected, empty = _js('[viewAsVisibility("alice"), viewAsVisibility("")]')
+    assert all(selected[k] is True for k in shown) and all(selected[k] is False for k in hidden)
+    assert all(empty[k] is False for k in shown) and all(empty[k] is True for k in hidden)
+
+
+def test_view_as_banner_text_selected_and_empty():
+    assert _js('[viewAsBannerText("alice"), viewAsBannerText("")]') == ["Viewing as alice (read-only)", ""]
+
+
+def test_view_as_controls_present_in_admin_block():
+    text = (ROOT / "aws-assist-ui" / "index.html").read_text(encoding="utf-8")
+    for part in ('id="view-as"', "— pick a learner —", 'id="view-as-banner"'):
+        assert part in text, part
+    assert text.index('id="view-as"') > text.index('id="learners"')

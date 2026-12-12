@@ -136,6 +136,9 @@
       </form>
       <output id="learner-token" class="muted"></output>
       <ul id="learner-list"></ul>
+      <label for="view-as">View as</label>
+      <select id="view-as"><option value="">— pick a learner —</option></select>
+      <div id="view-as-banner" hidden></div>
     </div>
     <div id="progress">
       <h2>Progress (SAA-C03)</h2>
@@ -273,6 +276,38 @@ function canExplain(me) {
 function checkResultText(outcome, options) {
   const right = "option " + (outcome.answer_index + 1) + " (" + (options || [])[outcome.answer_index] + ")";
   return (outcome.correct ? "Right: " : "Not quite: the answer is ") + right + ". " + (outcome.explanation || "");
+}
+
+// The admin's read-only view-as: the learner whose rows the Tutor tab shows (?learner=<name> on the reads).
+function viewAsQuery(me, name) {
+  if (!me || me.admin !== true || !name) return "";
+  return "?learner=" + encodeURIComponent(name);
+}
+
+function viewAsOptions(learners) {
+  const options = [{ value: "", label: "— pick a learner —" }];
+  for (const learner of learners || []) {
+    options.push({ value: learner.name, label: learner.name });
+  }
+  return options;
+}
+
+function viewAsVisibility(name) {
+  const selected = Boolean(name);
+  return {
+    progress: selected,
+    conversations: selected,
+    tutorMain: selected,
+    banner: selected,
+    newConversation: !selected,
+    modeLabel: !selected,
+    ask: !selected,
+    checkButtons: !selected,
+  };
+}
+
+function viewAsBannerText(name) {
+  return name ? `Viewing as ${name} (read-only)` : "";
 }
 
 // The admin gives a learner a new token (POST /api/admin/learners/<name>/token): shown once.
