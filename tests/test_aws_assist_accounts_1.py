@@ -187,3 +187,23 @@ def test_index_html_wires_new_token_button_without_innerhtml():
     assert "applyTokenReset" in body
     assert 'document.querySelector("#learner-token").textContent' in body
     assert "innerHTML" not in text
+
+
+# Phase 4: the MCP tool.
+
+from test_aws_assist_mcp import _call as mcp_call  # noqa: E402  (the learners tests' _call is the HTTP helper)
+
+
+def test_reset_learner_token_tool_against_real_handler(ui_server, monkeypatch):
+    store = MemoryStore()
+    learner, old = store.create_learner("alice")
+    store.disable_learner("alice")
+    base = ui_server(_settings(token="admin-secret"), store=store)
+    monkeypatch.setenv("AWS_ASSIST_URL", base)
+    monkeypatch.setenv("AWS_ASSIST_TOKEN", "admin-secret")
+    body = mcp_call("reset_learner_token", {"name": "alice"})
+    assert body["name"] == "alice"
+    assert body["disabled"] is False
+    assert body["token"] != old
+    assert store.verify_token("alice", old) is None
+    assert store.verify_token("alice", body["token"]).name == "alice"
