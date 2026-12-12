@@ -127,9 +127,15 @@ def test_correct_basic_auth_any_username_is_accepted(server):
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH", "TRACE"])
-def test_non_get_returns_405(server, method):
+@pytest.mark.parametrize("path", ["/", "/api/graph", "/healthz", "/missing"])
+def test_non_get_returns_405(server, method, path):
     url, _ = server(_settings())
-    assert _get(url + "/", method=method)[0] == 405
+    assert _get(url + path, method=method)[0] == 405
+
+
+def test_post_unknown_path_returns_405(server):
+    url, _ = server(_settings())
+    assert _get(url + "/missing", method="POST")[0] == 405
 
 
 def test_unknown_path_returns_404_json(server):
@@ -336,5 +342,103 @@ def test_readme_documents_purpose_run_settings_routes_iam_and_next():
     for part in ("read-only", "python3 aws-assist-ui/app.py", "http://127.0.0.1:8080/", "PORT", "ASSIST_UI_TOKEN", "REGIONS",
                  "/healthz", "/api/graph", "DescribeAddresses", "DescribeNetworkInterfaces", "DescribeInstances",
                  "DescribeVolumes", "DescribeNatGateways", "DescribeLoadBalancers", "DescribeTags",
-                 "DescribeTargetGroups", "DescribeTargetHealth", "ListClusters", "aws-assist-mcp"):
+                 "DescribeTargetGroups", "DescribeTargetHealth", "ListClusters", "aws-assist-mcp",
+                 "aws-assist-ui/Dockerfile", "http.server", "pydantic", "psycopg", "USER 65534", "DATABASE_URL",
+                 "schema.sql", "SHA-256", "503", "GET /api/me", "GET /api/admin/learners", "POST /api/admin/learners",
+                 "POST /api/admin/learners/<name>/disable"):
         assert part in text, part
+    assert "standard library" not in text.lower() and "three files" not in text
+
+
+# ---------------------------------------------------------------- the Tutor tab (AWS assist tutor, piece 4)
+
+SECTIONS = ["summary", "key concepts", "in this cluster", "architect lens", "exam-domain badge", "common traps",
+            "check question", "sources"]
+
+
+def test_index_html_has_tutor_tab_and_learner_controls():
+    text = INDEX.read_text(encoding="utf-8")
+    for part in ('id="tab-diagram"', 'id="tab-tutor"', 'id="diagram-view"', 'id="tutor-view"', 'id="conversations"',
+                 'id="messages"', 'id="ask"', 'id="question"', 'id="progress"', 'id="new-conversation"', 'id="mode"'):
+        assert part in text, part
+
+
+def test_mode_select_has_existing_modes_and_learn_default():
+    text = INDEX.read_text(encoding="utf-8")
+    select = re.search(r'<select id="mode">(.*?)</select>', text, re.S).group(1)
+    assert re.findall(r'<option value="(\w+)"', select) == ["learn", "quiz", "compare", "explain"]
+    assert re.search(r'<option value="learn" selected>', select)
+
+
+def test_answer_sections_order():
+    assert _node("console.log(JSON.stringify(answerSections({})))") == SECTIONS
+
+
+def test_progress_rows_preserve_domain_order():
+    progress = {"domains": [{"domain": d, "weight": w, "quiz_correct": 1, "quiz_total": 2, "topics_seen": 3, "extra": 0}
+                            for d, w in (("secure", 30), ("resilient", 26), ("performant", 24), ("cost", 20))]}
+    rows = _node(f"console.log(JSON.stringify(progressRows({json.dumps(progress)})))")
+    assert [r["domain"] for r in rows] == ["secure", "resilient", "performant", "cost"]
+    assert rows[0] == {"domain": "secure", "weight": 30, "quiz_correct": 1, "quiz_total": 2, "topics_seen": 3}
+    assert _node("console.log(JSON.stringify(progressRows({})))") == []
+
+
+def test_region_of_node_returns_region_or_null():
+    data = {"graphs": [{"region": "eu-west-1", "nodes": [{"id": "i-1"}]}, {"region": "ap-east-1", "nodes": [{"id": "i-2"}]}]}
+    out = _node(f"const d = {json.dumps(data)}; console.log(JSON.stringify([regionOfNode(d, 'i-1'), regionOfNode(d, 'i-2'), "
+                "regionOfNode(d, 'nope'), regionOfNode(null, 'i-1')]))")
+    assert out == ["eu-west-1", "ap-east-1", None, None]
+
+
+def test_can_explain_is_learner_only():
+    out = _node("console.log(JSON.stringify([canExplain({role: 'learner'}), canExplain({role: 'admin'}), "
+                "canExplain({name: 'alice', admin: false}), canExplain({name: null, admin: true}), canExplain(null)]))")
+    assert out == [True, False, True, False, False]
+
+
+def test_explain_question_names_the_node():
+    out = _node("console.log(JSON.stringify(explainQuestion({label: 'pod-inspector-public', kind: 'load_balancer'})))")
+    assert out == "Explain pod-inspector-public (load_balancer) in this cluster and why it matters for SAA-C03."
+
+
+def test_tutor_page_wires_required_routes_and_check_ui():
+    text = INDEX.read_text(encoding="utf-8")
+    for part in ('"/api/me"', '"/api/conversations"', '"/api/messages/"', '"/api/progress"', '"Explain this"',
+                 'radio.type = "radio"', "/quiz", "jumpToNode(evidence.node_id)", "canExplain(currentMe)"):
+        assert part in text, part
+
+
+def test_index_html_has_admin_learner_controls():
+    text = INDEX.read_text(encoding="utf-8")
+    for part in ('id="learners"', 'id="learner-name"', 'id="add-learner"', 'id="learner-token"', 'id="learner-list"'):
+        assert part in text, part
+    assert re.search(r'<div id="learners" hidden>', text)  # hidden until /api/me says admin
+
+
+def test_admin_view_wires_learner_routes():
+    text = INDEX.read_text(encoding="utf-8")
+    assert 'api("/api/admin/learners")' in text and 'api("/api/admin/learners", { body: { name } })' in text
+    assert '"/api/admin/learners/" + encodeURIComponent(learner.name) + "/disable"' in text
+
+
+def test_admin_add_writes_token_with_textcontent():
+    text = INDEX.read_text(encoding="utf-8")
+    assert re.search(r'output\.textContent = "Token for " \+ body\.name .*\+ body\.token;', text)
+    assert '"duplicate learner"' in text and "innerHTML" not in text
+
+
+def test_can_explain_is_learner_only_still_holds():
+    assert _node("console.log(JSON.stringify([canExplain({role: 'admin'}), canExplain({name: null, admin: true})]))") == [False, False]
+
+
+def test_check_result_text_names_the_right_option():
+    out = _node("console.log(JSON.stringify([checkResultText({correct: true, answer_index: 1, explanation: 'NLB.'}, "
+                "['ALB', 'NLB', 'CLB', 'GWLB']), checkResultText({correct: false, answer_index: 0, explanation: 'E.'}, "
+                "['ALB', 'NLB', 'CLB', 'GWLB'])]))")
+    assert out == ["Right: option 2 (NLB). NLB.", "Not quite: the answer is option 1 (ALB). E."]
+
+
+def test_answer_without_check_keeps_the_check_heading():
+    text = INDEX.read_text(encoding="utf-8")
+    assert "No check question in this answer" in text
+    assert "if (!answer.check) continue;" not in text  # every one of the eight headings is shown

@@ -1,6 +1,6 @@
-"""AWS assist UI: a read-only page that draws the cluster's AWS resources and their real connections.
-
-Standard library only. Locally, with read-only AWS keys in the environment:
+"""AWS assist UI: a read-only page that draws the cluster's AWS resources and their real connections, and the tutor's
+learners and their history (docs/aws-assist-tutor.md). http.server, plus pydantic and psycopg (requirements.txt) for
+models.py and store.py. Locally, with read-only AWS keys in the environment:
 
     AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=... python3 aws-assist-ui/app.py   # http://127.0.0.1:8080/
 
@@ -16,11 +16,31 @@ import re
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import uuid
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.py sit beside this file
+import corpus  # noqa: E402
+import tutor  # noqa: E402
+from models import Learner  # noqa: E402
+from store import AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
+
+MAX_BODY = 64 * 1024  # bytes of a JSON request body
+NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
+_DISABLE_RE = re.compile(r"/api/admin/learners/([a-z][a-z0-9-]{1,31})/disable")
+_CONVERSATION_RE = re.compile(r"/api/conversations/([0-9a-fA-F-]{36})(/messages)?")
+_QUIZ_RE = re.compile(r"/api/messages/([0-9]{1,18})/quiz")
+DOMAINS = (("secure", 30), ("resilient", 26), ("performant", 24), ("cost", 20))  # SAA-C03 domains and weights
+APP_CORPUS = Path("/app/corpus")  # where the image keeps the corpus (aws-assist-ui/Dockerfile)
+LLM_TIMEOUT = 120  # seconds for one LiteLLM call
+QUESTION_MAX = 2000
+SEARCH_K = 6
+SEARCH_MAX = 20
 CACHE_SECONDS = 60.0  # the graph's AWS calls are free, but there is no need to repeat them on every view
 _REGION_RE = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]")  # as the pod inspector's AUDIT_REGIONS
 
@@ -30,6 +50,11 @@ class Settings:
     port: int
     token: str
     regions: list
+    database_url: str = ""
+    litellm_url: str = ""
+    litellm_api_key: str = ""
+    tutor_model: str = "summary"
+    tutor_daily_limit: int = 50
 
 
 def _parse_regions(value) -> list:
@@ -44,15 +69,89 @@ def load_settings(env) -> Settings:
     port = int(env.get("PORT", "8080"))
     if not 0 <= port <= 65535:
         raise ValueError(f"PORT out of range: {port}")
-    return Settings(port=port, token=env.get("ASSIST_UI_TOKEN", ""), regions=_parse_regions(env.get("REGIONS", "eu-west-1")))
+    return Settings(port=port, token=env.get("ASSIST_UI_TOKEN", ""), regions=_parse_regions(env.get("REGIONS", "eu-west-1")),
+                    database_url=env.get("DATABASE_URL", ""), litellm_url=env.get("LITELLM_URL", ""),
+                    litellm_api_key=env.get("LITELLM_API_KEY", ""), tutor_model=env.get("TUTOR_MODEL", "") or "summary",
+                    tutor_daily_limit=int(env.get("TUTOR_DAILY_LIMIT", "") or "50"))
+
+
+@dataclass(frozen=True)
+class Auth:
+    """Who a request's Basic credentials name: the admin, a learner, or nobody (valid False)."""
+    learner: Learner | None
+    admin: bool
+    valid: bool
+
+
+def _parse_basic(header: str | None) -> tuple[str, str] | None:
+    """(user, password) from `Basic <base64 of user:password>`, or None when malformed."""
+    if not header or not header.startswith("Basic "):
+        return None
+    try:
+        decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    user, sep, password = decoded.partition(":")
+    return (user, password) if sep else None
+
+
+def authenticate(settings: Settings, store: Store | None, authorization: str | None) -> Auth:
+    """The admin is any user name + ASSIST_UI_TOKEN (checked first); a learner is their name + their token."""
+    credentials = _parse_basic(authorization)
+    if credentials is None:
+        return Auth(None, False, False)
+    user, password = credentials
+    if settings.token and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8")):
+        return Auth(None, True, True)
+    learner = store.verify_token(user, password) if store is not None else None
+    return Auth(learner, False, True) if learner is not None else Auth(None, False, False)
+
+
+def _corpus_root() -> Path:
+    """The image's /app/corpus, or the repository when run from a checkout."""
+    return APP_CORPUS if APP_CORPUS.is_dir() else Path(__file__).resolve().parent.parent
+
+
+class TutorUnavailable(Exception):
+    """LiteLLM is not configured, or could not be reached or understood."""
+
+
+def _litellm_post(settings: Settings, learner_name: str, body: dict) -> dict:
+    """POST a chat-completions body to LiteLLM as the tutor's model, recording the learner as the end user."""
+    if not settings.litellm_url:
+        raise TutorUnavailable("LITELLM_URL is not set")
+    request_body = {**body, "model": settings.tutor_model, "user": f"learner:{learner_name}"}
+    request = urllib.request.Request(
+        settings.litellm_url.rstrip("/") + "/v1/chat/completions", data=json.dumps(request_body).encode("utf-8"),
+        method="POST", headers={"Content-Type": "application/json",
+                                "Authorization": f"Bearer {settings.litellm_api_key}"})
+    try:
+        with urllib.request.urlopen(request, timeout=LLM_TIMEOUT) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise TutorUnavailable(type(exc).__name__) from exc
 
 
 ROUTES = ("/healthz", "/", "/api/graph")
 
 
-def make_handler(settings: Settings, page: str, collect=None):
+def make_handler(settings: Settings, page: str, collect=None, store: Store | None = None):
     lock = threading.Lock()
     cache = {"value": None, "at": 0.0}
+    chunks = corpus.load(_corpus_root())  # the corpus is in the image: load it once
+    by_id = {chunk.chunk_id: chunk for chunk in chunks}
+
+    def get_graph() -> dict:
+        """The cached graph for the tutor's context (collected when stale); no graph without a collector."""
+        if collect is None:
+            return {"graphs": []}
+        with lock:
+            if cache["value"] is None or time.monotonic() - cache["at"] >= CACHE_SECONDS:
+                try:
+                    cache["value"], cache["at"] = collect(), time.monotonic()
+                except Exception:  # noqa: BLE001 - the tutor still answers from the notes without the graph
+                    return {"graphs": []}
+            return cache["value"]
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "aws-assist-ui"
@@ -66,6 +165,21 @@ def make_handler(settings: Settings, page: str, collect=None):
 
         def _handle(self, method):
             path = urlsplit(self.path).path
+            if method == "GET" and path in ("/api/me", "/api/admin/learners"):
+                return self._learner_get(path)
+            if method == "POST" and (path == "/api/admin/learners" or _DISABLE_RE.fullmatch(path)):
+                return self._learner_post(path)
+            if path == "/api/search" and method == "GET":
+                return self._search()
+            if path == "/api/progress" and method == "GET":
+                return self._progress()
+            quiz = _QUIZ_RE.fullmatch(path)
+            if quiz and method == "POST":
+                return self._quiz(int(quiz.group(1)))
+            conversation = _CONVERSATION_RE.fullmatch(path)
+            if (path == "/api/conversations" and method in ("GET", "POST")) or (
+                    conversation and method == ("POST" if conversation.group(2) else "GET")):
+                return self._conversations(method, path, conversation)
             if method != "GET":
                 return self._send(405, {"error": "method not allowed"})
             if path not in ROUTES:
@@ -91,16 +205,229 @@ def make_handler(settings: Settings, page: str, collect=None):
                 value = cache["value"]
             return self._send(200, value)
 
-        def _authorized(self) -> bool:
-            header = self.headers.get("Authorization", "")
-            if not header.startswith("Basic "):
-                return False
+        # ------------------------------------------------ the tutor (learners only; the admin gets 403)
+
+        def _learner_only(self):
+            """The calling learner, or None after sending 503 (no store), 401 or 403 (the admin)."""
+            if self._history_unavailable():
+                return None
+            auth = self._auth()
+            if not auth.valid:
+                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+                return None
+            if auth.admin:
+                self._send(403, {"error": "admin cannot use learner routes"})
+                return None
+            return auth.learner
+
+        def _quiz(self, message_id):
+            learner = self._learner_only()
+            if learner is None:
+                return None
+            body = self._read_json_body()
+            if body is None:
+                return None
+            choice = body.get("choice")
+            if not isinstance(choice, int) or isinstance(choice, bool) or not 0 <= choice <= 3:
+                return self._send(400, {"error": "choice must be 0, 1, 2 or 3"})
+            message = store.get_message(learner.id, message_id)
+            check = message.answer.get("check") if message is not None else None
+            services = message.answer.get("services") if message is not None else None
+            if not isinstance(check, dict) or "answer_index" not in check or not message.answer.get("exam_domain") \
+                    or not isinstance(services, list) or not services:
+                return self._send(404, {"error": "no check question here"})  # checked before the choice is stored
+            if message.quiz_choice is not None:
+                return self._send(409, {"error": "already answered"})
             try:
-                decoded = base64.b64decode(header[6:].strip(), validate=True).decode("utf-8")
-            except (ValueError, UnicodeDecodeError):
+                if store.answer_quiz(learner.id, message_id, choice) is None:
+                    return self._send(404, {"error": "no check question here"})
+            except AlreadyAnswered:
+                return self._send(409, {"error": "already answered"})
+            correct = choice == check["answer_index"]
+            domain, service = message.answer["exam_domain"], message.answer["services"][0]
+            seen = next((row for row in store.progress(learner.id) if (row["domain"], row["service"]) == (domain, service)),
+                        {"quiz_correct": 0, "quiz_total": 0})
+            store.record_quiz(learner.id, domain, service, seen["quiz_correct"] + (1 if correct else 0), seen["quiz_total"] + 1)
+            return self._send(200, {"correct": correct, "answer_index": check["answer_index"],
+                                    "explanation": check.get("explanation", "")})
+
+        def _progress(self):
+            if self._history_unavailable():
+                return None
+            auth = self._auth()
+            if not auth.valid:
+                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+            learner = auth.learner
+            if auth.admin:
+                name = parse_qs(urlsplit(self.path).query).get("learner", [""])[0]
+                if not name:
+                    return self._send(400, {"error": "learner is required"})
+                learner = store.learner_by_name(name)
+                if learner is None:
+                    return self._send(404, {"error": "learner not found"})
+            rows, seen = store.progress(learner.id), store.domain_counts(learner.id)
+            domains = [{"domain": domain, "weight": weight,
+                        "quiz_correct": sum(r["quiz_correct"] for r in rows if r["domain"] == domain),
+                        "quiz_total": sum(r["quiz_total"] for r in rows if r["domain"] == domain),
+                        "topics_seen": seen.get(domain, 0)} for domain, weight in DOMAINS]
+            return self._send(200, {"domains": domains})
+
+        def _search(self):
+            auth = self._auth()
+            if not auth.valid:
+                return self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
+            query = parse_qs(urlsplit(self.path).query)
+            try:
+                k = int(query.get("k", [str(SEARCH_K)])[0])
+            except ValueError:
+                return self._send(400, {"error": "k must be an integer"})
+            k = max(0, min(k, SEARCH_MAX))  # bounded: every result carries its whole chunk text
+            return self._send(200, {"results": corpus.search(chunks, query.get("q", [""])[0], k=k)})
+
+        def _conversations(self, method, path, match):
+            learner = self._learner_only()
+            if learner is None:
+                return None
+            if path == "/api/conversations":
+                if method == "GET":
+                    return self._send(200, [c.model_dump(mode="json") for c in store.list_conversations(learner.id)])
+                return self._create_conversation(learner)
+            try:
+                conversation_id = uuid.UUID(match.group(1))
+            except ValueError:  # 36 characters of [0-9a-f-] that are not a UUID
+                return self._send(404, {"error": "conversation not found"})
+            conversation = store.get_conversation(learner.id, conversation_id)
+            if conversation is None:
+                return self._send(404, {"error": "conversation not found"})
+            if method == "GET":
+                return self._send(200, {"conversation": conversation.model_dump(mode="json"),
+                                        "messages": [m.model_dump(mode="json") for m in store.list_messages(learner.id, conversation.id)]})
+            return self._ask(learner, conversation)
+
+        def _create_conversation(self, learner):
+            body = self._read_json_body()
+            if body is None:
+                return None
+            mode, title, node_id = body.get("mode"), body.get("title", ""), body.get("node_id")
+            if not isinstance(mode, str) or not isinstance(title, str) or not (node_id is None or isinstance(node_id, str)):
+                return self._send(400, {"error": "mode and title must be strings"})
+            try:
+                conversation = store.create_conversation(learner.id, mode, title[:200], node_id)
+            except ValueError:
+                return self._send(400, {"error": "mode must be learn, quiz, compare or explain"})
+            return self._send(201, conversation.model_dump(mode="json"))
+
+        def _ask(self, learner, conversation):
+            body = self._read_json_body()
+            if body is None:
+                return None
+            question = body.get("question")
+            if not isinstance(question, str) or not 1 <= len(question) <= QUESTION_MAX or not question.strip():
+                return self._send(400, {"error": f"question must be 1 to {QUESTION_MAX} characters"})
+            if store.questions_today(learner.id) >= settings.tutor_daily_limit:
+                return self._send(429, {"error": "daily question limit reached"})
+            history = store.list_messages(learner.id, conversation.id)
+            hits = corpus.search(chunks, f"{conversation.title} {question}", k=SEARCH_K) or corpus.search(
+                chunks, "SAA-C03 exam domains Well-Architected", k=SEARCH_K)  # never ask with nothing to cite
+            retrieved = [by_id[hit["chunk_id"]] for hit in hits]
+            started = time.monotonic()
+            try:
+                answer, usage = tutor.ask(question, conversation.mode, history, retrieved, get_graph(),
+                                          lambda request_body: _litellm_post(settings, learner.name, request_body))
+            except tutor.TutorInvalid:
+                return self._send(502, {"error": "the tutor's answer did not validate"})
+            except TutorUnavailable:
+                return self._send(502, {"error": "the tutor is unavailable"})
+            latency_ms = int((time.monotonic() - started) * 1000)
+            message = store.add_message(learner.id, conversation.id, question, answer.model_dump(mode="json"),
+                                        int(answer.schema_version), settings.tutor_model,
+                                        int(usage.get("prompt_tokens", 0) or 0), int(usage.get("completion_tokens", 0) or 0),
+                                        latency_ms)
+            return self._send(201, {"message": message.model_dump(mode="json")})
+
+        # ------------------------------------------------ learners (the history store; admin = ASSIST_UI_TOKEN)
+
+        def _auth(self) -> Auth:
+            return authenticate(settings, store, self.headers.get("Authorization"))
+
+        def _history_unavailable(self) -> bool:
+            if store is None:
+                self._send(503, {"error": "history store unavailable"})
+                return True
+            return False
+
+        def _require_admin(self) -> bool:
+            """True for the admin; otherwise sends 401 (no valid login) or 403 (a learner) and returns False."""
+            auth = self._auth()
+            if not auth.valid:
+                self._send(401, {"error": "unauthorized"}, extra_headers={"WWW-Authenticate": 'Basic realm="aws-assist-ui"'})
                 return False
-            _, sep, password = decoded.partition(":")
-            return bool(sep) and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8"))
+            if not auth.admin:
+                self._send(403, {"error": "forbidden"})
+                return False
+            return True
+
+        def _read_json_body(self):
+            """The request's JSON object, or None after sending 413 or 400."""
+            try:
+                length = int(self.headers.get("Content-Length") or "")
+            except ValueError:
+                length = -1
+            if length < 0:
+                self._send(400, {"error": "invalid json"})
+                return None
+            if length > MAX_BODY:
+                self._send(413, {"error": "request body too large"})
+                return None
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                body = None
+            if not isinstance(body, dict):
+                self._send(400, {"error": "invalid json"})
+                return None
+            return body
+
+        def _learner_get(self, path):
+            if self._history_unavailable():
+                return None
+            if path == "/api/me":
+                if not self.headers.get("Authorization"):
+                    return self._send(200, {"name": None, "admin": False})
+                auth = self._auth()
+                if not auth.valid:
+                    return self._send(401, {"error": "invalid credentials"})
+                return self._send(200, {"name": auth.learner.name if auth.learner else None, "admin": auth.admin})
+            if self._require_admin():
+                return self._send(200, [{"name": learner.name, "disabled": learner.disabled} for learner in store.list_learners()])
+            return None
+
+        def _learner_post(self, path):
+            if self._history_unavailable() or not self._require_admin():
+                return None
+            match = _DISABLE_RE.fullmatch(path)
+            if match:
+                name = match.group(1)
+                if store.disable_learner(name) is None:
+                    return self._send(404, {"error": "learner not found"})
+                return self._send(200, {"name": name, "disabled": True})
+            body = self._read_json_body()
+            if body is None:
+                return None
+            name = body.get("name")
+            if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+                return self._send(400, {"error": "invalid name"})
+            try:
+                learner, token = store.create_learner(name)
+            except DuplicateLearner:
+                return self._send(409, {"error": "learner exists"})
+            except ValueError:
+                return self._send(400, {"error": "invalid name"})
+            return self._send(201, {"name": learner.name, "token": token})  # the only time the token is shown
+
+        def _authorized(self) -> bool:
+            """The page and the graph: the admin or an enabled learner (authenticate checks both)."""
+            return self._auth().valid
 
         def _send(self, status, payload, content_type="application/json; charset=utf-8", extra_headers=None):
             body = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode("utf-8")
@@ -143,7 +470,8 @@ def main() -> None:
 
     client = aws.AwsClient(os.environ)
     page = (here / "index.html").read_text(encoding="utf-8")
-    handler = make_handler(settings, page, lambda: graph.collect(client, settings.regions))
+    history = PostgresStore(settings.database_url) if settings.database_url else None  # applies schema.sql
+    handler = make_handler(settings, page, lambda: graph.collect(client, settings.regions), store=history)
     server = ThreadingHTTPServer(("0.0.0.0", settings.port), handler)
     print(f"aws-assist-ui listening on port {settings.port}", flush=True)
     server.serve_forever()

@@ -1,8 +1,8 @@
 #
 # The AWS assist UI (aws-assist-ui/README.md): a read-only diagram of the cluster's AWS resources and their links.
-# aws-assist-ui/deploy/up.sh applies the Secret aws-assist-ui (token = LITELLM_MASTER_KEY) and the ConfigMap
-# aws-assist-ui-app (aws-assist-ui/app.py, graph.py, index.html and pod-inspector/aws.py), then this file with
-# __CHECKSUM__ (the code's sha256, so a code change rolls the pod) and __REGIONS__ replaced. Its AWS access is the
+# aws-assist-ui/deploy/up.sh applies the Secret aws-assist-ui (token = LITELLM_MASTER_KEY; database_url, the history
+# database's URL or empty), then this file with
+# __IMAGE__ (AWS_ASSIST_UI_IMAGE, built from aws-assist-ui/Dockerfile) and __REGIONS__ replaced. Its AWS access is the
 # read-only Pod Identity role aws-assist-ui (terraform/iam.tf); it never calls the Kubernetes API, so no RBAC. The
 # public load balancer is aws-assist-ui/deploy/public.yaml (dev with a token only). Without it:
 #   kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80
@@ -35,8 +35,6 @@ spec:
     metadata:
       labels:
         app: aws-assist-ui
-      annotations:
-        checksum/config: "__CHECKSUM__"
     spec:
       serviceAccountName: aws-assist-ui
       securityContext:
@@ -44,7 +42,7 @@ spec:
         runAsUser: 65534
       containers:
         - name: aws-assist-ui
-          image: python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          image: __IMAGE__
           command: ["python", "-B", "/app/app.py"]
           ports:
             - containerPort: 8080
@@ -56,10 +54,23 @@ spec:
                   key: token
             - name: REGIONS
               value: "__REGIONS__"
-          volumeMounts:
-            - name: app
-              mountPath: /app
-              readOnly: true
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: aws-assist-ui
+                  key: database_url
+            # The tutor asks LiteLLM (namespace llm) with the master key, recording each learner as the end user.
+            - name: LITELLM_URL
+              value: "http://litellm.llm.svc.cluster.local:4000"
+            - name: LITELLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aws-assist-ui
+                  key: token
+            - name: TUTOR_MODEL
+              value: "summary"
+            - name: TUTOR_DAILY_LIMIT
+              value: "50"
           readinessProbe:
             httpGet:
               path: /healthz
@@ -82,10 +93,6 @@ spec:
               memory: 48Mi
             limits:
               memory: 128Mi
-      volumes:
-        - name: app
-          configMap:
-            name: aws-assist-ui-app
 ---
 apiVersion: v1
 kind: Service

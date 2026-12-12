@@ -1,0 +1,6 @@
+*
+!aws-assist-ui/
+!pod-inspector/aws.py
+!docs/
+!README.md
+!pod-inspector/README.md

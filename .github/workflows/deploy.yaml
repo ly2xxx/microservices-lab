@@ -280,6 +280,15 @@ jobs:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: bash ./flixtube/deploy/push-images.sh
 
+      # The AWS assist UI's image (aws-assist-ui/Dockerfile, pydantic and psycopg); its tag is this commit.
+      - name: Build and push AWS assist UI image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          VERSION: ${{ github.sha }}
+        run: |
+          image="$(aws-assist-ui/deploy/build-image.sh)"
+          echo "AWS_ASSIST_UI_IMAGE=${image}" >> "$GITHUB_ENV"
+
       - name: Update kubeconfig for EKS
         run: |
           aws eks update-kubeconfig \
@@ -338,6 +347,9 @@ jobs:
           AWS_ASSIST_UI_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
           DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
           REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
+          AWS_ASSIST_UI_IMAGE: ${{ env.AWS_ASSIST_UI_IMAGE }}
+          S3_BUCKET: ${{ env.S3_BUCKET }}
+          S3_AWS_REGION: ${{ env.S3_AWS_REGION }}
         run: bash aws-assist-ui/deploy/up.sh
 
       - name: Seed database fixture (idempotent)
@@ -408,6 +420,14 @@ jobs:
         run: |
           aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME" \
             || echo "Cluster not reachable; continuing with Terraform destroy."
+
+      # Before anything is deleted: the tutor's history (database aws_assist) to S3; the next deploy restores it.
+      # A failed backup warns and the destroy goes on (a stuck destroy keeps billing).
+      - name: Back up AWS assist history
+        env:
+          S3_BUCKET: ${{ env.S3_BUCKET }}
+          S3_AWS_REGION: ${{ env.S3_AWS_REGION }}
+        run: bash aws-assist-ui/deploy/backup.sh || echo "::warning::AWS assist history was not backed up"
 
       - name: Delete gco dev instances (releases their load balancers)
         run: ALL=1 bash ./gco-dev/deploy/sweep.sh || echo "No gco dev instances to delete."

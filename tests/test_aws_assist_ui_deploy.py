@@ -111,10 +111,16 @@ def test_aws_assist_ui_namespace_and_service_account():
 
 def test_aws_assist_ui_deployment_env_and_command():
     d = _doc(MANIFEST, "Deployment", "aws-assist-ui")
-    for part in ("namespace: aws-assist", "replicas: 1", "app: aws-assist-ui", 'checksum/config: "__CHECKSUM__"',
-                 "serviceAccountName: aws-assist-ui", 'command: ["python", "-B", "/app/app.py"]', "- containerPort: 8080",
-                 "mountPath: /app", "readOnly: true", "name: aws-assist-ui-app"):
+    assert re.search(r"- name: DATABASE_URL\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: aws-assist-ui\n\s+key: database_url\n", d)
+    assert re.search(r"- name: LITELLM_URL\n\s+value: \"http://litellm\.llm\.svc\.cluster\.local:4000\"\n", d)
+    assert re.search(r"- name: LITELLM_API_KEY\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: aws-assist-ui\n\s+key: token\n", d)
+    assert re.search(r"- name: TUTOR_MODEL\n\s+value: \"summary\"\n", d)
+    assert re.search(r"- name: TUTOR_DAILY_LIMIT\n\s+value: \"50\"\n", d)
+    for part in ("namespace: aws-assist", "replicas: 1", "app: aws-assist-ui", "image: __IMAGE__",
+                 "serviceAccountName: aws-assist-ui", 'command: ["python", "-B", "/app/app.py"]', "- containerPort: 8080"):
         assert part in d, part
+    for gone in ("__CHECKSUM__", "checksum/config", "configMap:", "volumeMounts:", "aws-assist-ui-app"):
+        assert gone not in d, gone  # the code is in the image now
     assert re.search(r"- name: ASSIST_UI_TOKEN\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: aws-assist-ui\n\s+key: token\n", d)
     assert re.search(r"- name: REGIONS\n\s+value: \"__REGIONS__\"\n", d)
     for probe in ("readinessProbe", "livenessProbe"):
@@ -150,8 +156,8 @@ def test_aws_assist_ui_public_service():
         assert part in public, part
 
 
-def test_aws_assist_ui_uses_pod_inspector_image():
-    assert _line(_read(MANIFEST), "image:") == _line(_read("pod-inspector/deploy/pod-inspector.yaml"), "image:")
+def test_aws_assist_ui_image_is_the_deploy_placeholder():
+    assert _line(_read(MANIFEST), "image:") == "image: __IMAGE__"
 
 
 # ---------------------------------------------------------------- the up and down scripts (fake kubectl)
@@ -165,6 +171,8 @@ done
 case "$*" in
   "get namespace"*) exit 1 ;;
   "get service aws-assist-ui-public"*) printf '%s' "$FAKE_HOSTNAME" ;;
+  "get statefulset litellm-db -n llm"*) [ "${LITELLM_DB_EXISTS:-}" = 1 ] || exit 1 ;;
+  "exec "*) cat > "$RECORD/$n.stdin" ;;
 esac
 exit 0
 """
@@ -199,32 +207,28 @@ def _stdin_docs(record: Path) -> list:
     return [c["stdin"] for c in _calls(record) if c["stdin"]]
 
 
+IMAGE = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/aws-assist-ui:abc123"
+
+
 def _up(tmp_path, env, hostname=""):
     bin_dir, record, _ = _fake_kubectl(tmp_path, hostname)
+    env = {"AWS_ASSIST_UI_IMAGE": IMAGE, **env}  # the deploy always passes the image it built
     return _run_script("aws-assist-ui/deploy/up.sh", env, bin_dir, record, hostname), record
 
 
-def test_aws_assist_ui_up_configmap_contains_four_files(tmp_path):
+def test_aws_assist_ui_up_applies_no_configmap_and_deletes_the_old_one(tmp_path):
     proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "production", "AWS_ASSIST_UI_TOKEN": "tok"})
     assert proc.returncode == 0, proc.stderr
-    [configmap] = [d for d in _stdin_docs(record) if "kind: ConfigMap" in d]
-    for key in ("app.py", "graph.py", "index.html", "aws.py"):
-        assert re.search(rf"^  {re.escape(key)}: \|-?$", configmap, re.M), key
-    assert "class AwsClient" in configmap and "def build_graph" in configmap
-    # Byte for byte, without PyYAML: each key's block, de-indented, is the file.
-    blocks = re.split(r"^  ([\w.]+): \|-?\n", configmap.split("data:\n", 1)[1], flags=re.M)[1:]
-    values = {key: "".join(line[4:] + "\n" for line in body.splitlines()) for key, body in zip(blocks[::2], blocks[1::2])}
-    for key, path in (("app.py", "aws-assist-ui/app.py"), ("graph.py", "aws-assist-ui/graph.py"),
-                      ("index.html", "aws-assist-ui/index.html"), ("aws.py", "pod-inspector/aws.py")):
-        assert values[key] == _read(path), key
+    assert not [d for d in _stdin_docs(record) if "kind: ConfigMap" in d]
+    assert ["delete", "configmap", "aws-assist-ui-app", "-n", "aws-assist", "--ignore-not-found"] in [c["args"] for c in _calls(record)]
 
 
-def test_aws_assist_ui_up_replaces_regions_and_checksum(tmp_path):
+def test_aws_assist_ui_up_replaces_regions_and_image(tmp_path):
     proc, record = _up(tmp_path, {"REGIONS": "eu-west-1,us-east-1", "DEPLOY_PROFILE": "production"})
     assert proc.returncode == 0, proc.stderr
     [deployment] = [d for d in _stdin_docs(record) if "kind: Deployment" in d]
     assert 'value: "eu-west-1,us-east-1"' in deployment and "__REGIONS__" not in deployment
-    assert re.search(r'checksum/config: "[0-9a-f]{64}"', deployment) and "__CHECKSUM__" not in deployment
+    assert f"image: {IMAGE}" in deployment and "__IMAGE__" not in deployment
     assert ["rollout", "status", "deployment/aws-assist-ui", "-n", "aws-assist", "--timeout=180s"] in [c["args"] for c in _calls(record)]
 
 
@@ -247,7 +251,8 @@ def test_aws_assist_ui_up_never_prints_token(tmp_path, profile):
     assert not [c for c in _calls(record) if token in " ".join(c["args"])]
 
 
-@pytest.mark.parametrize("env", [{"REGIONS": "not-a-region"}, {"REGIONS": "eu-west-1;rm"}, {"DEPLOY_PROFILE": "staging"}])
+@pytest.mark.parametrize("env", [{"REGIONS": "not-a-region"}, {"REGIONS": "eu-west-1;rm"}, {"DEPLOY_PROFILE": "staging"},
+                                 {"AWS_ASSIST_UI_IMAGE": ""}, {"AWS_ASSIST_UI_IMAGE": "repo/x:1|rm"}])
 def test_aws_assist_ui_up_rejects_bad_settings_before_kubectl(tmp_path, env):
     proc, record = _up(tmp_path, env)
     assert proc.returncode == 2 and _calls(record) == []
@@ -294,7 +299,7 @@ def test_aws_assist_ui_down_deletes_namespace(tmp_path):
         ["delete", "namespace", "aws-assist", "--ignore-not-found", "--wait=true", "--timeout=300s"]]
 
 
-@pytest.mark.parametrize("script", ["aws-assist-ui/deploy/up.sh", "aws-assist-ui/deploy/down.sh"])
+@pytest.mark.parametrize("script", ["aws-assist-ui/deploy/up.sh", "aws-assist-ui/deploy/down.sh", "aws-assist-ui/deploy/db.sh"])
 def test_scripts_are_executable_and_parse(script):
     assert os.access(REPO_ROOT / script, os.X_OK)
     assert subprocess.run(["bash", "-n", script], cwd=REPO_ROOT, capture_output=True).returncode == 0
@@ -382,7 +387,87 @@ def test_settings_doc_rows_and_allowed_users():
 def test_aws_assist_ui_up_public_poll_reads_sixty_times_without_a_last_sleep(tmp_path):
     bin_dir, record, _ = _fake_kubectl(tmp_path, "")
     (bin_dir / "sleep").write_text('#!/usr/bin/env bash\necho x >> "$RECORD/sleeps"\n')
-    proc = _run_script("aws-assist-ui/deploy/up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"}, bin_dir, record)
+    proc = _run_script("aws-assist-ui/deploy/up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok",
+                                                       "AWS_ASSIST_UI_IMAGE": IMAGE}, bin_dir, record)
     reads = [c for c in _calls(record) if c["args"][:3] == ["get", "service", "aws-assist-ui-public"]]
     assert proc.returncode == 1 and len(reads) == 60
     assert len((record / "sleeps").read_text().split()) == 59
+
+
+# ---------------------------------------------------------------- the history database (aws-assist-ui/deploy/db.sh)
+
+URL_RE = re.compile(r"postgresql://aws_assist:[0-9a-f]{48}@litellm-db\.llm\.svc\.cluster\.local:5432/aws_assist")
+
+
+def _secret_values(record: Path) -> dict:
+    [secret] = [d for d in _stdin_docs(record) if "kind: Secret" in d]
+    return {key: base64.b64decode(value).decode() for key, value in re.findall(r'^  (\w+): "([^"]*)"$', secret, re.M)}
+
+
+def test_db_script_create_prints_only_connection_url(tmp_path):
+    bin_dir, record, _ = _fake_kubectl(tmp_path)
+    proc = subprocess.run(["bash", "aws-assist-ui/deploy/db.sh", "create"], cwd=REPO_ROOT, capture_output=True, text=True,
+                          timeout=60, env={**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                                           "RECORD": str(record), "LITELLM_DB_EXISTS": "1"})
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stderr == ""
+    lines = proc.stdout.splitlines()
+    assert len(lines) == 1 and URL_RE.fullmatch(lines[0]), proc.stdout
+    password = lines[0].split(":")[2].split("@")[0]
+    [sql_call] = [c for c in _calls(record) if c["args"][0] == "exec"]
+    assert sql_call["args"][:8] == ["exec", "-i", "-n", "llm", "statefulset/litellm-db", "-c", "postgres", "--"]
+    assert "CREATE ROLE aws_assist" in sql_call["stdin"] and "CREATE DATABASE aws_assist OWNER aws_assist" in sql_call["stdin"]
+    assert f"PASSWORD '{password}'" in sql_call["stdin"]
+    assert not [c for c in _calls(record) if password in " ".join(c["args"])]  # only on stdin, never an argument
+
+
+def _db(tmp_path, command, exists):
+    bin_dir, record, _ = _fake_kubectl(tmp_path)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "RECORD": str(record)}
+    if exists:
+        env["LITELLM_DB_EXISTS"] = "1"
+    return subprocess.run(["bash", "aws-assist-ui/deploy/db.sh", *command], cwd=REPO_ROOT, capture_output=True,
+                          text=True, timeout=60, env=env), record
+
+
+def test_db_script_drop_without_litellm_db_exits_zero(tmp_path):
+    proc, record = _db(tmp_path, ["drop"], exists=False)
+    assert proc.returncode == 0 and proc.stdout == ""
+    assert not [c for c in _calls(record) if c["args"][0] == "exec"]
+
+
+def test_db_script_drop_and_usage(tmp_path):
+    proc, record = _db(tmp_path, ["drop"], exists=True)
+    assert proc.returncode == 0 and proc.stdout == ""
+    [sql_call] = [c for c in _calls(record) if c["args"][0] == "exec"]
+    assert "DROP DATABASE IF EXISTS aws_assist" in sql_call["stdin"] and "DROP ROLE IF EXISTS aws_assist" in sql_call["stdin"]
+    for bad in ([], ["create", "extra"], ["delete"]):
+        assert _db(tmp_path, bad, exists=True)[0].returncode == 2, bad
+    proc, _ = _db(tmp_path, ["create"], exists=False)
+    assert proc.returncode == 1 and proc.stdout == ""
+
+
+def test_up_writes_database_url_secret_from_db_script(tmp_path):
+    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "production", "AWS_ASSIST_UI_TOKEN": "tok", "LITELLM_DB_EXISTS": "1"})
+    assert proc.returncode == 0, proc.stderr
+    values = _secret_values(record)
+    assert values["token"] == "tok" and URL_RE.fullmatch(values["database_url"])
+
+
+def test_up_writes_empty_database_url_when_litellm_db_absent(tmp_path):
+    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "production", "AWS_ASSIST_UI_TOKEN": "tok"})
+    assert proc.returncode == 0, proc.stderr
+    assert _secret_values(record)["database_url"] == ""
+    assert not [c for c in _calls(record) if c["args"][0] == "exec"]
+
+
+def test_up_does_not_print_database_url(tmp_path):
+    summary = tmp_path / "summary.md"
+    summary.write_text("")
+    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok", "LITELLM_DB_EXISTS": "1",
+                                  "GITHUB_STEP_SUMMARY": str(summary)}, hostname="abc.elb.amazonaws.com")
+    assert proc.returncode == 0, proc.stderr
+    url = _secret_values(record)["database_url"]
+    for text in (proc.stdout, proc.stderr, summary.read_text()):
+        assert "postgresql://" not in text and "database_url=" not in text and url not in text
+    assert not [c for c in _calls(record) if "postgresql://" in " ".join(c["args"])]

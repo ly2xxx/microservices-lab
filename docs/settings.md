@@ -90,6 +90,12 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `AWS_ENDPOINT_URL` | no | none (real AWS) | pod-inspector, aws-assist-ui | Replaces every AWS host of the cost audit; used by tests with a fake AWS server. In the cluster the audit's credentials come from EKS Pod Identity. |
 | `ASSIST_UI_TOKEN` | no | none (no login) | aws-assist-ui | Login password for the AWS assist UI (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `aws-assist-ui`. |
 | `REGIONS` | no | `eu-west-1` (the deploy passes `AWS_REGION`,`S3_AWS_REGION`) | aws-assist-ui | Comma-separated regions the AWS assist UI draws. |
+| `DATABASE_URL` | no | empty (no history) | aws-assist-ui | The tutor's history database (learners, conversations), from Secret `aws-assist-ui` key `database_url`, which `aws-assist-ui/deploy/up.sh` fills (database and role `aws_assist`) when the LiteLLM Postgres exists. Empty: the learner and history routes answer `503`; the diagram still works. |
+| `LITELLM_URL` | no | `http://litellm.llm.svc.cluster.local:4000` (manifest); empty (no tutor) | aws-assist-ui | Where the tutor asks its model (LiteLLM's OpenAI-compatible `/v1/chat/completions`). Empty: questions answer `502`. |
+| `LITELLM_API_KEY` | no | from Secret `aws-assist-ui` key `token` | aws-assist-ui | The key the tutor sends LiteLLM (`LITELLM_MASTER_KEY`); each learner is recorded as the request's end user. |
+| `TUTOR_MODEL` | no | `summary` | aws-assist-ui | The LiteLLM model alias the tutor asks. |
+| `TUTOR_DAILY_LIMIT` | no | `50` | aws-assist-ui | Questions one learner may ask per UTC day; more answer `429`. |
+| `AWS_ASSIST_UI_IMAGE` | yes | set by the deploy | deploy, aws-assist-ui | Not a setting: the versioned ECR image the deploy workflow builds and pushes (step `Build and push AWS assist UI image`) and `aws-assist-ui/deploy/up.sh` runs. |
 
 ## gco dev instance settings
 
