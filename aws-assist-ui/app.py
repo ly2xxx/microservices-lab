@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 import time
+import traceback
 import urllib.error
 import urllib.request
 import uuid
@@ -23,6 +24,8 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.py sit beside this file
 import corpus  # noqa: E402
@@ -156,12 +159,27 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
     class Handler(BaseHTTPRequestHandler):
         server_version = "aws-assist-ui"
         sys_version = ""
+        _started = False  # set by _send: after that, an error can only be logged
 
         def __getattr__(self, name):
             # BaseHTTPRequestHandler looks up do_<METHOD>; every method goes through _handle (non-GET -> 405).
             if name.startswith("do_"):
-                return lambda: self._handle(name[3:])
+                return lambda: self._dispatch(name[3:])
             raise AttributeError(name)
+
+        def _dispatch(self, method: str) -> None:
+            """Every request gets a JSON answer: an escaped exception would close the socket with no response (the
+            browser's "Failed to fetch"). The traceback goes to the pod log; the reply names only the class."""
+            try:
+                self._handle(method)
+            except psycopg.Error as exc:
+                traceback.print_exc()
+                if not self._started:
+                    self._send(503, {"error": f"history store error: {type(exc).__name__}"})
+            except Exception as exc:  # noqa: BLE001 - the last resort for any route
+                traceback.print_exc()
+                if not self._started:
+                    self._send(500, {"error": f"internal error: {type(exc).__name__}"})
 
         def _handle(self, method):
             path = urlsplit(self.path).path
@@ -431,6 +449,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
 
         def _send(self, status, payload, content_type="application/json; charset=utf-8", extra_headers=None):
             body = payload.encode("utf-8") if isinstance(payload, str) else json.dumps(payload).encode("utf-8")
+            self._started = True
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
