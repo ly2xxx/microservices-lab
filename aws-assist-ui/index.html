@@ -146,7 +146,7 @@
     </div>
     <div id="conversations">
       <h2>Conversations</h2>
-      <label>Mode <select id="mode">
+      <label for="mode">Mode <select id="mode">
         <option value="learn" selected>learn</option>
         <option value="quiz">quiz</option>
         <option value="compare">compare</option>
@@ -308,6 +308,48 @@ function viewAsVisibility(name) {
 
 function viewAsBannerText(name) {
   return name ? `Viewing as ${name} (read-only)` : "";
+}
+
+// Applies a view-as choice to the page (doc is the document, or a stand-in in tests).
+function applyViewAs(doc, name) {
+  const state = viewAsVisibility(name);
+  doc.getElementById("progress").hidden = !state.progress;
+  doc.getElementById("conversations").hidden = !state.conversations;
+  doc.getElementById("tutor-main").hidden = !state.tutorMain;
+  const banner = doc.getElementById("view-as-banner");
+  banner.hidden = !state.banner;
+  banner.textContent = viewAsBannerText(name);
+  doc.getElementById("new-conversation").hidden = !state.newConversation;
+  const modeLabel = doc.querySelector('label[for="mode"]');
+  if (modeLabel) modeLabel.hidden = !state.modeLabel;
+  doc.getElementById("ask").hidden = !state.ask;
+  for (const button of doc.querySelectorAll("[data-check-answer]")) {
+    button.hidden = !state.checkButtons;
+  }
+}
+
+function populateViewAs(doc, learners) {
+  const select = doc.getElementById("view-as");
+  const previous = select.value;
+  const options = viewAsOptions(learners);
+  select.replaceChildren();
+  for (const option of options) {
+    const element = doc.createElement("option");
+    element.value = option.value;
+    element.textContent = option.label;
+    select.appendChild(element);
+  }
+  select.value = options.some((option) => option.value === previous) ? previous : "";
+  applyViewAs(doc, select.value);
+}
+
+function selectedLearnerName(doc) {
+  const select = doc.getElementById("view-as");
+  return select ? (select.value || "") : "";
+}
+
+function learnerQuery(me, doc) {
+  return viewAsQuery(me, selectedLearnerName(doc));
 }
 
 // The admin gives a learner a new token (POST /api/admin/learners/<name>/token): shown once.
@@ -524,7 +566,7 @@ if (typeof document !== "undefined") {
   }
 
   async function loadProgress() {
-    try { renderProgress(await api("/api/progress")); } catch (e) { /* the strip stays as it was */ }
+    try { renderProgress(await api("/api/progress" + learnerQuery(currentMe, document))); } catch (e) { /* the strip stays as it was */ }
   }
 
   function conversationLabel(conversation) {
@@ -545,7 +587,7 @@ if (typeof document !== "undefined") {
   }
 
   async function loadConversations() {
-    renderConversations(await api("/api/conversations"));
+    renderConversations(await api("/api/conversations" + learnerQuery(currentMe, document)));
   }
 
   function renderAnswer(message) {
@@ -618,6 +660,8 @@ if (typeof document !== "undefined") {
     submit.type = "submit";
     const result = element("p", message.quiz_choice !== null && message.quiz_choice !== undefined ? "You answered this one." : "", "muted");
     submit.disabled = message.quiz_choice !== null && message.quiz_choice !== undefined;
+    submit.setAttribute("data-check-answer", "");  // hidden in view-as (applyViewAs)
+    submit.hidden = !!selectedLearnerName(document);
     form.append(fieldset, submit, result);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -643,13 +687,14 @@ if (typeof document !== "undefined") {
 
   async function openConversation(id) {
     openConversationId = id;
-    const body = await api("/api/conversations/" + id);
+    const conversationId = id;
+    const body = await api("/api/conversations/" + conversationId + learnerQuery(currentMe, document));
     const box = $("messages");
     box.replaceChildren();
     box.classList.remove("muted");
     for (const message of body.messages) box.appendChild(renderMessage(message));
     if (!body.messages.length) box.appendChild(element("p", "Ask your first question below.", "muted"));
-    $("ask").hidden = false;
+    $("ask").hidden = !!selectedLearnerName(document);  // never in view-as: it is read-only
     loadConversations();  // re-marks the open one
     return body;
   }
@@ -702,6 +747,10 @@ if (typeof document !== "undefined") {
     const admin = !!currentMe.admin;
     $("learners").hidden = !admin;
     for (const id of ["progress", "conversations", "tutor-main"]) $(id).hidden = admin;  // the admin cannot ask
+    if (!admin) {  // only the admin views as someone else
+      $("view-as").hidden = true;
+      $("view-as-banner").hidden = true;
+    }
     if (admin) {
       loadLearners();
     } else if (canExplain(currentMe)) {
@@ -751,7 +800,9 @@ if (typeof document !== "undefined") {
   async function loadLearners() {
     const list = $("learner-list");
     list.replaceChildren();
-    for (const learner of await api("/api/admin/learners")) list.appendChild(learnerRow(learner));
+    const learners = await api("/api/admin/learners");
+    for (const learner of learners) list.appendChild(learnerRow(learner));
+    populateViewAs(document, learners);  // every learner, disabled ones too
   }
 
   async function addLearner(name) {
@@ -761,7 +812,7 @@ if (typeof document !== "undefined") {
       const body = await api("/api/admin/learners", { body: { name } });
       // Shown once: the server keeps only its SHA-256.
       output.textContent = "Token for " + body.name + " (shown once, give it to them now): " + body.token;
-      $("learner-list").appendChild(learnerRow({ name: body.name, disabled: false }));
+      loadLearners();  // the list and the view-as choices
       $("learner-name").value = "";
     } catch (error) {
       output.textContent = error.status === 409 ? "duplicate learner" : error.message;
@@ -806,6 +857,15 @@ if (typeof document !== "undefined") {
     event.preventDefault();
     const question = $("question").value.trim();
     if (question && openConversationId) ask(question);
+  });
+  $("view-as").addEventListener("change", (event) => {
+    applyViewAs(document, event.target.value);
+    openConversationId = null;
+    $("messages").replaceChildren(element("p", "Pick a conversation to read it.", "muted"));
+    if (event.target.value) {
+      loadProgress();
+      loadConversations();
+    }
   });
   $("add-learner-form").addEventListener("submit", (event) => {
     event.preventDefault();
