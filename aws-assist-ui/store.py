@@ -12,6 +12,7 @@ import hmac
 import itertools
 import re
 import secrets
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -27,6 +28,7 @@ from models import Conversation, Learner, Message
 LEARNER_NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 MODES = ("learn", "quiz", "compare", "explain")
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
+SESSION_SECONDS = 43200  # a login session lasts 12 hours
 CONNECT_TIMEOUT = 10  # seconds: an unreachable database fails the request instead of hanging it
 
 
@@ -78,6 +80,17 @@ class Store:
         """A new token for the learner (the old one stops working), re-enabled; None for an unknown name."""
         raise NotImplementedError
 
+    def create_session(self, learner_id: int | None, admin: bool) -> str:
+        """A login session (the cookie's token, stored as SHA-256) for SESSION_SECONDS; deletes expired ones."""
+        raise NotImplementedError
+
+    def session(self, token: str) -> tuple[Learner | None, bool] | None:
+        """(learner, admin) for a live session; None when missing, expired, or the learner is disabled."""
+        raise NotImplementedError
+
+    def delete_session(self, token: str) -> None:
+        raise NotImplementedError
+
     def create_conversation(self, learner_id: int, mode: str, title: str, node_id: str | None = None) -> Conversation:
         raise NotImplementedError
 
@@ -125,6 +138,7 @@ class MemoryStore(Store):
         self._progress: dict[tuple[int, str, str], dict] = {}
         self._ids = itertools.count(1)
         self._message_ids = itertools.count(1)
+        self._sessions: dict[str, tuple[int | None, bool, float]] = {}  # token hash -> (learner id, admin, expires)
 
     def create_learner(self, name: str) -> tuple[Learner, str]:
         _check_name(name)
@@ -153,6 +167,7 @@ class MemoryStore(Store):
         if learner is None:
             return None
         self._learners[learner.id] = learner.model_copy(update={"disabled": True})
+        self._end_sessions(learner.id)
         return self._learners[learner.id]
 
     def reset_token(self, name: str) -> tuple[Learner, str] | None:
@@ -161,8 +176,41 @@ class MemoryStore(Store):
                 token = secrets.token_urlsafe(24)
                 self._token_hashes[learner_id] = _hash(token)
                 self._learners[learner_id] = learner.model_copy(update={"disabled": False})
+                self._end_sessions(learner_id)
                 return self._learners[learner_id], token
         return None
+
+    def _end_sessions(self, learner_id: int) -> None:
+        for key in [k for k, (owner, _, _) in self._sessions.items() if owner == learner_id]:
+            del self._sessions[key]
+
+    def create_session(self, learner_id: int | None, admin: bool) -> str:
+        token = secrets.token_urlsafe(24)
+        now = time.time()
+        for key in [k for k, (_, _, expires) in self._sessions.items() if expires <= now]:
+            del self._sessions[key]
+        self._sessions[_hash(token)] = (learner_id, admin, now + SESSION_SECONDS)
+        return token
+
+    def session(self, token: str) -> tuple[Learner | None, bool] | None:
+        key = _hash(token)
+        found = self._sessions.get(key)
+        if found is None:
+            return None
+        learner_id, admin, expires = found
+        if expires <= time.time():
+            del self._sessions[key]
+            return None
+        if admin:
+            return None, True
+        learner = self._learners.get(learner_id)
+        if learner is None or learner.disabled:
+            del self._sessions[key]
+            return None
+        return learner, False
+
+    def delete_session(self, token: str) -> None:
+        self._sessions.pop(_hash(token), None)
 
     def create_conversation(self, learner_id: int, mode: str, title: str, node_id: str | None = None) -> Conversation:
         _check_mode(mode)
@@ -281,18 +329,55 @@ class PostgresStore(Store):
 
     def disable_learner(self, name: str) -> Learner | None:
         with self._tx(None, True) as cur:
-            cur.execute("UPDATE learners SET disabled = true WHERE name = %s RETURNING id, name, disabled, created_at",
-                        (name,))
+            # One statement: disabling also ends the learner's sessions.
+            cur.execute("WITH updated AS (UPDATE learners SET disabled = true WHERE name = %s "
+                        "RETURNING id, name, disabled, created_at), "
+                        "ended AS (DELETE FROM sessions WHERE learner_id IN (SELECT id FROM updated)) "
+                        "SELECT id, name, disabled, created_at FROM updated", (name,))
             row = cur.fetchone()
         return Learner(**row) if row else None
 
     def reset_token(self, name: str) -> tuple[Learner, str] | None:
         token = secrets.token_urlsafe(24)
         with self._tx(None, True) as cur:
-            cur.execute("UPDATE learners SET token_sha256 = %s, disabled = false WHERE name = %s "
-                        "RETURNING id, name, disabled, created_at", (_hash(token), name))
+            # One statement: a new token also ends the learner's sessions.
+            cur.execute("WITH updated AS (UPDATE learners SET token_sha256 = %s, disabled = false WHERE name = %s "
+                        "RETURNING id, name, disabled, created_at), "
+                        "ended AS (DELETE FROM sessions WHERE learner_id IN (SELECT id FROM updated)) "
+                        "SELECT id, name, disabled, created_at FROM updated", (_hash(token), name))
             row = cur.fetchone()
         return (Learner(**row), token) if row else None
+
+    def create_session(self, learner_id: int | None, admin: bool) -> str:
+        token = secrets.token_urlsafe(24)
+        with self._tx(learner_id, admin) as cur:
+            cur.execute("DELETE FROM sessions WHERE expires_at <= now()")
+            cur.execute("INSERT INTO sessions (token_sha256, learner_id, admin, expires_at) "
+                        "VALUES (%s, %s, %s, now() + (%s * interval '1 second'))",
+                        (_hash(token), learner_id, admin, SESSION_SECONDS))
+        return token
+
+    def session(self, token: str) -> tuple[Learner | None, bool] | None:
+        with self._tx(None, True) as cur:
+            cur.execute("SELECT learner_id, admin, expires_at FROM sessions WHERE token_sha256 = %s", (_hash(token),))
+            row = cur.fetchone()
+            if row is None:
+                return None
+            if row["expires_at"] <= datetime.now(timezone.utc):
+                cur.execute("DELETE FROM sessions WHERE token_sha256 = %s", (_hash(token),))
+                return None
+            if row["admin"]:
+                return None, True
+            cur.execute("SELECT id, name, disabled, created_at FROM learners WHERE id = %s", (row["learner_id"],))
+            learner = cur.fetchone()
+            if learner is None or learner["disabled"]:
+                cur.execute("DELETE FROM sessions WHERE token_sha256 = %s", (_hash(token),))
+                return None
+        return Learner(**learner), False
+
+    def delete_session(self, token: str) -> None:
+        with self._tx(None, True) as cur:
+            cur.execute("DELETE FROM sessions WHERE token_sha256 = %s", (_hash(token),))
 
     def create_conversation(self, learner_id: int, mode: str, title: str, node_id: str | None = None) -> Conversation:
         _check_mode(mode)
