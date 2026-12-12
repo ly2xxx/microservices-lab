@@ -57,6 +57,9 @@ fi
 # The login token and the database URL, through stdin (base64, so no character in them can break the YAML).
 token_b64="$(printf '%s' "$token" | base64 | tr -d '\n')"
 database_url_b64="$(printf '%s' "$database_url" | base64 | tr -d '\n')"
+# The pod reads the Secret only at start; this hash in its template restarts it when a value changes (db.sh sets a
+# new password every deploy, and re-running the same commit would otherwise apply an identical Deployment).
+secret_sha256="$(printf '%s\n%s' "$token_b64" "$database_url_b64" | sha256sum | cut -c1-64)"
 kubectl apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Secret
@@ -71,7 +74,8 @@ EOF
 # The code used to ship in a ConfigMap; it is in the image now.
 kubectl delete configmap aws-assist-ui-app -n "$namespace" --ignore-not-found >/dev/null
 
-sed -e "s|__IMAGE__|${image}|g" -e "s|__REGIONS__|${regions}|g" aws-assist-ui/deploy/aws-assist-ui.yaml | kubectl apply -f - >/dev/null
+sed -e "s|__IMAGE__|${image}|g" -e "s|__REGIONS__|${regions}|g" -e "s|__SECRET_SHA256__|${secret_sha256}|g" \
+  aws-assist-ui/deploy/aws-assist-ui.yaml | kubectl apply -f - >/dev/null
 kubectl rollout status deployment/aws-assist-ui -n "$namespace" --timeout=180s
 
 if [[ "$profile" != "production" && -n "$token" ]]; then

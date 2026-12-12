@@ -35,6 +35,9 @@ spec:
     metadata:
       labels:
         app: aws-assist-ui
+      annotations:
+        # A hash of the Secret's values (aws-assist-ui/deploy/up.sh): a new database password restarts the pod.
+        aws-assist-ui/secret-sha256: "__SECRET_SHA256__"
     spec:
       serviceAccountName: aws-assist-ui
       securityContext:
