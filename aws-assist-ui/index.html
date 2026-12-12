@@ -408,14 +408,32 @@ if (typeof document !== "undefined") {
   let currentMe = null;
   let openConversationId = null;
 
-  async function api(path, options) {
-    const init = Object.assign({ cache: "no-store", headers: {} }, options || {});
-    if (init.body !== undefined) {
+  // A 401 from any read: the page's own login form (the server sends no Basic challenge to this page).
+  function showLogin() {
+    const form = document.getElementById("login");
+    if (form) form.hidden = false;
+    const bar = document.getElementById("session-bar");
+    if (bar) bar.hidden = true;
+    document.body.classList.add("login-only");
+    for (const id of ["learners", "progress", "conversations", "tutor-main"]) {
+      const view = document.getElementById(id);
+      if (view) view.hidden = true;
+    }
+  }
+
+  async function api(path, options = {}) {
+    const headers = new Headers((options && options.headers) || {});
+    headers.set("X-Requested-With", "aws-assist-ui");
+    const init = Object.assign({ cache: "no-store" }, options || {});
+    if (init.body !== undefined && typeof init.body !== "string") {  // an object: sent as JSON
       init.method = init.method || "POST";
-      init.headers["Content-Type"] = "application/json";
+      headers.set("Content-Type", "application/json");
       init.body = JSON.stringify(init.body);
     }
-    const response = await fetch(path, init);
+    const response = await fetch(path, { ...init, headers });
+    if (loginView(null, response.status) === "login") {
+      showLogin();
+    }
     let body = null;
     try { body = await response.json(); } catch (e) { /* not JSON */ }
     if (!response.ok) {
@@ -780,6 +798,11 @@ if (typeof document !== "undefined") {
       loadConversations();
       loadProgress();
     }
+    const label = whoLabel(currentMe);
+    const who = document.getElementById("whoami");
+    if (who) who.textContent = label;
+    const bar = document.getElementById("session-bar");
+    if (bar) bar.hidden = label === "";
   }
 
   // ---------------------------------------------------------------- the admin's learners
@@ -850,7 +873,13 @@ if (typeof document !== "undefined") {
     $("refresh").disabled = true;
     $("generated").textContent = "Collecting…";
     try {
-      const response = await fetch(refresh ? "/api/graph?refresh=1" : "/api/graph", { cache: "no-store" });
+      const response = await fetch(refresh ? "/api/graph?refresh=1" : "/api/graph",
+                                   { cache: "no-store", headers: { "X-Requested-With": "aws-assist-ui" } });
+      if (loginView(null, response.status) === "login") {
+        showLogin();
+        $("generated").textContent = "";
+        return;
+      }
       if (!response.ok) {
         let message = response.status + " " + response.statusText;
         try { message = (await response.json()).error || message; } catch (e) { /* not JSON */ }
@@ -898,6 +927,41 @@ if (typeof document !== "undefined") {
   loadMe();
   $("region").addEventListener("change", (event) => { selectedRegion = event.target.value; renderRegion(); });
   load(false);
+  const loginForm = document.getElementById("login");
+  if (loginForm) {
+    loginForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const error = document.getElementById("login-error");
+      if (error) error.textContent = "";
+      try {
+        await api("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: document.getElementById("login-name").value,
+            password: document.getElementById("login-password").value,
+          }),
+        });
+      } catch (failure) {
+        if (error) error.textContent = failure.status === 401 ? "invalid credentials" : failure.message;
+        showLogin();
+        return;
+      }
+      await loadMe();
+      window.location.reload();  // the graph and every view, now with the session cookie
+    });
+  }
+  const logoutButton = document.getElementById("logout");
+  if (logoutButton) {
+    logoutButton.addEventListener("click", async (event) => {
+      event.preventDefault();
+      try {
+        await api("/api/logout", { method: "POST" });
+      } catch (failure) { /* the form still comes back */ }
+      document.getElementById("login-password").value = "";
+      showLogin();
+    });
+  }
 }
 </script>
 </body>

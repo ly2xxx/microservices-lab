@@ -51,3 +51,51 @@ def test_index_html_login_state_css_hides_app_shell():
     body = html[html.index("<body>") + len("<body>"):]
     assert body.lstrip().startswith('<form id="login" hidden>')
     assert '</form>\n<header id="session-bar" hidden>' in body
+
+
+# Phase 2: the wiring and the README.
+
+def test_api_sets_requested_with_header():
+    html = INDEX.read_text(encoding="utf-8")
+    assert "new Headers((options && options.headers) || {})" in html
+    assert 'headers.set("X-Requested-With", "aws-assist-ui");' in html
+
+
+def test_api_401_shows_login_and_hides_views():
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'loginView(null, response.status) === "login"' in html
+    assert "showLogin();" in html
+    assert 'document.body.classList.add("login-only");' in html
+    block = html[html.index("function showLogin()"):html.index("async function api(")]
+    for view in ("learners", "progress", "conversations", "tutor-main"):
+        assert f'"{view}"' in block, view
+
+
+def test_login_submit_posts_login_and_reloads_state():
+    html = INDEX.read_text(encoding="utf-8")
+    for part in ('api("/api/login", {', 'method: "POST"', "body: JSON.stringify({",
+                 'name: document.getElementById("login-name").value',
+                 'password: document.getElementById("login-password").value', "await loadMe();",
+                 "window.location.reload();"):
+        assert part in html, part
+
+
+def test_load_me_labels_whoami_and_shows_session_bar():
+    html = INDEX.read_text(encoding="utf-8")
+    for part in ("const label = whoLabel(currentMe);", 'const who = document.getElementById("whoami");',
+                 "who.textContent = label", 'const bar = document.getElementById("session-bar");',
+                 'bar.hidden = label === ""'):
+        assert part in html, part
+
+
+def test_logout_posts_and_returns_to_login():
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'api("/api/logout", { method: "POST" })' in html
+    assert "showLogin();" in html
+
+
+def test_readme_documents_login_logout_basic_auth_and_plain_http_caveat():
+    text = README.read_text(encoding="utf-8")
+    for part in ("## Login and logout", "POST /api/login", "POST /api/logout", "Basic auth still works for scripts",
+                 "as exposed as Basic credentials"):
+        assert part in text, part
