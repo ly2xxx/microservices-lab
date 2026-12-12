@@ -1,13 +1,13 @@
 # AWS assist accounts: status
 
-Design: [`docs/aws-assist-accounts.md`](../../docs/aws-assist-accounts.md) · Base branch: `epic/aws-assist-accounts` (one pull request into `main` at the end) · State: building
+Design: [`docs/aws-assist-accounts.md`](../../docs/aws-assist-accounts.md) · Base branch: `epic/aws-assist-accounts` (one pull request into `main` at the end) · State: complete
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: Token reset | microservices-lab | 044-aws-assist-accounts-piece-1-token | #356 | #361 | merged |
 | 2: Read-only view-as | microservices-lab | 045-aws-assist-accounts-piece-2-read | #363, #365 | #369 | merged |
 | 3: Sessions (API) | microservices-lab | 046-aws-assist-accounts-piece-3-sessions | #371, #375 | #379 | merged |
-| 4: The login page | microservices-lab | | | | planned |
+| 4: The login page | microservices-lab | 047-aws-assist-accounts-piece-4-login | #382, #387 | #385 | merged |
 
 Status is one of: `planned`, `building` (the run has started), `in review` (the
 pipeline's pull request is open), `merged` (into the epic branch).
@@ -26,7 +26,7 @@ pipeline's pull request is open), `merged` (into the epic branch).
 
 ## Next
 
-Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-4).
+Nothing: every piece is merged. The epic's pull request into `main` removes the `base:` line from `.github/workflows/sdlc.yml`; the user reviews and merges it.
 
 ## Deviations and follow-ups
 
@@ -47,3 +47,9 @@ Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   validation error answers a fixed message (Pydantic's would echo the password); closure `store`/`settings`.
   Accepted review notes: the Postgres session paths are checked by hand, not in CI; a stale cookie on `/api/me` is
   401; the login 401 carries the challenge without the page's header. Whole suite: 1169.
+- Piece 4 (feature 047): built (#383, #384); checked in Chromium on real Postgres (the login form, a wrong password,
+  learner and admin login, logout, a reload stays logged out, no Basic prompt), and view-as and New token again
+  through the form. Deviations: `api()` keeps its parse-and-throw contract (the login handler catches); the graph
+  request also shows the form on a 401. Review follow-up #386 (`"use strict"` first again; a failed logout says so),
+  re-verified (issue #387). Accepted review notes: several page tests are source checks, covered by the browser runs.
+  Whole suite: 1181.
