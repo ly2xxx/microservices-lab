@@ -156,3 +156,76 @@ def test_view_as_controls_present_in_admin_block():
     for part in ('id="view-as"', "— pick a learner —", 'id="view-as-banner"'):
         assert part in text, part
     assert text.index('id="view-as"') > text.index('id="learners"')
+
+
+# Phase 3: the page's wiring.
+
+FAKE_DOC = """
+function el(id) { return { id, hidden: false, textContent: "", value: "", children: [],
+  replaceChildren() { this.children = []; }, appendChild(c) { this.children.push(c); } }; }
+function makeDoc(withSelect) {
+  const ids = ["progress", "conversations", "tutor-main", "view-as-banner", "new-conversation", "ask"];
+  const els = {};
+  for (const id of ids) els[id] = el(id);
+  if (withSelect) els["view-as"] = el("view-as");
+  const modeLabel = el("mode-label");
+  const buttons = [el("b1"), el("b2")];
+  return { els, modeLabel, buttons,
+    getElementById(id) { return els[id] || null; },
+    querySelector(sel) { return sel === 'label[for="mode"]' ? modeLabel : null; },
+    querySelectorAll(sel) { return sel === "[data-check-answer]" ? buttons : []; },
+    createElement(tag) { return el(tag); } };
+}
+function snapshot(doc) {
+  return { progress: !doc.els.progress.hidden, conversations: !doc.els.conversations.hidden,
+    tutorMain: !doc.els["tutor-main"].hidden, banner: !doc.els["view-as-banner"].hidden,
+    bannerText: doc.els["view-as-banner"].textContent, newConversation: !doc.els["new-conversation"].hidden,
+    modeLabel: !doc.modeLabel.hidden, ask: !doc.els.ask.hidden, checkButtons: doc.buttons.map((b) => !b.hidden) };
+}
+"""
+
+
+def test_view_as_page_apply_view_as_toggles_visibility():
+    on, off = test_aws_assist_ui_app._node(FAKE_DOC + """
+      const doc = makeDoc(true);
+      applyViewAs(doc, "alice"); const on = snapshot(doc);
+      applyViewAs(doc, ""); const off = snapshot(doc);
+      console.log(JSON.stringify([on, off]));""")
+    assert on == {"progress": True, "conversations": True, "tutorMain": True, "banner": True,
+                  "bannerText": "Viewing as alice (read-only)", "newConversation": False, "modeLabel": False,
+                  "ask": False, "checkButtons": [False, False]}
+    assert off == {"progress": False, "conversations": False, "tutorMain": False, "banner": False, "bannerText": "",
+                   "newConversation": True, "modeLabel": True, "ask": True, "checkButtons": [True, True]}
+
+
+def test_view_as_page_populate_options_and_keeps_selection():
+    out = test_aws_assist_ui_app._node(FAKE_DOC + """
+      const doc = makeDoc(true), learners = [{name: "alice", disabled: false}, {name: "bob", disabled: true}];
+      populateViewAs(doc, learners);
+      const first = { labels: doc.els["view-as"].children.map((c) => c.textContent), value: doc.els["view-as"].value,
+                      progress: !doc.els.progress.hidden };
+      doc.els["view-as"].value = "bob";
+      populateViewAs(doc, learners);
+      console.log(JSON.stringify({ first, value: doc.els["view-as"].value, progress: !doc.els.progress.hidden }));""")
+    assert out["first"] == {"labels": ["— pick a learner —", "alice", "bob"], "value": "", "progress": False}
+    assert out["value"] == "bob" and out["progress"] is True
+
+
+def test_view_as_page_learner_query_uses_current_me_and_select():
+    out = test_aws_assist_ui_app._node(FAKE_DOC + """
+      const doc = makeDoc(true); doc.els["view-as"].value = "a b";
+      const emptyDoc = makeDoc(false);
+      console.log(JSON.stringify([learnerQuery({name: "any", admin: true}, doc),
+        learnerQuery({name: "alice", admin: false}, doc), learnerQuery({name: "any", admin: true}, emptyDoc)]));""")
+    assert out == ["?learner=a%20b", "", ""]
+
+
+def test_view_as_page_wires_api_paths_and_change_listener():
+    text = (ROOT / "aws-assist-ui" / "index.html").read_text(encoding="utf-8")
+    for part in ('"/api/progress" + learnerQuery(currentMe, document)',
+                 '"/api/conversations" + learnerQuery(currentMe, document)',
+                 '"/api/conversations/" + conversationId + learnerQuery(currentMe, document)',
+                 'addEventListener("change"', "populateViewAs(document", 'querySelectorAll("[data-check-answer]")',
+                 'label[for="mode"]', 'setAttribute("data-check-answer"',
+                 'if (!admin) {  // only the admin views as someone else'):
+        assert part in text, part
