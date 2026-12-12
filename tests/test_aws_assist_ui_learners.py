@@ -248,10 +248,11 @@ def test_root_and_api_graph_reject_disabled_learner(server):
     base = server(_settings(), store=store, collect=lambda: GRAPH)
     _, token = store.create_learner("alice")
     store.disable_learner("alice")
-    for path in ("/", "/api/graph"):
-        assert _call(f"{base}{path}", auth=("alice", token))[0] == 401, path
-        assert _call(f"{base}{path}", auth=("alice", "wrong"))[0] == 401, path
-        assert _call(f"{base}{path}")[0] == 401, path
+    # The page is open (docs/aws-assist-accounts.md, piece 3); the graph still needs an enabled login.
+    for auth in (("alice", token), ("alice", "wrong"), None):
+        status, body = _call(f"{base}/", auth=auth)
+        assert status == 200 and "PAGE" in body, auth
+        assert _call(f"{base}/api/graph", auth=auth)[0] == 401, auth
 
 
 def test_api_me_returns_admin_or_learner_role(server):

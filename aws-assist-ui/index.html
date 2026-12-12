@@ -89,8 +89,23 @@
     header { padding: 8px; }
   }
 </style>
+<style>
+body.login-only > :not(#login):not(#session-bar) { display: none !important; }
+</style>
 </head>
 <body>
+<form id="login" hidden>
+  <label for="login-name">Name</label>
+  <input id="login-name" name="name" autocomplete="username" required>
+  <label for="login-password">Password</label>
+  <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+  <button id="login-submit" type="submit">Log in</button>
+  <p id="login-error" role="alert"></p>
+</form>
+<header id="session-bar" hidden>
+  <span id="whoami"></span>
+  <button id="logout" type="button">Log out</button>
+</header>
 <header>
   <h1>AWS Assist</h1>
   <span class="tabs" role="tablist">
@@ -136,6 +151,9 @@
       </form>
       <output id="learner-token" class="muted"></output>
       <ul id="learner-list"></ul>
+      <label for="view-as">View as</label>
+      <select id="view-as"><option value="">— pick a learner —</option></select>
+      <div id="view-as-banner" hidden></div>
     </div>
     <div id="progress">
       <h2>Progress (SAA-C03)</h2>
@@ -143,7 +161,7 @@
     </div>
     <div id="conversations">
       <h2>Conversations</h2>
-      <label>Mode <select id="mode">
+      <label for="mode">Mode <select id="mode">
         <option value="learn" selected>learn</option>
         <option value="quiz">quiz</option>
         <option value="compare">compare</option>
@@ -165,6 +183,14 @@
 </div>
 <script>
 "use strict";
+function loginView(me, status) {
+  return status === 401 ? "login" : "app";
+}
+function whoLabel(me) {
+  if (!me) return "";
+  if (me.admin === true) return "admin";
+  return typeof me.name === "string" && me.name.length > 0 ? me.name : "";
+}
 const COLUMN_ORDER = ["internet", "eip", "load_balancer", "nat_gateway", "k8s_service", "instance", "volume", "eks_cluster"];
 const COLUMN_TITLES = { internet: "Internet", eip: "Public IPs", load_balancer: "Load balancers", nat_gateway: "NAT gateways",
   k8s_service: "Kubernetes Services", instance: "Nodes", volume: "Volumes", eks_cluster: "EKS" };
@@ -275,6 +301,101 @@ function checkResultText(outcome, options) {
   return (outcome.correct ? "Right: " : "Not quite: the answer is ") + right + ". " + (outcome.explanation || "");
 }
 
+// The admin's read-only view-as: the learner whose rows the Tutor tab shows (?learner=<name> on the reads).
+function viewAsQuery(me, name) {
+  if (!me || me.admin !== true || !name) return "";
+  return "?learner=" + encodeURIComponent(name);
+}
+
+function viewAsOptions(learners) {
+  const options = [{ value: "", label: "— pick a learner —" }];
+  for (const learner of learners || []) {
+    options.push({ value: learner.name, label: learner.name });
+  }
+  return options;
+}
+
+function viewAsVisibility(name) {
+  const selected = Boolean(name);
+  return {
+    progress: selected,
+    conversations: selected,
+    tutorMain: selected,
+    banner: selected,
+    newConversation: !selected,
+    modeLabel: !selected,
+    ask: !selected,
+    checkButtons: !selected,
+  };
+}
+
+function viewAsBannerText(name) {
+  return name ? `Viewing as ${name} (read-only)` : "";
+}
+
+// Applies a view-as choice to the page (doc is the document, or a stand-in in tests).
+function applyViewAs(doc, name) {
+  const state = viewAsVisibility(name);
+  doc.getElementById("progress").hidden = !state.progress;
+  doc.getElementById("conversations").hidden = !state.conversations;
+  doc.getElementById("tutor-main").hidden = !state.tutorMain;
+  const banner = doc.getElementById("view-as-banner");
+  banner.hidden = !state.banner;
+  banner.textContent = viewAsBannerText(name);
+  doc.getElementById("new-conversation").hidden = !state.newConversation;
+  const modeLabel = doc.querySelector('label[for="mode"]');
+  if (modeLabel) modeLabel.hidden = !state.modeLabel;
+  doc.getElementById("ask").hidden = !state.ask;
+  for (const button of doc.querySelectorAll("[data-check-answer]")) {
+    button.hidden = !state.checkButtons;
+  }
+}
+
+function populateViewAs(doc, learners) {
+  const select = doc.getElementById("view-as");
+  const previous = select.value;
+  const options = viewAsOptions(learners);
+  select.replaceChildren();
+  for (const option of options) {
+    const element = doc.createElement("option");
+    element.value = option.value;
+    element.textContent = option.label;
+    select.appendChild(element);
+  }
+  select.value = options.some((option) => option.value === previous) ? previous : "";
+  applyViewAs(doc, select.value);
+}
+
+function selectedLearnerName(doc) {
+  const select = doc.getElementById("view-as");
+  return select ? (select.value || "") : "";
+}
+
+function learnerQuery(me, doc) {
+  return viewAsQuery(me, selectedLearnerName(doc));
+}
+
+// The admin gives a learner a new token (POST /api/admin/learners/<name>/token): shown once.
+function tokenMessage(name, token) {
+  return `New token for ${name} (shown once, give it to them now): ${token}`;
+}
+function tokenConfirm(name) {
+  return `Give ${name} a new token? The old one stops working.`;
+}
+function tokenPath(name) {
+  return `/api/admin/learners/${encodeURIComponent(name)}/token`;
+}
+function newTokenButtonLabel(learner) {
+  return "New token";  // on every row: a reset also enables a disabled learner
+}
+function applyTokenReset(learner, token) {
+  return { message: tokenMessage(learner.name, token), learner: { name: learner.name, disabled: false } };
+}
+async function requestNewToken(name, confirmFn = confirm, apiFn = api) {
+  if (!confirmFn(tokenConfirm(name))) return null;
+  return apiFn(tokenPath(name), { method: "POST" });
+}
+
 function explainQuestion(node) {
   return "Explain " + node.label + " (" + node.kind + ") in this cluster and why it matters for SAA-C03.";
 }
@@ -287,14 +408,32 @@ if (typeof document !== "undefined") {
   let currentMe = null;
   let openConversationId = null;
 
-  async function api(path, options) {
-    const init = Object.assign({ cache: "no-store", headers: {} }, options || {});
-    if (init.body !== undefined) {
+  // A 401 from any read: the page's own login form (the server sends no Basic challenge to this page).
+  function showLogin() {
+    const form = document.getElementById("login");
+    if (form) form.hidden = false;
+    const bar = document.getElementById("session-bar");
+    if (bar) bar.hidden = true;
+    document.body.classList.add("login-only");
+    for (const id of ["learners", "progress", "conversations", "tutor-main"]) {
+      const view = document.getElementById(id);
+      if (view) view.hidden = true;
+    }
+  }
+
+  async function api(path, options = {}) {
+    const headers = new Headers((options && options.headers) || {});
+    headers.set("X-Requested-With", "aws-assist-ui");
+    const init = Object.assign({ cache: "no-store" }, options || {});
+    if (init.body !== undefined && typeof init.body !== "string") {  // an object: sent as JSON
       init.method = init.method || "POST";
-      init.headers["Content-Type"] = "application/json";
+      headers.set("Content-Type", "application/json");
       init.body = JSON.stringify(init.body);
     }
-    const response = await fetch(path, init);
+    const response = await fetch(path, { ...init, headers });
+    if (loginView(null, response.status) === "login") {
+      showLogin();
+    }
     let body = null;
     try { body = await response.json(); } catch (e) { /* not JSON */ }
     if (!response.ok) {
@@ -468,7 +607,7 @@ if (typeof document !== "undefined") {
   }
 
   async function loadProgress() {
-    try { renderProgress(await api("/api/progress")); } catch (e) { /* the strip stays as it was */ }
+    try { renderProgress(await api("/api/progress" + learnerQuery(currentMe, document))); } catch (e) { /* the strip stays as it was */ }
   }
 
   function conversationLabel(conversation) {
@@ -489,7 +628,7 @@ if (typeof document !== "undefined") {
   }
 
   async function loadConversations() {
-    renderConversations(await api("/api/conversations"));
+    renderConversations(await api("/api/conversations" + learnerQuery(currentMe, document)));
   }
 
   function renderAnswer(message) {
@@ -562,6 +701,8 @@ if (typeof document !== "undefined") {
     submit.type = "submit";
     const result = element("p", message.quiz_choice !== null && message.quiz_choice !== undefined ? "You answered this one." : "", "muted");
     submit.disabled = message.quiz_choice !== null && message.quiz_choice !== undefined;
+    submit.setAttribute("data-check-answer", "");  // hidden in view-as (applyViewAs)
+    submit.hidden = !!selectedLearnerName(document);
     form.append(fieldset, submit, result);
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -587,13 +728,14 @@ if (typeof document !== "undefined") {
 
   async function openConversation(id) {
     openConversationId = id;
-    const body = await api("/api/conversations/" + id);
+    const conversationId = id;
+    const body = await api("/api/conversations/" + conversationId + learnerQuery(currentMe, document));
     const box = $("messages");
     box.replaceChildren();
     box.classList.remove("muted");
     for (const message of body.messages) box.appendChild(renderMessage(message));
     if (!body.messages.length) box.appendChild(element("p", "Ask your first question below.", "muted"));
-    $("ask").hidden = false;
+    $("ask").hidden = !!selectedLearnerName(document);  // never in view-as: it is read-only
     loadConversations();  // re-marks the open one
     return body;
   }
@@ -646,12 +788,21 @@ if (typeof document !== "undefined") {
     const admin = !!currentMe.admin;
     $("learners").hidden = !admin;
     for (const id of ["progress", "conversations", "tutor-main"]) $(id).hidden = admin;  // the admin cannot ask
+    if (!admin) {  // only the admin views as someone else
+      $("view-as").hidden = true;
+      $("view-as-banner").hidden = true;
+    }
     if (admin) {
       loadLearners();
     } else if (canExplain(currentMe)) {
       loadConversations();
       loadProgress();
     }
+    const label = whoLabel(currentMe);
+    const who = document.getElementById("whoami");
+    if (who) who.textContent = label;
+    const bar = document.getElementById("session-bar");
+    if (bar) bar.hidden = label === "";
   }
 
   // ---------------------------------------------------------------- the admin's learners
@@ -675,13 +826,29 @@ if (typeof document !== "undefined") {
       });
       item.appendChild(disable);
     }
+    const newToken = element("button", newTokenButtonLabel(learner));
+    newToken.type = "button";
+    newToken.addEventListener("click", async () => {
+      try {
+        const body = await requestNewToken(learner.name, confirm, api);
+        if (body === null) return;
+        const applied = applyTokenReset(learner, body.token);
+        document.querySelector("#learner-token").textContent = applied.message;
+        item.replaceWith(learnerRow(applied.learner));  // redrawn enabled
+      } catch (error) {
+        $("learner-token").textContent = error.message;
+      }
+    });
+    item.appendChild(newToken);
     return item;
   }
 
   async function loadLearners() {
     const list = $("learner-list");
     list.replaceChildren();
-    for (const learner of await api("/api/admin/learners")) list.appendChild(learnerRow(learner));
+    const learners = await api("/api/admin/learners");
+    for (const learner of learners) list.appendChild(learnerRow(learner));
+    populateViewAs(document, learners);  // every learner, disabled ones too
   }
 
   async function addLearner(name) {
@@ -691,7 +858,7 @@ if (typeof document !== "undefined") {
       const body = await api("/api/admin/learners", { body: { name } });
       // Shown once: the server keeps only its SHA-256.
       output.textContent = "Token for " + body.name + " (shown once, give it to them now): " + body.token;
-      $("learner-list").appendChild(learnerRow({ name: body.name, disabled: false }));
+      loadLearners();  // the list and the view-as choices
       $("learner-name").value = "";
     } catch (error) {
       output.textContent = error.status === 409 ? "duplicate learner" : error.message;
@@ -706,7 +873,13 @@ if (typeof document !== "undefined") {
     $("refresh").disabled = true;
     $("generated").textContent = "Collecting…";
     try {
-      const response = await fetch(refresh ? "/api/graph?refresh=1" : "/api/graph", { cache: "no-store" });
+      const response = await fetch(refresh ? "/api/graph?refresh=1" : "/api/graph",
+                                   { cache: "no-store", headers: { "X-Requested-With": "aws-assist-ui" } });
+      if (loginView(null, response.status) === "login") {
+        showLogin();
+        $("generated").textContent = "";
+        return;
+      }
       if (!response.ok) {
         let message = response.status + " " + response.statusText;
         try { message = (await response.json()).error || message; } catch (e) { /* not JSON */ }
@@ -737,6 +910,15 @@ if (typeof document !== "undefined") {
     const question = $("question").value.trim();
     if (question && openConversationId) ask(question);
   });
+  $("view-as").addEventListener("change", (event) => {
+    applyViewAs(document, event.target.value);
+    openConversationId = null;
+    $("messages").replaceChildren(element("p", "Pick a conversation to read it.", "muted"));
+    if (event.target.value) {
+      loadProgress();
+      loadConversations();
+    }
+  });
   $("add-learner-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const name = $("learner-name").value.trim();
@@ -745,6 +927,44 @@ if (typeof document !== "undefined") {
   loadMe();
   $("region").addEventListener("change", (event) => { selectedRegion = event.target.value; renderRegion(); });
   load(false);
+  const loginForm = document.getElementById("login");
+  if (loginForm) {
+    loginForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const error = document.getElementById("login-error");
+      if (error) error.textContent = "";
+      try {
+        await api("/api/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: document.getElementById("login-name").value,
+            password: document.getElementById("login-password").value,
+          }),
+        });
+      } catch (failure) {
+        if (error) error.textContent = failure.status === 401 ? "invalid credentials" : failure.message;
+        showLogin();
+        return;
+      }
+      await loadMe();
+      window.location.reload();  // the graph and every view, now with the session cookie
+    });
+  }
+  const logoutButton = document.getElementById("logout");
+  if (logoutButton) {
+    logoutButton.addEventListener("click", async (event) => {
+      event.preventDefault();
+      try {
+        await api("/api/logout", { method: "POST" });
+      } catch (failure) {  // the session may still be live: say so rather than look logged out
+        document.getElementById("whoami").textContent = "Log out failed: " + failure.message;
+        return;
+      }
+      document.getElementById("login-password").value = "";
+      showLogin();
+    });
+  }
 }
 </script>
 </body>

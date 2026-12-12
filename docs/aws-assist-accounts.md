@@ -50,6 +50,39 @@ logout. This epic fixes them in four pieces, in order: token reset, read-only vi
 
 ## Done
 
+- **Piece 1** (PR #361): `Store.reset_token(name) -> tuple[Learner, str] | None` (re-enables);
+  `_TOKEN_RE`, `POST /api/admin/learners/<name>/token` → 200 `{"name", "token", "disabled": false}` (routed into
+  `_learner_post`: no store → 503 before the login checks, as every history route); page: pure `tokenMessage`,
+  `tokenConfirm`, `tokenPath`, `newTokenButtonLabel`, `applyTokenReset`, `requestNewToken(name, confirmFn, apiFn)`
+  (call it with `confirm, api`: `api` lives inside the page's `if (typeof document ...)` block); a "New token"
+  button on every learner row. MCP `reset_learner_token(name)`; the MCP tests pin six tools. Tests:
+  `tests/test_aws_assist_accounts_1.py` (imports `test_aws_assist_ui_learners`, `test_aws_assist_ui_app._node`,
+  `test_aws_assist_mcp._call` by bare module name). Whole suite: 1115.
+
+- **Piece 2** (PR #369): `Handler._reader() -> Learner | None` (503 store, 401 login with the Basic challenge, then a
+  learner's own row, or the admin's `?learner=`: 400/404); `_progress()` and the conversation GETs use it, the
+  conversation POSTs keep `_learner_only()`. Page: pure `viewAsQuery`, `viewAsOptions`, `viewAsVisibility`,
+  `viewAsBannerText`, `applyViewAs(doc, name)`, `populateViewAs(doc, learners)`, `selectedLearnerName(doc)`,
+  `learnerQuery(me, doc)`; `#view-as`, `#view-as-banner` in `#learners`; reads append `learnerQuery(currentMe,
+  document)`; the check button carries `data-check-answer`; the Mode label has `for="mode"`; adding a learner calls
+  `loadLearners()`. Tests: `tests/test_aws_assist_accounts_2.py` (a `FAKE_DOC` stand-in document for node).
+  Whole suite: 1136.
+
+- **Piece 3** (PR #379): table `sessions`; `store.SESSION_SECONDS = 43200`, `Store.create_session`, `session`,
+  `delete_session` (disable and reset end sessions, in one statement on Postgres); `models.LoginRequest`; `app.py`:
+  `SESSION_COOKIE = "aws_assist_session"`, `_session_token_from_cookie(header)`, `_check_credentials(settings, store,
+  name, password)`, `authenticate(..., cookie=None)` (a live session first); `POST /api/login` (400 `{"error":
+  "invalid request body"}`, 401 `{"error": "invalid credentials"}`), `POST /api/logout`; `Handler._session_auth()`,
+  `_challenge_headers()` (no challenge with `X-Requested-With: aws-assist-ui`); a cookie non-GET without that header
+  → 403 `{"error": "missing X-Requested-With"}`; `/api/me` is anonymous only with neither Basic nor a session cookie
+  (a stale cookie → 401); `GET /` is served before the login gate. Whole suite: 1169.
+
+- **Piece 4** (PR #385): the page has `<form id="login">` and `<header id="session-bar">` (`#whoami`, `#logout`),
+  pure `loginView(me, status)` and `whoLabel(me)`, `showLogin()`; `api()` sends `X-Requested-With: aws-assist-ui` and
+  shows the form on any 401 (so does the graph request); login reloads the page, logout returns to the form (a failed
+  logout says so). README `## Login and logout`. The browser's Basic prompt never appears; Basic stays for scripts and
+  the MCP server. Whole suite: 1181.
+
 ## Piece 1: Token reset
 
 The admin can give a learner a new token from the page or the MCP server; the old token stops working.
@@ -85,6 +118,11 @@ The admin picks a learner on the Tutor tab and sees their conversations, answers
   `"?learner=" + encodeURIComponent(name)`; `api()` paths for progress and conversations append it.
 - Tests: the admin's GETs (200 with that learner's rows, 400, 404), a learner's `?learner=` ignored, admin POST still
   403; `viewAsQuery`.
+- This changes a pinned test, which the piece updates (and must not freeze):
+  `tests/test_aws_assist_ui_tutor_routes.py::test_other_learners_conversation_returns_404_and_admin_403` expects the
+  admin's `GET /api/conversations` and `GET /api/conversations/<uuid>` to be 403; they are now 400 `{"error":
+  "learner is required"}` (no `learner`), while its two admin POSTs stay 403. `GET /api/progress` answers
+  `{"domains": [...]}` (a dict, not a list).
 
 ## Piece 3: Sessions (API)
 
@@ -106,8 +144,15 @@ A login can become a session cookie, and logout ends it; Basic auth keeps workin
 - A cookie-authenticated non-GET request needs `X-Requested-With: aws-assist-ui`, else 403 `{"error": "missing
   X-Requested-With"}` (cross-site forms can't set it).
 - A 401 carries `WWW-Authenticate` only when the request has no `X-Requested-With: aws-assist-ui` (so the page never
-  triggers the browser's prompt). `GET /` serves the page without a login; `/api/graph` still needs one: update the
-  pinned test for `/` only.
+  triggers the browser's prompt). `GET /` serves the page to anyone, whatever the credentials; `/api/graph` still
+  needs a login. Update (don't freeze) `tests/test_aws_assist_ui_app.py::
+  test_root_and_api_graph_require_basic_auth_when_token_set`: `/` without a login and with a wrong password is now
+  200 with the page; `/api/graph` stays 401 with `WWW-Authenticate`. Also update (don't freeze)
+  `tests/test_aws_assist_ui_learners.py::test_root_and_api_graph_reject_disabled_learner`: for `/` its three
+  requests (disabled learner, wrong password, none) are now 200; for `/api/graph` they stay 401. Those two are the
+  only existing tests this piece changes. `PostgresStore.reset_token` must stay one `execute`
+  (`tests/test_aws_assist_accounts_1.py` pins it): end sessions in the same statement. New routes go before
+  `_handle`'s non-GET 405.
 - Tests: the store's sessions (expiry, disable and reset end them), login/logout and the cookie's attributes, cookie
   auth on `/api/me`, the header rule, the challenge rule, Basic still works.
 
@@ -123,3 +168,6 @@ The page has its own login form and a logout button instead of the browser's pro
 - README: how to log in and out; Basic auth still works for scripts; plain HTTP means the cookie is as exposed as
   Basic credentials (TLS needs a domain and an ACM certificate, out of scope).
 - Tests: `loginView`, `whoLabel`, the page has the form's ids and sends the header.
+- Keep `tests/test_aws_assist_ui_app.py`'s page source checks passing unchanged (e.g. `api("/api/admin/learners")`,
+  `<div id="learners" hidden>`, no `innerHTML`, at least five `textContent`): add to the page, don't rewrite those
+  lines. The page's 401 handling covers `/api/graph`, `/api/me` and every other `api()` call.

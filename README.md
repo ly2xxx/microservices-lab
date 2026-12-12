@@ -106,7 +106,7 @@ balancer's targets and their health, a volume attachment, a tag), never a guess 
 volumes, load balancers with no targets, unhealthy targets and stopped instances are flagged. Click a box for its
 details and connections. It is the `aws-assist-ui/` module: see [aws-assist-ui/README.md](aws-assist-ui/README.md).
 Admins can also use its API from an MCP client (Claude Code, Claude Desktop) through the local `aws-assist-mcp`
-server: see [aws-assist-mcp/README.md](aws-assist-mcp/README.md) for its five tools and setup.
+server: see [aws-assist-mcp/README.md](aws-assist-mcp/README.md) for its six tools and setup.
 
 Every **Deploy** run installs it in namespace `aws-assist` (`aws-assist-ui/deploy/up.sh`) and **Destroy** removes it
 (`aws-assist-ui/deploy/down.sh`). Its AWS access is its own read-only EKS Pod Identity role
