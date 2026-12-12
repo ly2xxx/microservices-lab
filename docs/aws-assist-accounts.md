@@ -132,7 +132,12 @@ A login can become a session cookie, and logout ends it; Basic auth keeps workin
   triggers the browser's prompt). `GET /` serves the page to anyone, whatever the credentials; `/api/graph` still
   needs a login. Update (don't freeze) `tests/test_aws_assist_ui_app.py::
   test_root_and_api_graph_require_basic_auth_when_token_set`: `/` without a login and with a wrong password is now
-  200 with the page; `/api/graph` stays 401 with `WWW-Authenticate`. New routes go before `_handle`'s non-GET 405.
+  200 with the page; `/api/graph` stays 401 with `WWW-Authenticate`. Also update (don't freeze)
+  `tests/test_aws_assist_ui_learners.py::test_root_and_api_graph_reject_disabled_learner`: for `/` its three
+  requests (disabled learner, wrong password, none) are now 200; for `/api/graph` they stay 401. Those two are the
+  only existing tests this piece changes. `PostgresStore.reset_token` must stay one `execute`
+  (`tests/test_aws_assist_accounts_1.py` pins it): end sessions in the same statement. New routes go before
+  `_handle`'s non-GET 405.
 - Tests: the store's sessions (expiry, disable and reset end them), login/logout and the cookie's attributes, cookie
   auth on `/api/me`, the header rule, the challenge rule, Basic still works.
 
