@@ -21,3 +21,10 @@
 - The pod template carries `aws-assist-ui/secret-sha256: "__SECRET_SHA256__"`; `up.sh` hashes the two base64 Secret values and replaces it in the existing `sed`, printing it nowhere, so a new database password (or token) changes the template and Kubernetes rolls the pod.
 - Verify: `python -m pytest tests/test_aws_assist_ui_errors.py -v`: 11 passed. Whole suite: 1094 passed.
 - Deviations: the `sed` line is wrapped onto two lines (the `|` stays on the first); the fake `kubectl` in `_run_up_with_stub_db` also accepts `create`, and the run drops `S3_*` from the environment so `restore.sh` is not called.
+
+## Phase 4: Troubleshooting documentation
+
+- Status: built. Files: `aws-assist-ui/README.md`, `tests/test_aws_assist_ui_errors.py`.
+- A `## Troubleshooting` section (before `## Next`): the 503/500 class-name errors, `kubectl logs -n aws-assist deploy/aws-assist-ui`, the 10 s connect timeout, and that a redeploy restarts the pod when the Secret changes.
+- Verify: `python -m pytest tests/test_aws_assist_ui_errors.py -v`: 12 passed. Local `sdlc_stage.py verify --phase 4 --full`: PASSED (whole suite and phases 1-4).
+- Deviations: none.

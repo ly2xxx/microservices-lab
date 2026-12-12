@@ -202,3 +202,14 @@ def test_up_secret_sha256_is_database_url_sensitive(tmp_path):
     one = _secret_sha_from_docs(_run_up_with_stub_db(tmp_path / "a", "same-token", "postgresql://one"))
     two = _secret_sha_from_docs(_run_up_with_stub_db(tmp_path / "b", "same-token", "postgresql://two"))
     assert one != two
+
+
+# Phase 4: troubleshooting documentation.
+
+def test_readme_has_troubleshooting_section():
+    text = (Path(__file__).resolve().parents[1] / "aws-assist-ui/README.md").read_text(encoding="utf-8")
+    assert "## Troubleshooting" in text
+    section = text.split("## Troubleshooting", 1)[1].split("\n## ", 1)[0]
+    for part in ("history store error: <Class>", "internal error: <Class>",
+                 "kubectl logs -n aws-assist deploy/aws-assist-ui", "a redeploy\nrestarts the pod when the Secret changes"):
+        assert part in section, part

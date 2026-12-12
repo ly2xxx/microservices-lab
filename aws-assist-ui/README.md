@@ -80,6 +80,20 @@ All read-only and free: EC2 `DescribeAddresses`, `DescribeNetworkInterfaces`, `D
 `DescribeTargetHealth`; Classic ELB `DescribeLoadBalancers`, `DescribeTags`; EKS `ListClusters`. No Cost Explorer,
 no Kubernetes API, no model. A failing call shows its error above the diagram and the rest is still drawn.
 
+## Troubleshooting
+
+Every request gets a JSON answer. A `503` with `{"error": "history store error: <Class>"}` means the history store
+(Postgres) failed; a `500` with `{"error": "internal error: <Class>"}` means anything else failed. The page shows
+that text; the reply names only the exception's class, and the full traceback is in the pod log:
+
+```bash
+kubectl logs -n aws-assist deploy/aws-assist-ui
+```
+
+A database that can't be reached fails a request after 10 seconds. `aws-assist-ui/deploy/db.sh` sets a new password
+on every deploy; the Deployment carries a hash of the Secret's values (`aws-assist-ui/secret-sha256`), so a redeploy
+restarts the pod when the Secret changes.
+
 ## Next
 
 Admins can use this module's API (graph, search, learners, progress) from an MCP client through `aws-assist-mcp`
