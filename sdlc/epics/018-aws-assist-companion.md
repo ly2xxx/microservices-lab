@@ -8,7 +8,7 @@ The design is `docs/aws-assist-companion.md`. Every piece is one `sdlc-github` f
 | 1. The selected node reaches the answer | `048-aws-assist-companion-piece-1-the` | #394 | merged |
 | 2. The chat comes first | `049-aws-assist-companion-piece-2-the` | #400 | merged |
 | 3. The tools server | `050-aws-assist-companion-piece-3-the` | #406 | merged |
-| 4. The tools server deploys | | | planned |
+| 4. The tools server deploys | `051-aws-assist-companion-piece-4-the` | #413 | merged |
 | 5. The tutor asks the tools server | | | planned |
 
 ## Deviations
@@ -29,4 +29,14 @@ The design is `docs/aws-assist-companion.md`. Every piece is one `sdlc-github` f
   `_tool_text` unwraps the tuple before reading `[0].text`. Piece 3's review notes three test-robustness gaps for
   later work: the handshake test binds a fixed 127.0.0.1:8080 and does not disable proxy environment handling, the
   fake backend records only GET, and `pod_logs` validates `tail` before requiring `INSPECTOR_TOKEN`.
+- Piece 4: the manifest and workflow tests parse text (regex, step blocks) because PyYAML is not installed by the
+  pipeline; the deploy tests run the scripts as `bash <script>` (a shebang script is not executable on Windows) with a
+  fake `docker` that logs tab-separated arguments; `runAsNonRoot` sits on both pod and container security contexts; the
+  new settings rows follow the document's five columns and the two token rows were edited in place, not duplicated. The
+  phase 4 test file was first named `tests/test_aws_assist_companion_4_settings.py`; the Phase check failed on the
+  planned Verify path, so it is `tests/test_aws_assist_companion_4_docs.py` with the planned
+  `test_settings_has_tools_rows`.
+- Piece 4's review (advisory) notes for later work: `up.sh` prints the NLB hostname immediately after `apply`, so a real
+  deploy usually prints an empty line; `deploy.yaml` runs the scripts directly while the tests use `bash`; and the
+  `"aws-assist-tools"` assertion against `container-registry.tf` is also satisfied by the lifecycle resource.
 
