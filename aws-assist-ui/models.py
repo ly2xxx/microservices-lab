@@ -74,9 +74,9 @@ class TutorAnswer(BaseModel):
     summary: str = Field(max_length=600)
     key_concepts: list[str] = Field(min_length=2, max_length=6)
     in_this_cluster: list[ClusterEvidence]
-    architect_lens: dict[ArchitectLensKey, str]
-    exam_domain: ExamDomain
-    common_traps: list[str]
+    architect_lens: dict[ArchitectLensKey, str] = Field(default_factory=dict)
+    exam_domain: ExamDomain | None = None
+    common_traps: list[str] = Field(default_factory=list)
     check: CheckQuestion | None = None
     citations: list[Citation] = Field(min_length=1)
     confidence: Literal["high", "medium", "low"]
