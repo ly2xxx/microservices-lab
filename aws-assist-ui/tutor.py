@@ -15,7 +15,7 @@ from pydantic import ValidationError
 
 from models import TutorAnswer
 
-SYSTEM_PROMPT_VERSION = "aws-assist-tutor-v1"
+SYSTEM_PROMPT_VERSION = "aws-assist-tutor-v2"
 SYSTEM_PROMPT = (
     f"{SYSTEM_PROMPT_VERSION}: answer as a SAA-C03 tutor. Use only the retrieved chunks and cluster graph. "
     "Return TutorAnswer JSON.\n"
@@ -41,6 +41,37 @@ class TutorInvalid(Exception):
 
 def _nodes(graph: dict) -> list[dict]:
     return [node for region in graph.get("graphs", []) for node in region.get("nodes", [])]
+
+
+FOCUS_RULE = ("The learner is looking at this box; ground the answer in it and its links, "
+              "and claim nothing about it beyond this record.")
+
+
+def focus_node(graph: dict, node_id: str | None) -> dict | None:
+    """The box the learner opened the conversation from, with every edge touching it in graph order; None without it."""
+    if not node_id:
+        return None
+    nodes = _nodes(graph)
+    by_id = {node.get("id"): node for node in nodes if node.get("id")}
+    selected = next((node for node in nodes if node.get("id") == node_id), None)
+    if selected is None:
+        return None
+    links = []
+    for region in graph.get("graphs", []):
+        for edge in region.get("edges", []):
+            if edge.get("from") == node_id:
+                direction, other_id = "out", edge.get("to")
+            elif edge.get("to") == node_id:
+                direction, other_id = "in", edge.get("from")
+            else:
+                continue
+            other = by_id.get(other_id)
+            if other is None:
+                continue
+            links.append({"label": edge.get("label"), "direction": direction,
+                          "node": {"id": other.get("id"), "kind": other.get("kind"), "label": other.get("label")}})
+    return {"id": selected.get("id"), "kind": selected.get("kind"), "label": selected.get("label"),
+            "detail": selected.get("detail"), "flags": selected.get("flags", []), "links": links}
 
 
 def _summary(answer) -> str:
@@ -77,14 +108,17 @@ def _validate(content, chunks: list, node_ids: set) -> tuple[TutorAnswer | None,
 
 
 def ask(question: str, mode: str, history: list, chunks: list, graph: dict,
-        llm: Callable[[dict], dict]) -> tuple[TutorAnswer, dict]:
+        llm: Callable[[dict], dict], focus: dict | None = None) -> tuple[TutorAnswer, dict]:
     all_nodes = _nodes(graph)
     node_ids = {node["id"] for node in all_nodes}
     nodes = [{"id": n["id"], "kind": n.get("kind", ""), "label": n.get("label", ""), "flags": n.get("flags", [])}
              for n in all_nodes[:MAX_GRAPH_NODES]]
     retrieved = [{"chunk_id": c.chunk_id, "source": c.source, "text": c.text} for c in chunks]
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + "\nMode: " + mode + "\nRetrieved chunks:\n"
-                 + json.dumps(retrieved) + "\nGraph nodes:\n" + json.dumps(nodes)}]
+    system = (SYSTEM_PROMPT + "\nMode: " + mode + "\nRetrieved chunks:\n"
+              + json.dumps(retrieved) + "\nGraph nodes:\n" + json.dumps(nodes))
+    if focus is not None:
+        system += f"\nFocus node: {json.dumps(focus)}\n{FOCUS_RULE}"
+    messages = [{"role": "system", "content": system}]
     for turn in list(history)[-HISTORY_TURNS:]:
         messages.append({"role": "user", "content": turn.question})
         messages.append({"role": "assistant", "content": _summary(turn.answer)})

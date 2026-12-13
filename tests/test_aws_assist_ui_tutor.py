@@ -59,7 +59,7 @@ def test_ask_builds_body_and_returns_valid_answer():
     assert body["response_format"] == {"type": "json_schema", "json_schema": {"name": "TutorAnswer",
                                                                               "schema": TutorAnswer.model_json_schema()}}
     system = body["messages"][0]
-    assert system["role"] == "system" and "aws-assist-tutor-v1" in system["content"] and "c1" in system["content"]
+    assert system["role"] == "system" and "aws-assist-tutor-v2" in system["content"] and "c1" in system["content"]
     assert "Mode: learn" in system["content"]
     contents = [m["content"] for m in body["messages"][1:]]
     assert [c for c in contents if c.startswith("question ")] == [f"question {i}" for i in range(2, 8)]  # the last six
