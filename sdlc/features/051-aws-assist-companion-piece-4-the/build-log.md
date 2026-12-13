@@ -25,3 +25,17 @@ Deviations:
 - The fake `docker` appends one tab-separated argument line per call (no JSON), which the test splits back into argv.
 - `runAsNonRoot: true` is on the container security context as well as the pod's, so the container-level claim the
   document makes holds; the Service selector equals the Deployment's pod labels.
+
+## Phase 2: Terraform ECR repository and lifecycle
+**Status:** done. **Files:** `terraform/variables.tf`, `terraform/container-registry.tf`,
+`tests/test_aws_assist_companion_4_terraform.py` (new).
+
+Added `"aws-assist-tools"` to `ecr_repositories` (the real declaration is `terraform/variables.tf`) and a dedicated
+`aws_ecr_lifecycle_policy.aws_assist_tools` keeping the newest 10 images. The existing `gco` and `aws_assist_ui`
+policies are explicit resources, not a `for_each`, so nothing had to be excluded.
+
+Commands and results:
+
+- `python -m pytest tests/test_aws_assist_companion_4_terraform.py -v` -> 2 passed.
+
+Deviations: none.
