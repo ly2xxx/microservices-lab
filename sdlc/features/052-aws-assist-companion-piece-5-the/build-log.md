@@ -64,3 +64,27 @@ Deviations:
 - The plan names a `call(store, settings)` context manager and a "fake teacher" whose recorded requests carry
   `{focus, tools, question}`; those live in the new test file as planned. The fake teacher's `toolbox` is a callable the
   test only type-checks (`callable(...)`), since the plan's phase does not try the call itself.
+
+## Phase 4: Show tool evidence on the page
+**Status:** done. **Files:** `aws-assist-ui/index.html`, `tests/test_aws_assist_companion_5_page.py` (new),
+`tests/test_aws_assist_ui_app.py`.
+
+`ANSWER_SECTIONS` and `ANSWER_SECTION_KEYS` gained `"tools consulted"` at index 7 (key `"citations"`), a `toolCitations`
+pure function keeps the citations that carry a `tool`, `renderAnswer` lists them under the new section (muted when there
+are none) and `sources` now skips tool citations. `selectNode` builds the `#tools` container after the node's title, adds
+`hidden` when `node.tool_calls` is missing or empty, and one chip per entry. The pinned section list in
+`tests/test_aws_assist_ui_app.py` gained the new title.
+
+Commands and results:
+
+- `python -m pytest tests/test_aws_assist_companion_5_page.py -v` -> 3 passed.
+
+Deviations:
+
+- `selectNode` lives inside the page's `if (typeof document !== "undefined") {` block, so a plain node run cannot reach
+  it (the page's pure functions are all outside that block). The test lifts that block's body into the temporary file and
+  runs it against a `document` stub, with `unhandledRejection` swallowed because the block's boot code fetches relative
+  URLs that node cannot resolve. The page file itself is unchanged by this.
+- The tool citations share the `"citations"` key with `sources` (as the plan states), so `answerSections` keeps both
+  titles whenever the answer has citations; the tools section then says no live tool was consulted when every citation
+  is a chunk.

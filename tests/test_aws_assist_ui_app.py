@@ -359,7 +359,7 @@ def test_readme_documents_purpose_run_settings_routes_iam_and_next():
 # ---------------------------------------------------------------- the Tutor tab (AWS assist tutor, piece 4)
 
 SECTIONS = ["summary", "key concepts", "in this cluster", "architect lens", "exam-domain badge", "common traps",
-            "check question", "sources"]
+            "check question", "tools consulted", "sources"]
 
 
 def test_index_html_has_tutor_tab_and_learner_controls():
