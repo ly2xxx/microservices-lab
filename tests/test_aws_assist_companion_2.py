@@ -135,3 +135,35 @@ def test_answer_sections_returns_empty_for_empty_answer():
     empty = {"summary": "", "key_concepts": [], "in_this_cluster": [], "architect_lens": {}, "exam_domain": None,
              "common_traps": [], "check": None, "citations": []}
     assert _node("process.stdout.write(JSON.stringify(answerSections(%s)))" % json.dumps(empty)) == []
+
+
+# ---------------------------------------------------------------- anchoring a box (phase 3)
+
+
+def test_node_anchor_text_names_node_label():
+    assert _node('process.stdout.write(JSON.stringify(nodeAnchorText({id:"i-123",label:"Web server"})))') == \
+        "Selected Web server"
+
+
+def test_index_html_has_anchor_node_and_no_explain_node():
+    html = INDEX.read_text(encoding="utf-8")
+    assert "function anchorNode(" in html
+    assert "explainNode" not in html
+    assert html.count("explainQuestion(") == 1  # the retained pure helper's definition, and no call to it
+
+
+def test_anchor_node_focuses_question_and_sets_status():
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'document.getElementById("question").focus()' in html
+    assert 'document.getElementById("ask-status").textContent = nodeAnchorText(node)' in html
+    anchor = html[html.index("async function anchorNode(node)"):]
+    anchor = anchor[:anchor.index("\n  }\n")]
+    assert '"learn"' in anchor
+    assert "node.label" in anchor
+    assert "node.id" in anchor
+
+
+def test_detail_panel_does_not_auto_ask():
+    html = INDEX.read_text(encoding="utf-8")
+    assert "explainNode" not in html
+    assert html.count("explainQuestion(") == 1

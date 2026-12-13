@@ -64,3 +64,31 @@ Deviations:
   function therefore keeps the full skeleton when it is given no answer at all (`{}`, `null`, `undefined`) and filters
   whenever the answer has any key; the plan's own `answerSections(<every field empty>) -> []` still holds, and the
   frozen test keeps passing untouched.
+
+## Phase 3: Anchor the box instead of asking
+
+Status: built.
+
+Files changed:
+- `aws-assist-ui/index.html`
+- `tests/test_aws_assist_companion_2.py`
+
+The detail panel's button now calls `anchorNode(node)`, which creates a `learn` conversation titled `node.label` with
+`node.id` as its anchor, focuses `#question` and writes `nodeAnchorText(node)` into `#ask-status`; it sends no
+question, and `explainNode` and its `explainQuestion(node)` call are gone while the pure `explainQuestion` helper stays.
+
+Commands and results:
+- `python -m pytest tests/test_aws_assist_companion_2.py -q -k "anchor_node or detail_panel"` -> `3 passed`
+- `python -m pytest tests/test_aws_assist_companion_2.py -q -k "node_anchor_text or anchor_node or detail_panel"` ->
+  the `_node` assertions fail on this workstation only (`FileNotFoundError: [WinError 206] ... too long`), as does the
+  existing `test_explain_question_names_the_node`; the phase check on ubuntu runs them.
+- `python -m pytest tests/test_aws_assist_ui_app.py::test_explain_question_names_the_node -q` -> same Windows
+  command-line limit, not an assertion failure.
+
+Deviations:
+- The plan's tests assert the literal `"explainQuestion(node)"` is absent, but that substring is also inside the
+  retained definition `function explainQuestion(node)`, so no implementation could satisfy it. The tests instead
+  assert `explainNode` is gone and `explainQuestion(` appears exactly once (its definition, with no call site).
+- `newConversation` keeps its `mode` argument and now uses it when given, falling back to
+  `conversationMode(#practice, #mode.value)` when it is empty; the New button passes `""` so the practice rule still
+  decides, and `anchorNode` passes `"learn"` so an anchored conversation is always a chat.
