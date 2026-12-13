@@ -56,3 +56,6 @@ Deviations:
 - The plan's `conversationMode` helper is used inside the existing `newConversation(mode, title, nodeId)`, whose
   `mode` argument is now unused; the signature is kept so the existing callers (the New button and, until phase 3,
   `explainNode`) are unchanged.
+- First push of this phase failed its Phase check: the two `conversationMode` tests wrote a bare string to stdout and
+  `_node` parses stdout as JSON. They now write `JSON.stringify(...)`, which is what every other `_node` assertion
+  does.

@@ -100,11 +100,11 @@ def test_practice_visibility_true_shows_progress_and_mode():
 
 
 def test_conversation_mode_defaults_to_learn_when_practice_unchecked():
-    assert _node('process.stdout.write(conversationMode(false, "quiz"))') == "learn"
+    assert _node('process.stdout.write(JSON.stringify(conversationMode(false, "quiz")))') == "learn"
 
 
 def test_conversation_mode_uses_selected_mode_when_practice_checked():
-    assert _node('process.stdout.write(conversationMode(true, "quiz"))') == "quiz"
+    assert _node('process.stdout.write(JSON.stringify(conversationMode(true, "quiz")))') == "quiz"
 
 
 def test_answer_sections_returns_only_present_titles_in_existing_order():
