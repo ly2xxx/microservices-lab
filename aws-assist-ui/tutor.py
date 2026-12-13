@@ -29,7 +29,9 @@ SYSTEM_PROMPT = (
     "- exam_domain is the SAA-C03 domain the question belongs to: secure, resilient, performant or cost.\n"
     "- architect_lens maps Well-Architected pillars (operational-excellence, security, reliability, "
     "performance-efficiency, cost-optimization, sustainability) to the trade-off this topic raises for that pillar.\n"
-    "- In quiz mode always include check: one exam-style question with exactly 4 options and the index of the right one."
+    "- in quiz mode include `check` and `exam_domain`; in learn, explain and compare mode leave both out and use "
+    "`architect_lens` only for a pillar the question really raises. In quiz mode check is one exam-style question "
+    "with exactly 4 options and the index of the right one."
 )
 MAX_GRAPH_NODES = 150
 HISTORY_TURNS = 6
