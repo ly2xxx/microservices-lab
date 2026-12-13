@@ -64,3 +64,27 @@ Deviations:
 - The plan names a `call(store, settings)` context manager and a "fake teacher" whose recorded requests carry
   `{focus, tools, question}`; those live in the new test file as planned. The fake teacher's `toolbox` is a callable the
   test only type-checks (`callable(...)`), since the plan's phase does not try the call itself.
+
+## Phase 4: Render the conditional `Tool evidence` section
+**Status:** done. **Files:** `aws-assist-ui/index.html`, `tests/test_aws_assist_ui_app.py`.
+
+Added the pure `toolCitations(answer)` (empty for a missing answer or citations; keeps a citation whose `tool` is a
+non-empty, trimmed string), `answerSections` now appends `"Tool evidence"` last only when `toolCitations(answer)` is not
+empty (the existing skeleton and filter are unchanged), and `renderToolEvidence(answer)` renders that section with
+`textContent` only (an `h3` "Tool evidence", a `ul` with the tool in a `strong` and the source in a `span`), returning
+`null` when there is nothing; `renderAnswer` appends it after the answer's sections.
+
+Commands and results:
+
+- `python -m pytest tests/test_aws_assist_ui_app.py -v` -> not runnable end to end on this Windows host (the `_node`
+  helper uses `node -e`, too long for `CreateProcess`: `WinError 206`). The new page logic was checked directly by
+  running the page script from a temporary file: `answerSections` returns `["sources", "Tool evidence"]` for a citation
+  with `tool: "pod_logs"`, `[]` for `citations: []`, the full eight-title skeleton for `{}`, and `["sources"]` for a
+  citation without a tool, with `tool: ""` and with `tool: "  "`.
+- `test_render_tool_evidence_uses_textcontent_and_no_innerhtml` is a source scan and passes here.
+
+Deviations: none.
+
+Note: a first attempt implemented a different shape (a `"tools consulted"` section in the fixed order plus a `#tools` row
+in `selectNode`, with a separate `tests/test_aws_assist_companion_5_page.py`). The Phase check rejected it as one file
+outside the plan's targets, and the page is now built exactly as this phase describes.
