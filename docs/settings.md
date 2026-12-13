@@ -97,6 +97,7 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `TUTOR_DAILY_LIMIT` | no | `50` | aws-assist-ui | Questions one learner may ask per UTC day; more answer `429`. |
 | `AWS_ASSIST_URL` | no | `http://aws-assist-ui.aws-assist.svc.cluster.local` | aws-assist-tools | The AWS assist UI's base URL the tools server reads the cluster graph and the notes from. |
 | `POD_INSPECTOR_URL` | no | `http://pod-inspector.pod-inspector.svc.cluster.local` | aws-assist-tools | The pod inspector's base URL the tools server reads logs and the cost audit from. |
+| `AWS_ASSIST_TOOLS_IMAGE` | for the tools server | none | deploy, aws-assist-tools | Tools server image reference built by the deploy workflow (`$ECR_REGISTRY/aws-assist-tools:$VERSION`), passed to `aws-assist-tools/deploy/up.sh` to replace `__IMAGE__`. |
 | `AWS_ASSIST_UI_IMAGE` | yes | set by the deploy | deploy, aws-assist-ui | Not a setting: the versioned ECR image the deploy workflow builds and pushes (step `Build and push AWS assist UI image`) and `aws-assist-ui/deploy/up.sh` runs. |
 
 ## gco dev instance settings

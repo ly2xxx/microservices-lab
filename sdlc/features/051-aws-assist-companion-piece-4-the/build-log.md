@@ -58,20 +58,22 @@ Deviations:
 - The workflow test locates steps by name as text instead of `yaml.safe_load`, because PyYAML is not installed by the
   pipeline. The plan's `env.VERSION` reference is right: the workflow's top-level `env` defines it as `${{ github.sha }}`.
 
-## Phase 4: Settings rows
-**Status:** done. **Files:** `docs/settings.md`, `tests/test_aws_assist_companion_4_settings.py` (new).
+## Phase 4: Settings documentation rows
+**Status:** done. **Files:** `docs/settings.md`, `tests/test_aws_assist_companion_4_docs.py` (new).
 
-Added `AWS_ASSIST_URL` and `POD_INSPECTOR_URL` rows to `docs/settings.md`'s "Service environment" table and extended the
-existing `ASSIST_UI_TOKEN` and `INSPECTOR_TOKEN` rows' "Used by" to `aws-assist-tools` (the tools server reads the same
-two Secret keys as its admin passwords) rather than adding duplicate rows. The new test file pins the README's settings
-table and one row per variable in the document.
+Added `AWS_ASSIST_URL` and `POD_INSPECTOR_URL` rows to `docs/settings.md`'s "Service environment" table, an
+`AWS_ASSIST_TOOLS_IMAGE` row (the deploy workflow's image reference for `up.sh`), and extended the existing
+`ASSIST_UI_TOKEN` and `INSPECTOR_TOKEN` rows' "Used by" to `aws-assist-tools` (the tools server reads the same two
+Secret keys as its admin passwords) instead of duplicating them.
 
 Commands and results:
 
-- `python -m pytest tests/test_aws_assist_companion_4_settings.py -v` -> 2 passed.
+- `python -m pytest tests/test_aws_assist_companion_4_docs.py -v` -> 1 passed.
 
 Deviations:
 
 - The existing table has five columns (Name, Required, Default, Used by, What it does), so each new row follows that
   convention rather than the plan's two-cell form, as the document's rules ask. The two token rows were edited in place
-  instead of duplicated.
+  instead of duplicated. A first attempt named the test `tests/test_aws_assist_companion_4_settings.py`; the Phase check
+  failed on the plan's Verify path, and the phase's test is now the planned `tests/test_aws_assist_companion_4_docs.py`
+  with `test_settings_has_tools_rows`, covering `AWS_ASSIST_URL`, `POD_INSPECTOR_URL` and `AWS_ASSIST_TOOLS_IMAGE`.
