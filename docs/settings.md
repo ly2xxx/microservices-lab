@@ -82,19 +82,21 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `DBNAME` | yes | `video-streaming` (manifest) | video-streaming, db | MongoDB database. |
 | `VIDEO_STORAGE_HOST` | yes | `video-storage` (manifest) | video-streaming, s3-storage | Host of the storage service. |
 | `VIDEO_STORAGE_PORT` | yes | `80` (manifest) | video-streaming, s3-storage | Port of the storage service. |
-| `INSPECTOR_TOKEN` | no | none (no login) | pod-inspector | Login password for the pod inspector (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `pod-inspector`. |
+| `INSPECTOR_TOKEN` | no | none (no login) | pod-inspector, aws-assist-tools | Login password for the pod inspector (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `pod-inspector`, and the tools server reads the same key as its admin password. |
 | `K8S_API_URL` | no | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` | pod-inspector | Kubernetes API base URL for the pod inspector (`http://127.0.0.1:8001` behind `kubectl proxy`). |
 | `K8S_TOKEN_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/token` | pod-inspector | Service-account token file for the Kubernetes API, read on every call; skipped when missing. |
 | `K8S_CA_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | pod-inspector | Service-account CA file for the Kubernetes API; the system CAs when missing. |
 | `AUDIT_REGIONS` | no | `eu-west-1` (the deploy passes `AWS_REGION`,`S3_AWS_REGION`) | pod-inspector | Comma-separated regions of the AWS cost audit's inventory. |
 | `AWS_ENDPOINT_URL` | no | none (real AWS) | pod-inspector, aws-assist-ui | Replaces every AWS host of the cost audit; used by tests with a fake AWS server. In the cluster the audit's credentials come from EKS Pod Identity. |
-| `ASSIST_UI_TOKEN` | no | none (no login) | aws-assist-ui | Login password for the AWS assist UI (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `aws-assist-ui`. |
+| `ASSIST_UI_TOKEN` | no | none (no login) | aws-assist-ui, aws-assist-tools | Login password for the AWS assist UI (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `aws-assist-ui`, and the tools server reads the same key as its admin password. |
 | `REGIONS` | no | `eu-west-1` (the deploy passes `AWS_REGION`,`S3_AWS_REGION`) | aws-assist-ui | Comma-separated regions the AWS assist UI draws. |
 | `DATABASE_URL` | no | empty (no history) | aws-assist-ui | The tutor's history database (learners, conversations), from Secret `aws-assist-ui` key `database_url`, which `aws-assist-ui/deploy/up.sh` fills (database and role `aws_assist`) when the LiteLLM Postgres exists. Empty: the learner and history routes answer `503`; the diagram still works. |
 | `LITELLM_URL` | no | `http://litellm.llm.svc.cluster.local:4000` (manifest); empty (no tutor) | aws-assist-ui | Where the tutor asks its model (LiteLLM's OpenAI-compatible `/v1/chat/completions`). Empty: questions answer `502`. |
 | `LITELLM_API_KEY` | no | from Secret `aws-assist-ui` key `token` | aws-assist-ui | The key the tutor sends LiteLLM (`LITELLM_MASTER_KEY`); each learner is recorded as the request's end user. |
 | `TUTOR_MODEL` | no | `summary` | aws-assist-ui | The LiteLLM model alias the tutor asks. |
 | `TUTOR_DAILY_LIMIT` | no | `50` | aws-assist-ui | Questions one learner may ask per UTC day; more answer `429`. |
+| `AWS_ASSIST_URL` | no | `http://aws-assist-ui.aws-assist.svc.cluster.local` | aws-assist-tools | The AWS assist UI's base URL the tools server reads the cluster graph and the notes from. |
+| `POD_INSPECTOR_URL` | no | `http://pod-inspector.pod-inspector.svc.cluster.local` | aws-assist-tools | The pod inspector's base URL the tools server reads logs and the cost audit from. |
 | `AWS_ASSIST_UI_IMAGE` | yes | set by the deploy | deploy, aws-assist-ui | Not a setting: the versioned ECR image the deploy workflow builds and pushes (step `Build and push AWS assist UI image`) and `aws-assist-ui/deploy/up.sh` runs. |
 
 ## gco dev instance settings
