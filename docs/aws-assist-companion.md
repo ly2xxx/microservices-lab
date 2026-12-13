@@ -83,6 +83,12 @@ Read from the code on 2026-12-13 (main at c27eb25; piece 1's build on 93f706f).
   `f"{title} {focus['label']} {focus['kind']} {question}"` (top-level `label`/`kind`, not the nested
   `focus['node'][...]` the piece section first wrote) and passes `focus`; tested in
   `tests/test_aws_assist_companion_1.py`.
+- Piece 2 (PR #400): `models.TutorAnswer` defaults `exam_domain`/`architect_lens`/`common_traps` and keeps
+  `schema_version "1"`; `SYSTEM_PROMPT` carries the conditional exam rule; `index.html` has the unchecked `#practice`
+  switch with `practiceVisibility(on)`, `conversationMode(practiceOn, selectedMode)`, `ANSWER_SECTION_KEYS` +
+  `hasContent(value)` behind `answerSections(answer)` (the full skeleton is kept only when there is no answer at all,
+  which the older pinned test requires), and `anchorNode(node)`/`nodeAnchorText(node)` replacing `explainNode`. Known
+  cosmetic gap for piece 5: hiding `#mode` leaves its "Mode" label text visible.
 
 ## Piece 1: The selected node reaches the answer
 
