@@ -13,7 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "aws-assist-ui"))
 
 from corpus import Chunk  # noqa: E402
+from store import MemoryStore  # noqa: E402
+from test_aws_assist_ui_tutor_routes import CHUNK_ID, GRAPH, _call, app, corpus_dir, server  # noqa: E402
+from test_aws_assist_ui_tutor_routes import _answer as _route_answer  # noqa: E402
 from tutor import SYSTEM_PROMPT_VERSION, ask, focus_node  # noqa: E402
+
+import tutor  # noqa: E402  (the module app.py calls; the focus keyword is recorded on it)
 
 RULE = ("The learner is looking at this box; ground the answer in it and its links, "
         "and claim nothing about it beyond this record.")
@@ -96,3 +101,65 @@ def test_ask_without_focus_omits_focus_line_but_uses_v2():
     system = llm.bodies[0]["messages"][0]["content"]
     assert "Focus node:" not in system
     assert "aws-assist-tutor-v2" in system
+
+
+# ---------------------------------------------------------------- the route (phase 2)
+
+
+def _record(monkeypatch):
+    """The retrieval queries, the focus each ask received, and the LiteLLM bodies the route sent."""
+    queries, focuses, bodies = [], [], []
+    citation = _route_answer()["citations"][0]
+
+    def search(chunks, query, k=6):
+        queries.append(query)
+        return [{"chunk_id": CHUNK_ID, "source": citation["source"], "text": "chunk", "score": 1.0}]
+
+    def post(settings, learner_name, body):
+        bodies.append(body)
+        return {"choices": [{"message": {"content": json.dumps(_route_answer())}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 2}}
+
+    real_ask = tutor.ask
+
+    def recording_ask(question, mode, history, chunks, graph, llm, focus=None):
+        focuses.append(focus)
+        return real_ask(question, mode, history, chunks, graph, llm, focus=focus)
+
+    monkeypatch.setattr(app.corpus, "search", search)
+    monkeypatch.setattr(app, "_litellm_post", post)
+    monkeypatch.setattr(app.tutor, "ask", recording_ask)
+    return queries, focuses, bodies
+
+
+def _ask_route(base, conversation, token, question="What is this?"):
+    return _call(f"{base}/api/conversations/{conversation.id}/messages", "POST", ("alice", token),
+                 {"question": question})
+
+
+def test_route_question_with_node_id_uses_focus_for_query_and_tutor(monkeypatch, server):
+    store = MemoryStore()
+    learner, token = store.create_learner("alice")
+    node = GRAPH["graphs"][0]["nodes"][0]
+    conversation = store.create_conversation(learner.id, "learn", "Focus title", node_id=node["id"])
+    queries, focuses, bodies = _record(monkeypatch)
+    status, body = _ask_route(server(store=store), conversation, token)
+    assert status == 201, body  # the route's own status for a created message (the plan said 200)
+    assert queries == [f"{conversation.title} {node['label']} {node['kind']} What is this?"]
+    assert focuses == [tutor.focus_node(GRAPH, node["id"])]
+    system = bodies[0]["messages"][0]["content"]
+    assert "Focus node:" in system and node["id"] in system and "aws-assist-tutor-v2" in system
+
+
+@pytest.mark.parametrize("node_id", [None, "missing"])
+def test_route_question_without_matching_node_id_keeps_old_query_and_no_focus(monkeypatch, server, node_id):
+    store = MemoryStore()
+    learner, token = store.create_learner("alice")
+    conversation = store.create_conversation(learner.id, "learn", "Plain title", node_id=node_id)
+    queries, focuses, bodies = _record(monkeypatch)
+    status, body = _ask_route(server(store=store), conversation, token)
+    assert status == 201, body
+    assert queries == [f"{conversation.title} What is this?"]
+    assert focuses == [None]
+    system = bodies[0]["messages"][0]["content"]
+    assert "Focus node:" not in system and "aws-assist-tutor-v2" in system
