@@ -31,6 +31,7 @@ from pydantic import ValidationError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # models.py and store.py sit beside this file
 import corpus  # noqa: E402
+import mcptools  # noqa: E402
 import tutor  # noqa: E402
 from models import Learner, LoginRequest  # noqa: E402
 from store import SESSION_SECONDS, AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
@@ -61,6 +62,7 @@ class Settings:
     litellm_api_key: str = ""
     tutor_model: str = "summary"
     tutor_daily_limit: int = 50
+    assist_tools_url: str | None = None
 
 
 def _parse_regions(value) -> list:
@@ -78,7 +80,8 @@ def load_settings(env) -> Settings:
     return Settings(port=port, token=env.get("ASSIST_UI_TOKEN", ""), regions=_parse_regions(env.get("REGIONS", "eu-west-1")),
                     database_url=env.get("DATABASE_URL", ""), litellm_url=env.get("LITELLM_URL", ""),
                     litellm_api_key=env.get("LITELLM_API_KEY", ""), tutor_model=env.get("TUTOR_MODEL", "") or "summary",
-                    tutor_daily_limit=int(env.get("TUTOR_DAILY_LIMIT", "") or "50"))
+                    tutor_daily_limit=int(env.get("TUTOR_DAILY_LIMIT", "") or "50"),
+                    assist_tools_url=(env.get("ASSIST_TOOLS_URL") or "").strip() or None)
 
 
 SESSION_COOKIE = "aws_assist_session"
@@ -398,6 +401,10 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             history = store.list_messages(learner.id, conversation.id)
             graph = get_graph()
             focus = tutor.focus_node(graph, conversation.node_id)  # the box the learner opened this conversation from
+            toolbox = None
+            if settings.assist_tools_url and conversation.mode != "quiz":
+                tools_url = settings.assist_tools_url
+                toolbox = lambda name, args: mcptools.call_tool(tools_url, name, args)  # noqa: E731 - a one-use closure
             query = (f"{conversation.title} {focus['label']} {focus['kind']} {question}" if focus is not None
                      else f"{conversation.title} {question}")
             hits = corpus.search(chunks, query, k=SEARCH_K) or corpus.search(
@@ -407,7 +414,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             try:
                 answer, usage = tutor.ask(question, conversation.mode, history, retrieved, graph,
                                           lambda request_body: _litellm_post(settings, learner.name, request_body),
-                                          focus=focus)
+                                          focus=focus, toolbox=toolbox)
             except tutor.TutorInvalid:
                 return self._send(502, {"error": "the tutor's answer did not validate"})
             except TutorUnavailable:

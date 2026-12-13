@@ -42,3 +42,25 @@ Deviations:
   `{"calls": [...]}`. The phase's tests do not pin `response_format`, and the answer call keeps it.
 - `_parse_tool_plan` returns an empty plan when the content is not a JSON object, rather than raising; a model answer
   that is not an object is treated as "no tools", which is the same path as an empty plan.
+
+## Phase 3: Wire the toolbox into the question route
+**Status:** done. **Files:** `aws-assist-ui/app.py`, `docs/settings.md`, `tests/test_aws_assist_companion_5_routes.py`
+(new), `tests/test_aws_assist_companion_1.py`, `tests/test_aws_assist_ui_app.py`.
+
+`Settings` gained `assist_tools_url: str | None = None` (from `ASSIST_TOOLS_URL`, trimmed, empty means `None`); `_ask`
+builds `toolbox = lambda name, args: mcptools.call_tool(url, name, args)` when the setting is set and the conversation's
+mode is not `quiz`, and passes it to `tutor.ask` beside `focus`. `docs/settings.md` documents `ASSIST_TOOLS_URL`. The
+phase-1 helper records the toolbox it receives (and its two callers unpack it), the settings test pins the new field,
+and the new route test drives the real handler with a fake teacher.
+
+Commands and results:
+
+- `python -m pytest tests/test_aws_assist_companion_5_routes.py tests/test_aws_assist_companion_1.py tests/test_aws_assist_ui_app.py -v`
+  -> 62 passed, 14 failed: every failure is the known Windows `_node` limitation (`WinError 206`, the page functions are
+  node-only). The ubuntu Phase check is authoritative.
+
+Deviations:
+
+- The plan names a `call(store, settings)` context manager and a "fake teacher" whose recorded requests carry
+  `{focus, tools, question}`; those live in the new test file as planned. The fake teacher's `toolbox` is a callable the
+  test only type-checks (`callable(...)`), since the plan's phase does not try the call itself.
