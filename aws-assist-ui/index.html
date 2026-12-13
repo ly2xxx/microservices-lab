@@ -270,7 +270,7 @@ function shorten(text, max) {
 // ---------------------------------------------------------------- the tutor (pure: tests run these with node)
 
 const ANSWER_SECTIONS = ["summary", "key concepts", "in this cluster", "architect lens", "exam-domain badge",
-  "common traps", "check question", "tools consulted", "sources"];
+  "common traps", "check question", "sources"];
 
 // The progress strip's rows, in the order the API gives (SAA-C03: secure, resilient, performant, cost).
 function progressRows(progress) {
@@ -283,12 +283,14 @@ function progressRows(progress) {
 const ANSWER_SECTION_KEYS = {
   "summary": "summary", "key concepts": "key_concepts", "in this cluster": "in_this_cluster",
   "architect lens": "architect_lens", "exam-domain badge": "exam_domain", "common traps": "common_traps",
-  "check question": "check", "tools consulted": "citations", "sources": "citations",
+  "check question": "check", "sources": "citations",
 };
 
 // The citations an answer has against live tools (the rest are retrieved chunks).
 function toolCitations(answer) {
-  return ((answer && answer.citations) || []).filter((citation) => citation && citation.tool);
+  if (!answer || !answer.citations) return [];
+  return answer.citations.filter((citation) => citation && typeof citation.tool === "string"
+    && citation.tool.trim() !== "");
 }
 
 function hasContent(value) {
@@ -302,7 +304,10 @@ function hasContent(value) {
 function answerSections(answer) {
   // No answer at all keeps the full skeleton (the page's pinned order); a real answer shows only what it fills.
   if (!answer || Object.keys(answer).length === 0) return ANSWER_SECTIONS.slice();
-  return ANSWER_SECTIONS.filter((title) => hasContent(answer[ANSWER_SECTION_KEYS[title]]));
+  const titles = ANSWER_SECTIONS.filter((title) => hasContent(answer[ANSWER_SECTION_KEYS[title]]));
+  // Live tool evidence is its own section, last, and only when a citation names a tool.
+  if (toolCitations(answer).length > 0) titles.push("Tool evidence");
+  return titles;
 }
 
 // The practice switch: the exam scorecard and the mode picker only when it is on.
@@ -605,15 +610,7 @@ if (typeof document !== "undefined") {
       li.textContent = (edge.from === id ? "→ " : "← ") + (other ? other.label : "?") + (edge.label ? " (" + edge.label + ")" : "");
       ul.appendChild(li);
     }
-    const tools = element("div", null, "tools");
-    tools.id = "tools";
-    const calls = Array.isArray(node.tool_calls) ? node.tool_calls : [];
-    tools.classList.toggle("hidden", calls.length === 0);
-    for (const call of calls) {
-      const label = typeof call === "string" ? call : (call.tool || call.name || "");
-      tools.appendChild(element("span", label, "chip"));
-    }
-    body.append(title, tools, list, heading, ul);
+    body.append(title, list, heading, ul);
     if (canExplain(currentMe)) {
       const explain = element("button", "Explain this");
       explain.id = "explain";
@@ -718,24 +715,38 @@ if (typeof document !== "undefined") {
         if (answer.check) block.appendChild(renderCheck(message, answer.check));
         else block.appendChild(element("p", "No check question in this answer (ask in quiz mode for one).", "muted"));
       }
-      if (section === "tools consulted") {
-        const calls = toolCitations(answer);
-        if (!calls.length) block.appendChild(element("p", "No live tools were consulted for this answer.", "muted"));
-        const ul = element("ul");
-        for (const citation of calls) ul.appendChild(element("li", citation.tool + " (" + citation.source + ")"));
-        block.appendChild(ul);
-      }
       if (section === "sources") {
         const ul = element("ul");
-        for (const citation of answer.citations || []) {
-          if (citation && citation.tool) continue;  // a tool citation is listed under "tools consulted"
-          ul.appendChild(element("li", citation.chunk_id + " (" + citation.source + ")"));
-        }
+        for (const citation of answer.citations || []) ul.appendChild(element("li", citation.chunk_id + " (" + citation.source + ")"));
         block.appendChild(ul);
       }
       card.appendChild(block);
     }
+    const toolEvidence = renderToolEvidence(answer);
+    if (toolEvidence) card.appendChild(toolEvidence);
     return card;
+  }
+
+  // A tool-grounded answer's live evidence, as its own section. Text only: never innerHTML.
+  function renderToolEvidence(answer) {
+    const calls = toolCitations(answer);
+    if (!calls.length) return null;
+    const section = document.createElement("section");
+    section.className = "answer tools";
+    const title = document.createElement("h3");
+    title.textContent = "Tool evidence";
+    const ul = document.createElement("ul");
+    for (const citation of calls) {
+      const li = document.createElement("li");
+      const tool = document.createElement("strong");
+      tool.textContent = citation.tool;
+      const source = document.createElement("span");
+      source.textContent = citation.source || citation.chunk_id || "";
+      li.append(tool, document.createTextNode(" "), source);
+      ul.appendChild(li);
+    }
+    section.append(title, ul);
+    return section;
   }
 
   function renderCheck(message, check) {
