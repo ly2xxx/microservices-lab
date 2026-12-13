@@ -96,6 +96,18 @@ def _assist_json(path: str, params: dict | None = None) -> dict:
     return cast(dict, _request(path, base_url=base_url, token=token, params=params, want_json=True))
 
 
+def _inspector_json(path: str, params: dict | None = None) -> dict:
+    token = _required("INSPECTOR_TOKEN")
+    base_url = _base_url("POD_INSPECTOR_URL", POD_INSPECTOR_URL_DEFAULT)
+    return cast(dict, _request(path, base_url=base_url, token=token, params=params, want_json=True))
+
+
+def _inspector_text(path: str, params: dict | None = None) -> str:
+    token = _required("INSPECTOR_TOKEN")
+    base_url = _base_url("POD_INSPECTOR_URL", POD_INSPECTOR_URL_DEFAULT)
+    return cast(str, _request(path, base_url=base_url, token=token, params=params, want_json=False))
+
+
 def _node_ref(node: dict) -> dict:
     return {"id": node["id"], "kind": node["kind"], "label": node["label"]}
 
@@ -142,6 +154,22 @@ def node_details(node_id: str) -> dict:
                     links.append({"label": edge.get("label"), "direction": "in", "node": _node_ref(other)})
     return {"id": node.get("id"), "kind": node.get("kind"), "label": node.get("label"),
             "detail": node.get("detail", {}), "flags": node.get("flags", []), "links": links}
+
+
+@server.tool()
+def pod_logs(namespace: str, pod: str, container: str, tail: int = 200) -> str:
+    """The log of one container of one pod, newest lines last. tail is a line count from 1 to 5000 (default 200)."""
+    if not 1 <= tail <= 5000:
+        raise ValueError("tail must be between 1 and 5000")
+    return _inspector_text("/api/logs", {"namespace": namespace, "pod": pod, "container": container, "tail": tail})
+
+
+@server.tool()
+def cost_report(refresh: bool = False) -> dict:
+    """The AWS cost audit report. Pass refresh=True to run the audit again instead of using the hour-old copy."""
+    if refresh:
+        return _inspector_json("/api/audit", {"refresh": "1"})
+    return _inspector_json("/api/audit")
 
 
 if __name__ == "__main__":

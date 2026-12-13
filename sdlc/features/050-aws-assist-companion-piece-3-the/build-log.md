@@ -19,3 +19,27 @@ Deviations:
 - `node_details` resolves each edge's other end through an id -> node map built from every graph's `nodes`, because
   an edge carries only ids while `_node_ref` needs the node's `kind` and `label`; a link whose other end is not in
   the graph is omitted. The link order, direction literals and node shape are as the plan states.
+
+## Phase 2: Pod inspector tools and the five-tool server
+**Status:** done. **Files:** `aws-assist-tools/server.py`, `tests/test_aws_assist_companion_3.py`.
+
+Added `_inspector_json` and `_inspector_text` (Basic `admin:<INSPECTOR_TOKEN>` against `POD_INSPECTOR_URL`) and the
+two pod-inspector tools: `pod_logs(namespace, pod, container, tail=200)` validating `1 <= tail <= 5000` before any
+backend call and returning the plain-text log, and `cost_report(refresh=False)` mapping `refresh=True` to
+`?refresh=1`. The test file gains `_tool_text`, the MCP client imports, `_wait_for_port` and the phase's tests,
+including the real `streamablehttp_client` handshake against the server started as a subprocess on 8080.
+
+Commands and results:
+
+- `python -m pytest tests/test_aws_assist_companion_3.py -v` -> 23 passed, 1 failed locally: the handshake test
+  cannot run on this Windows machine (port 8080 is held by an unrelated local service, and a system proxy makes
+  httpx route loopback through it). The same client code was run against a copy bound to a free port with
+  `http_client=httpx.AsyncClient(trust_env=False)`: initialize plus `list_tools` returned the five tool names. The
+  Phase check on ubuntu is authoritative for this test.
+- `python -m pytest tests/test_aws_assist_companion_3.py -v -k "not five_tools"` -> 23 passed, 1 deselected.
+
+Deviations:
+
+- The plan's `_call_text` is `call_tool(...)[0].text`, which holds for dict-returning tools but not for a `-> str`
+  tool: FastMCP returns `(unstructured_content, structured_content)` for those, so `_tool_text` unwraps the tuple
+  before reading the first item's `text`. `_call_json` reads through the same helper.
