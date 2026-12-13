@@ -99,6 +99,16 @@ Read from the code on 2026-12-13 (main at c27eb25; piece 1's build on 93f706f).
   (`mcp==1.30.0`), the root `requirements-dev.txt` `-r` line, and `aws-assist-tools/README.md`; tested in
   `tests/test_aws_assist_companion_3.py`, including a real `streamablehttp_client` handshake against the server as a
   subprocess on 8080.
+- Piece 4 (PR #413): `aws-assist-tools/Dockerfile` (`python:3.13.18-slim`, the pinned requirements, `USER 65534`);
+  `aws-assist-tools/deploy/build-image.sh`, `up.sh`, `down.sh` (0755) and `deploy/aws-assist-tools.yaml` (Deployment plus
+  LoadBalancer Service `aws-assist-tools` in `aws-assist`, 80 -> 8080, `__IMAGE__`, Secrets `aws-assist-ui` and
+  `pod-inspector` key `token`, non-root read-only container); `.dockerignore` `!aws-assist-tools/`;
+  `terraform/variables.tf` (`ecr_repositories` + `"aws-assist-tools"`) and a dedicated
+  `aws_ecr_lifecycle_policy.aws_assist_tools` keeping 10; `deploy.yaml` steps `Build and push AWS assist tools image`,
+  `Deploy AWS assist tools` and `Delete AWS assist tools` beside the UI ones (no new secret, `AWS_ASSIST_TOOLS_IMAGE`
+  through `$GITHUB_ENV`); `docs/settings.md` rows `AWS_ASSIST_URL`, `POD_INSPECTOR_URL`, `AWS_ASSIST_TOOLS_IMAGE`; README
+  `## Running in the cluster` (in-cluster URL, port-forward, NLB hostname, `claude mcp add --transport http`); tests
+  `tests/test_aws_assist_companion_4_deploy.py`, `_terraform.py`, `_workflow.py` and `_docs.py`.
 
 ## Piece 1: The selected node reaches the answer
 
