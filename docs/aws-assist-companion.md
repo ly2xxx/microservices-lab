@@ -109,6 +109,18 @@ Read from the code on 2026-12-13 (main at c27eb25; piece 1's build on 93f706f).
   through `$GITHUB_ENV`); `docs/settings.md` rows `AWS_ASSIST_URL`, `POD_INSPECTOR_URL`, `AWS_ASSIST_TOOLS_IMAGE`; README
   `## Running in the cluster` (in-cluster URL, port-forward, NLB hostname, `claude mcp add --transport http`); tests
   `tests/test_aws_assist_companion_4_deploy.py`, `_terraform.py`, `_workflow.py` and `_docs.py`.
+- Piece 5 (PR #420, awaiting the owner's merge): `aws-assist-ui/mcptools.py` — `TOOLS = {"describe_node", "pod_logs",
+  "cost_report"}`, `ToolUnavailable`, the async `_call_tool` (`streamablehttp_client` -> `ClientSession` ->
+  `call_tool`, the first result item's JSON text) and `call_tool(url, name, args, timeout=60)` under
+  `asyncio.wait_for`, every failure becoming `ToolUnavailable`; `Citation.tool`; `tutor`'s `TOOL_EVIDENCE_LIMIT`
+  (4000), `TOOL_PLAN_PROMPT`, `ToolPlanCall`/`ToolPlan`, `_parse_tool_plan` (first three, known tools, dict args),
+  `_evidence_text`, `_tool_plan_body`, `_execute_tool_plan` and `_with_tool_evidence`, `_validate(...,
+  allowed_tools=...)` and `ask(..., toolbox=None)` (plan call, evidence, the one answer plus one retry);
+  `Settings.assist_tools_url` from `ASSIST_TOOLS_URL`, and `_ask`'s toolbox lambda for every mode but `quiz`;
+  `index.html`'s `toolCitations(answer)`, `answerSections` + `"Tool evidence"`, `renderToolEvidence` (text only) and
+  its call in `renderAnswer`; `docs/settings.md` row `ASSIST_TOOLS_URL`; tests
+  `tests/test_aws_assist_companion_5_mcptools.py`, `_5_tutor.py`, `_5_routes.py` plus updates to
+  `tests/test_aws_assist_companion_1.py` and `tests/test_aws_assist_ui_app.py`.
 
 ## Piece 1: The selected node reaches the answer
 

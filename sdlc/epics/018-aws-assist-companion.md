@@ -9,7 +9,7 @@ The design is `docs/aws-assist-companion.md`. Every piece is one `sdlc-github` f
 | 2. The chat comes first | `049-aws-assist-companion-piece-2-the` | #400 | merged |
 | 3. The tools server | `050-aws-assist-companion-piece-3-the` | #406 | merged |
 | 4. The tools server deploys | `051-aws-assist-companion-piece-4-the` | #413 | merged |
-| 5. The tutor asks the tools server | | | planned |
+| 5. The tutor asks the tools server | `052-aws-assist-companion-piece-5-the` | #420 | in review |
 
 ## Deviations
 
@@ -39,4 +39,21 @@ The design is `docs/aws-assist-companion.md`. Every piece is one `sdlc-github` f
 - Piece 4's review (advisory) notes for later work: `up.sh` prints the NLB hostname immediately after `apply`, so a real
   deploy usually prints an empty line; `deploy.yaml` runs the scripts directly while the tests use `bash`; and the
   `"aws-assist-tools"` assertion against `container-registry.tf` is also satisfied by the lifecycle resource.
+- Piece 5: `_tool_plan_body` drops `response_format` from the plan request, because the answer body carries the
+  `TutorAnswer` JSON schema and would force an answer instead of a `ToolPlan`; `_parse_tool_plan` treats content that is
+  not a JSON object as an empty plan instead of raising. The approved tool set keeps `describe_node` although piece 3's
+  server exposes `node_details`, so that call becomes `{"error": ...}` evidence (a follow-up should add `node_details`).
+  The page's `toolCitations` shares `citations` with `sources`, so a tool citation appears under both headings. Phase 4's
+  first attempt used a different page shape (a fixed `"tools consulted"` section plus a `#tools` row in `selectNode`)
+  with its own `tests/test_aws_assist_companion_5_page.py`; the Phase check rejected that file as outside the plan's
+  targets, so the page is built exactly as the plan says and that file is gone. Windows cannot run the `_node` helper, so
+  page assertions are judged by the phase check on ubuntu. One check also failed because `__pycache__` is not in
+  `.gitignore` and a `git add -A tests/` picked up `.pyc` files; they were untracked again before the check passed.
+- Piece 5's review (advisory) notes for later work: a non-JSON plan reply raises `JSONDecodeError`/`TypeError` from
+  `tutor._parse_tool_plan` instead of being caught, and no test covers it; the `renderAnswer` section loop now renders an
+  empty `Tool evidence` block (heading only) before `renderToolEvidence` adds the real one, so the heading appears twice;
+  the route test only asserts the toolbox is callable instead of invoking it with the URL and args; piece 5's behaviour
+  16 is exercised for `learn` only (`compare`/`explain` untested) and behaviour 10's "single LLM call" is not asserted;
+  `_parse_tool_plan` slices the raw list before filtering, so `[unknown, unknown, unknown, valid]` executes nothing; and
+  the planned `test_docs_settings_documents_assist_tools_url` never landed, so the `docs/settings.md` row is unverified.
 
