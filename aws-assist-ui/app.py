@@ -396,13 +396,18 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             if store.questions_today(learner.id) >= settings.tutor_daily_limit:
                 return self._send(429, {"error": "daily question limit reached"})
             history = store.list_messages(learner.id, conversation.id)
-            hits = corpus.search(chunks, f"{conversation.title} {question}", k=SEARCH_K) or corpus.search(
+            graph = get_graph()
+            focus = tutor.focus_node(graph, conversation.node_id)  # the box the learner opened this conversation from
+            query = (f"{conversation.title} {focus['label']} {focus['kind']} {question}" if focus is not None
+                     else f"{conversation.title} {question}")
+            hits = corpus.search(chunks, query, k=SEARCH_K) or corpus.search(
                 chunks, "SAA-C03 exam domains Well-Architected", k=SEARCH_K)  # never ask with nothing to cite
             retrieved = [by_id[hit["chunk_id"]] for hit in hits]
             started = time.monotonic()
             try:
-                answer, usage = tutor.ask(question, conversation.mode, history, retrieved, get_graph(),
-                                          lambda request_body: _litellm_post(settings, learner.name, request_body))
+                answer, usage = tutor.ask(question, conversation.mode, history, retrieved, graph,
+                                          lambda request_body: _litellm_post(settings, learner.name, request_body),
+                                          focus=focus)
             except tutor.TutorInvalid:
                 return self._send(502, {"error": "the tutor's answer did not validate"})
             except TutorUnavailable:
