@@ -286,6 +286,13 @@ const ANSWER_SECTION_KEYS = {
   "check question": "check", "sources": "citations",
 };
 
+// The citations an answer has against live tools (the rest are retrieved chunks).
+function toolCitations(answer) {
+  if (!answer || !answer.citations) return [];
+  return answer.citations.filter((citation) => citation && typeof citation.tool === "string"
+    && citation.tool.trim() !== "");
+}
+
 function hasContent(value) {
   if (value === null || value === undefined) return false;
   if (Array.isArray(value)) return value.length > 0;
@@ -297,7 +304,10 @@ function hasContent(value) {
 function answerSections(answer) {
   // No answer at all keeps the full skeleton (the page's pinned order); a real answer shows only what it fills.
   if (!answer || Object.keys(answer).length === 0) return ANSWER_SECTIONS.slice();
-  return ANSWER_SECTIONS.filter((title) => hasContent(answer[ANSWER_SECTION_KEYS[title]]));
+  const titles = ANSWER_SECTIONS.filter((title) => hasContent(answer[ANSWER_SECTION_KEYS[title]]));
+  // Live tool evidence is its own section, last, and only when a citation names a tool.
+  if (toolCitations(answer).length > 0) titles.push("Tool evidence");
+  return titles;
 }
 
 // The practice switch: the exam scorecard and the mode picker only when it is on.
@@ -712,7 +722,31 @@ if (typeof document !== "undefined") {
       }
       card.appendChild(block);
     }
+    const toolEvidence = renderToolEvidence(answer);
+    if (toolEvidence) card.appendChild(toolEvidence);
     return card;
+  }
+
+  // A tool-grounded answer's live evidence, as its own section. Text only: every node is built from textContent.
+  function renderToolEvidence(answer) {
+    const calls = toolCitations(answer);
+    if (!calls.length) return null;
+    const section = document.createElement("section");
+    section.className = "answer tools";
+    const title = document.createElement("h3");
+    title.textContent = "Tool evidence";
+    const ul = document.createElement("ul");
+    for (const citation of calls) {
+      const li = document.createElement("li");
+      const tool = document.createElement("strong");
+      tool.textContent = citation.tool;
+      const source = document.createElement("span");
+      source.textContent = citation.source || citation.chunk_id || "";
+      li.append(tool, document.createTextNode(" "), source);
+      ul.appendChild(li);
+    }
+    section.append(title, ul);
+    return section;
   }
 
   function renderCheck(message, check) {

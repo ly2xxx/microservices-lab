@@ -79,8 +79,12 @@ class _Counter:
 def test_load_settings_defaults_and_overrides():
     settings = app.load_settings({})
     assert (settings.port, settings.token, settings.regions) == (8080, "", ["eu-west-1"])
+    assert settings.assist_tools_url is None
     settings = app.load_settings({"PORT": "9090", "ASSIST_UI_TOKEN": "tok", "REGIONS": "eu-west-1,us-east-1"})
     assert (settings.port, settings.token, settings.regions) == (9090, "tok", ["eu-west-1", "us-east-1"])
+    settings = app.load_settings({"ASSIST_TOOLS_URL": "http://tools:8080/mcp"})
+    assert settings.assist_tools_url == "http://tools:8080/mcp"
+    assert app.load_settings({"ASSIST_TOOLS_URL": "  "}).assist_tools_url is None
 
 
 def test_load_settings_rejects_bad_regions_and_ports():
@@ -374,6 +378,27 @@ def test_mode_select_has_existing_modes_and_learn_default():
 
 def test_answer_sections_order():
     assert _node("console.log(JSON.stringify(answerSections({})))") == SECTIONS
+
+
+def test_answer_sections_includes_tool_evidence_only_when_tool_citation_present():
+    with_tool = {"citations": [{"chunk_id": "t1", "source": "pod_logs", "tool": "pod_logs"}]}
+    assert "Tool evidence" in _node(f"console.log(JSON.stringify(answerSections({json.dumps(with_tool)})))")
+    for answer in ({"citations": []}, {}, {"citations": [{"chunk_id": "c1", "source": "notes.md"}]},
+                   {"citations": [{"chunk_id": "c1", "source": "notes.md", "tool": ""}]}):
+        assert "Tool evidence" not in _node(f"console.log(JSON.stringify(answerSections({json.dumps(answer)})))")
+
+
+def test_render_tool_evidence_uses_textcontent_and_no_innerhtml():
+    text = INDEX.read_text(encoding="utf-8")
+    start = text.index("function renderToolEvidence")
+    end = text.index("function ", start + 1)
+    body = text[start:end]
+    assert "Tool evidence" in body
+    assert "textContent" in body
+    assert "innerHTML" not in body
+    render_start = text.index("function renderAnswer")
+    render_body = text[render_start:text.index("function ", render_start + 1)]
+    assert "renderToolEvidence" in render_body
 
 
 def test_progress_rows_preserve_domain_order():
