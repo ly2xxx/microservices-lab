@@ -29,12 +29,12 @@ in-cluster MCP tools server. Built in 5 pieces, in order.
 
 ## Facts the plan must not guess
 
-Read from the code on 2026-12-13 (main at c27eb25).
+Read from the code on 2026-12-13 (main at c27eb25; piece 1's build on 93f706f).
 
-- `tutor.py`: `ask(question, mode, history, chunks, graph, llm) -> (TutorAnswer, usage)`, `SYSTEM_PROMPT_VERSION =
-  "aws-assist-tutor-v1"`, `MAX_GRAPH_NODES = 150`, `HISTORY_TURNS = 6`; `_validate` rejects a citation that is not a
-  retrieved chunk and an `in_this_cluster` id not in the whole graph, retries once, raises `TutorInvalid`;
-  `llm(body) -> dict` is the chat-completions call.
+- `tutor.py`: `ask(question, mode, history, chunks, graph, llm, focus=None) -> (TutorAnswer, usage)`,
+  `SYSTEM_PROMPT_VERSION = "aws-assist-tutor-v2"`, `MAX_GRAPH_NODES = 150`, `HISTORY_TURNS = 6`; `_validate`
+  rejects a citation that is not a retrieved chunk and an `in_this_cluster` id not in the whole graph, retries once,
+  raises `TutorInvalid`; `llm(body) -> dict` is the chat-completions call.
 - `app.py`: `make_handler(settings, page, collect=None, store=None)`; `get_graph()` caches 60 s and returns
   `{"graphs": []}` without a collector; `_ask(learner, conversation)` retrieves `corpus.search(chunks,
   f"{conversation.title} {question}", k=SEARCH_K)`, fallback `"SAA-C03 exam domains Well-Architected"`;
@@ -46,7 +46,7 @@ Read from the code on 2026-12-13 (main at c27eb25).
   `Citation(chunk_id, source)`, `ClusterEvidence(node_id, why)`, `CheckQuestion(question, options` 4,
   `answer_index 0-3, explanation)`.
 - `store.py`: `create_conversation(learner_id, mode, title, node_id=None)`; `MODES = ("learn", "quiz", "compare",
-  "explain")`. A conversation's `node_id` is stored today and never read by `_ask`.
+  "explain")`. A conversation's `node_id` is read by `_ask` since piece 1.
 - `graph.collect` -> `{"graphs": [{"region", "nodes": [{"id", "kind", "label", "detail", "flags"}], "edges":
   [{"from", "to", "label"}], "errors"}]}`; ids `i:<instance-id>`, `lb:<name>`, `svc:<ns>/<name>`, `vol:<id>`,
   `eip:<allocation-id>`, `eks:<name>`, `nat:<id>`, `internet`.
@@ -75,6 +75,14 @@ Read from the code on 2026-12-13 (main at c27eb25).
   `requirements-dev.txt` `-r`-includes each module's requirements.
 
 ## Done
+
+- Piece 1 (PR #394): `tutor.focus_node(graph, node_id)` -> `{"id", "kind", "label", "detail", "flags", "links":
+  [{"label", "direction", "node": {"id", "kind", "label"}}]}` or `None`, links in graph order over every region;
+  `tutor.FOCUS_RULE`; `tutor.ask(..., focus=None)` appends `Focus node: <json>` plus the rule, under
+  `aws-assist-tutor-v2`; `app.py`'s `_ask` resolves the conversation's `node_id`, seeds retrieval with
+  `f"{title} {focus['label']} {focus['kind']} {question}"` (top-level `label`/`kind`, not the nested
+  `focus['node'][...]` the piece section first wrote) and passes `focus`; tested in
+  `tests/test_aws_assist_companion_1.py`.
 
 ## Piece 1: The selected node reaches the answer
 
