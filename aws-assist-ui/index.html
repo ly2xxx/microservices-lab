@@ -310,6 +310,11 @@ function conversationMode(practiceOn, selectedMode) {
   return practiceOn ? selectedMode : "learn";
 }
 
+// What the page says once a conversation is anchored to a diagram box.
+function nodeAnchorText(node) {
+  return "Selected " + node.label;
+}
+
 // The region whose graph has the node, or null.
 function regionOfNode(data, id) {
   for (const graph of (data && data.graphs) || []) {
@@ -600,7 +605,7 @@ if (typeof document !== "undefined") {
       const explain = element("button", "Explain this");
       explain.id = "explain";
       explain.type = "button";
-      explain.addEventListener("click", () => explainNode(node));
+      explain.addEventListener("click", () => anchorNode(node));
       body.appendChild(explain);
     }
   }
@@ -787,7 +792,7 @@ if (typeof document !== "undefined") {
   }
 
   async function newConversation(mode, title, nodeId) {
-    const chosen = conversationMode($("practice").checked, $("mode").value);
+    const chosen = mode || conversationMode($("practice").checked, $("mode").value);
     const body = { mode: chosen, title: title || "" };
     if (nodeId) body.node_id = nodeId;
     const conversation = await api("/api/conversations", { body });
@@ -796,11 +801,11 @@ if (typeof document !== "undefined") {
     return conversation;
   }
 
-  async function explainNode(node) {
-    const question = explainQuestion(node);
+  async function anchorNode(node) {
     try {
-      await newConversation("explain", question.slice(0, 200), node.id);
-      await ask(question);
+      await newConversation("learn", node.label, node.id);
+      document.getElementById("question").focus();
+      document.getElementById("ask-status").textContent = nodeAnchorText(node);
     } catch (error) {
       $("ask-status").textContent = error.message;
     }
