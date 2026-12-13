@@ -4,6 +4,8 @@ exam-field rule; the page tests arrive in phases 2 and 3. Offline.
 from __future__ import annotations
 
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -62,3 +64,74 @@ def test_system_prompt_has_conditional_exam_fields_rule():
     normalized = " ".join(tutor.SYSTEM_PROMPT.split())
     assert EXAM_RULE in normalized
     assert tutor.SYSTEM_PROMPT_VERSION == "aws-assist-tutor-v2"
+
+
+# ---------------------------------------------------------------- the page (phases 2 and 3)
+
+INDEX = ROOT / "aws-assist-ui" / "index.html"
+
+
+def _node(extra: str):
+    if shutil.which("node") is None:
+        if os.environ.get("CI"):
+            pytest.fail("node is required to test the page's JavaScript")
+        pytest.skip("node is not installed")
+    script = re.search(r"<script>(.*?)</script>", INDEX.read_text(encoding="utf-8"), re.S).group(1)
+    result = subprocess.run(["node", "-e", script + "\n" + extra], cwd=ROOT, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_index_html_has_unchecked_practice_checkbox():
+    tag = re.search(r'<input[^>]*id="practice"[^>]*>', INDEX.read_text(encoding="utf-8"))
+    assert tag, "the page needs a #practice input"
+    assert 'type="checkbox"' in tag.group(0)
+    assert "checked" not in tag.group(0)
+
+
+def test_practice_visibility_false_hides_progress_and_mode():
+    assert _node('process.stdout.write(JSON.stringify(practiceVisibility(false)))') == {
+        "progress": False, "mode": False}
+
+
+def test_practice_visibility_true_shows_progress_and_mode():
+    assert _node('process.stdout.write(JSON.stringify(practiceVisibility(true)))') == {
+        "progress": True, "mode": True}
+
+
+def test_conversation_mode_defaults_to_learn_when_practice_unchecked():
+    assert _node('process.stdout.write(JSON.stringify(conversationMode(false, "quiz")))') == "learn"
+
+
+def test_conversation_mode_uses_selected_mode_when_practice_checked():
+    assert _node('process.stdout.write(JSON.stringify(conversationMode(true, "quiz")))') == "quiz"
+
+
+def test_answer_sections_returns_only_present_titles_in_existing_order():
+    answer = {"summary": "", "key_concepts": [], "in_this_cluster": [], "architect_lens": {}, "exam_domain": None,
+              "common_traps": [], "check": None, "citations": []}
+    filled = {"summary": "A summary.", "key_concepts": ["a", "b"],
+              "in_this_cluster": [{"node_id": "i-1", "why": "it hosts it"}],
+              "citations": [{"chunk_id": "c1", "source": "notes/x.md"}]}
+    script = ("const base = %s;\n"
+              "const filled = %s;\n"
+              "process.stdout.write(JSON.stringify({\n"
+              "  summary: answerSections({...base, summary: filled.summary}),\n"
+              "  concepts: answerSections({...base, key_concepts: filled.key_concepts}),\n"
+              "  cluster: answerSections({...base, in_this_cluster: filled.in_this_cluster}),\n"
+              "  sources: answerSections({...base, citations: filled.citations}),\n"
+              "  combined: answerSections({...base, ...filled}),\n"
+              "}));" % (json.dumps(answer), json.dumps(filled)))
+    got = _node(script)
+    assert [len(got["summary"]), len(got["concepts"]), len(got["cluster"]), len(got["sources"])] == [1, 1, 1, 1]
+    summary, concepts, cluster, sources = (got["summary"][0], got["concepts"][0], got["cluster"][0],
+                                           got["sources"][0])
+    assert got["combined"] == [summary, concepts, cluster, sources]
+    for absent in ("architect lens", "exam-domain badge", "common traps", "check question"):
+        assert absent not in got["combined"]
+
+
+def test_answer_sections_returns_empty_for_empty_answer():
+    empty = {"summary": "", "key_concepts": [], "in_this_cluster": [], "architect_lens": {}, "exam_domain": None,
+             "common_traps": [], "check": None, "citations": []}
+    assert _node("process.stdout.write(JSON.stringify(answerSections(%s)))" % json.dumps(empty)) == []

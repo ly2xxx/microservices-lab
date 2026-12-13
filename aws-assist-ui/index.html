@@ -161,6 +161,7 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
     </div>
     <div id="conversations">
       <h2>Conversations</h2>
+      <label><input type="checkbox" id="practice"> Practice</label>
       <label for="mode">Mode <select id="mode">
         <option value="learn" selected>learn</option>
         <option value="quiz">quiz</option>
@@ -277,9 +278,36 @@ function progressRows(progress) {
     quiz_correct: d.quiz_correct, quiz_total: d.quiz_total, topics_seen: d.topics_seen }));
 }
 
-// The titles of a TutorAnswer's sections, in the order the page shows them.
+// The titles of a TutorAnswer's sections, in the order the page shows them. A chat answer has no exam material, so
+// only the titles the answer actually fills are returned; the order never changes.
+const ANSWER_SECTION_KEYS = {
+  "summary": "summary", "key concepts": "key_concepts", "in this cluster": "in_this_cluster",
+  "architect lens": "architect_lens", "exam-domain badge": "exam_domain", "common traps": "common_traps",
+  "check question": "check", "sources": "citations",
+};
+
+function hasContent(value) {
+  if (value === null || value === undefined) return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === "string") return value.trim().length > 0;
+  if (typeof value === "object") return Object.keys(value).length > 0;
+  return Boolean(value);
+}
+
 function answerSections(answer) {
-  return ANSWER_SECTIONS.slice();
+  // No answer at all keeps the full skeleton (the page's pinned order); a real answer shows only what it fills.
+  if (!answer || Object.keys(answer).length === 0) return ANSWER_SECTIONS.slice();
+  return ANSWER_SECTIONS.filter((title) => hasContent(answer[ANSWER_SECTION_KEYS[title]]));
+}
+
+// The practice switch: the exam scorecard and the mode picker only when it is on.
+function practiceVisibility(on) {
+  return { progress: Boolean(on), mode: Boolean(on) };
+}
+
+// A new conversation is a chat unless practice is on.
+function conversationMode(practiceOn, selectedMode) {
+  return practiceOn ? selectedMode : "learn";
 }
 
 // The region whose graph has the node, or null.
@@ -759,7 +787,8 @@ if (typeof document !== "undefined") {
   }
 
   async function newConversation(mode, title, nodeId) {
-    const body = { mode, title: title || "" };
+    const chosen = conversationMode($("practice").checked, $("mode").value);
+    const body = { mode: chosen, title: title || "" };
     if (nodeId) body.node_id = nodeId;
     const conversation = await api("/api/conversations", { body });
     showView("tutor");
@@ -899,7 +928,14 @@ if (typeof document !== "undefined") {
     }
   }
 
+  function applyPracticeVisibility() {
+    const visible = practiceVisibility($("practice").checked);
+    $("progress").hidden = !visible.progress;
+    $("mode").hidden = !visible.mode;
+  }
+
   $("refresh").addEventListener("click", () => load(true));
+  $("practice").addEventListener("change", applyPracticeVisibility);
   $("tab-diagram").addEventListener("click", () => showView("diagram"));
   $("tab-tutor").addEventListener("click", () => showView("tutor"));
   $("new-conversation").addEventListener("click", () => newConversation($("mode").value, "").catch((e) => {
@@ -924,6 +960,7 @@ if (typeof document !== "undefined") {
     const name = $("learner-name").value.trim();
     if (name) addLearner(name);
   });
+  applyPracticeVisibility();
   loadMe();
   $("region").addEventListener("change", (event) => { selectedRegion = event.target.value; renderRegion(); });
   load(false);
