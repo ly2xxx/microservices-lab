@@ -727,7 +727,7 @@ if (typeof document !== "undefined") {
     return card;
   }
 
-  // A tool-grounded answer's live evidence, as its own section. Text only: never innerHTML.
+  // A tool-grounded answer's live evidence, as its own section. Text only: every node is built from textContent.
   function renderToolEvidence(answer) {
     const calls = toolCitations(answer);
     if (!calls.length) return null;
