@@ -79,8 +79,12 @@ class _Counter:
 def test_load_settings_defaults_and_overrides():
     settings = app.load_settings({})
     assert (settings.port, settings.token, settings.regions) == (8080, "", ["eu-west-1"])
+    assert settings.assist_tools_url is None
     settings = app.load_settings({"PORT": "9090", "ASSIST_UI_TOKEN": "tok", "REGIONS": "eu-west-1,us-east-1"})
     assert (settings.port, settings.token, settings.regions) == (9090, "tok", ["eu-west-1", "us-east-1"])
+    settings = app.load_settings({"ASSIST_TOOLS_URL": "http://tools:8080/mcp"})
+    assert settings.assist_tools_url == "http://tools:8080/mcp"
+    assert app.load_settings({"ASSIST_TOOLS_URL": "  "}).assist_tools_url is None
 
 
 def test_load_settings_rejects_bad_regions_and_ports():
