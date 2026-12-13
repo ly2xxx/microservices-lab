@@ -43,3 +43,18 @@ Deviations:
 - The plan's `_call_text` is `call_tool(...)[0].text`, which holds for dict-returning tools but not for a `-> str`
   tool: FastMCP returns `(unstructured_content, structured_content)` for those, so `_tool_text` unwraps the tuple
   before reading the first item's `text`. `_call_json` reads through the same helper.
+
+## Phase 3: Requirements and README
+**Status:** done. **Files:** `aws-assist-tools/requirements.txt` (new), `aws-assist-tools/README.md` (new),
+`requirements-dev.txt`, `tests/test_aws_assist_companion_3.py`.
+
+Pinned `mcp==1.30.0` for the module, added the root dev-requirements `-r` line, and wrote the README: what the server
+is, the `/mcp` endpoint, a `## Tools` table with the five tools and a `## Settings` table with the four rows
+(`AWS_ASSIST_URL`, `ASSIST_UI_TOKEN`, `POD_INSPECTOR_URL`, `INSPECTOR_TOKEN`, the last two required). The test file
+gains the three file-content tests.
+
+Commands and results:
+
+- `python -m pytest tests/test_aws_assist_companion_3.py -v -k "not five_tools"` -> 26 passed, 1 deselected.
+
+Deviations: none.

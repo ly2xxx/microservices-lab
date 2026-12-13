@@ -1,2 +1,3 @@
 -r aws-assist-ui/requirements.txt
 -r aws-assist-mcp/requirements.txt
+-r aws-assist-tools/requirements.txt

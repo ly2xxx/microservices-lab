@@ -337,3 +337,28 @@ def test_inspector_backend_401_is_runtime_error_without_token(env, backend):
         server_module.cost_report()
     assert str(raised.value) == "401: unauthorized"
     assert "inspector-token" not in str(raised.value)
+
+
+# Phase 3: requirements and README.
+
+def test_requirements_pin_mcp():
+    text = (ROOT / "aws-assist-tools" / "requirements.txt").read_text(encoding="utf-8")
+    assert "mcp==1.30.0" in text.splitlines()
+
+
+def test_root_requirements_dev_includes_tools_requirements():
+    text = (ROOT / "requirements-dev.txt").read_text(encoding="utf-8")
+    assert "-r aws-assist-tools/requirements.txt" in text.splitlines()
+
+
+def test_readme_documents_tools_environment_and_settings_rows():
+    text = (ROOT / "aws-assist-tools" / "README.md").read_text(encoding="utf-8")
+    for tool in ("cluster_graph", "search_notes", "node_details", "pod_logs", "cost_report"):
+        assert tool in text
+    assert "## Settings" in text
+    settings = text.split("## Settings", 1)[1].split("## ", 1)[0]
+    for name in ("AWS_ASSIST_URL", "ASSIST_UI_TOKEN", "POD_INSPECTOR_URL", "INSPECTOR_TOKEN"):
+        assert name in settings
+    for name in ("ASSIST_UI_TOKEN", "INSPECTOR_TOKEN"):
+        row = [line for line in settings.splitlines() if name in line][0]
+        assert "| yes |" in row
