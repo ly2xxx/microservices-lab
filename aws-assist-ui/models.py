@@ -54,6 +54,7 @@ ExamDomain = Literal["secure", "resilient", "performant", "cost"]  # SAA-C03: 30
 class Citation(BaseModel):
     chunk_id: str
     source: str
+    tool: str | None = None
 
 
 class ClusterEvidence(BaseModel):
