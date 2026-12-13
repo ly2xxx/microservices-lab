@@ -289,6 +289,15 @@ jobs:
           image="$(aws-assist-ui/deploy/build-image.sh)"
           echo "AWS_ASSIST_UI_IMAGE=${image}" >> "$GITHUB_ENV"
 
+      # The MCP tools server (aws-assist-tools/Dockerfile); its tag is this commit too.
+      - name: Build and push AWS assist tools image
+        run: |
+          image="$(aws-assist-tools/deploy/build-image.sh)"
+          echo "AWS_ASSIST_TOOLS_IMAGE=${image}" >> "$GITHUB_ENV"
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          VERSION: ${{ env.VERSION }}
+
       - name: Update kubeconfig for EKS
         run: |
           aws eks update-kubeconfig \
@@ -351,6 +360,9 @@ jobs:
           S3_BUCKET: ${{ env.S3_BUCKET }}
           S3_AWS_REGION: ${{ env.S3_AWS_REGION }}
         run: bash aws-assist-ui/deploy/up.sh
+
+      - name: Deploy AWS assist tools
+        run: aws-assist-tools/deploy/up.sh
 
       - name: Seed database fixture (idempotent)
         run: bash ./flixtube/deploy/seed-db.sh
@@ -446,6 +458,9 @@ jobs:
 
       - name: Delete AWS assist UI (releases its load balancer)
         run: bash aws-assist-ui/deploy/down.sh || echo "No AWS assist UI to delete."
+
+      - name: Delete AWS assist tools
+        run: aws-assist-tools/deploy/down.sh
 
       - name: Sweep orphaned Kubernetes Classic ELBs
         if: always()
