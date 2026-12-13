@@ -39,3 +39,21 @@ Commands and results:
 - `python -m pytest tests/test_aws_assist_companion_4_terraform.py -v` -> 2 passed.
 
 Deviations: none.
+
+## Phase 3: Workflow build, deploy and destroy steps
+**Status:** done. **Files:** `.github/workflows/deploy.yaml`, `tests/test_aws_assist_companion_4_workflow.py` (new).
+
+Added `Build and push AWS assist tools image` directly after the UI image build (it writes `AWS_ASSIST_TOOLS_IMAGE` to
+`$GITHUB_ENV`), `Deploy AWS assist tools` directly after `Deploy AWS assist UI`, and `Delete AWS assist tools` directly
+after `Delete AWS assist UI (releases its load balancer)`. No step was renamed or reordered, and no new secret or
+variable is referenced.
+
+Commands and results:
+
+- `python -m pytest tests/test_aws_assist_companion_4_workflow.py -v` -> 4 passed.
+- The workflow parses as YAML (checked locally with PyYAML, not a test dependency): four jobs, 25 deploy steps.
+
+Deviations:
+
+- The workflow test locates steps by name as text instead of `yaml.safe_load`, because PyYAML is not installed by the
+  pipeline. The plan's `env.VERSION` reference is right: the workflow's top-level `env` defines it as `${{ github.sha }}`.
