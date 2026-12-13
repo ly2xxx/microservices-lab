@@ -1,0 +1,82 @@
+#
+# The AWS assist tools server (aws-assist-tools/README.md): this cluster's read-only answers over MCP at /mcp, so a
+# tutor or an IDE asks one server instead of the AWS assist UI and pod-inspector separately.
+# aws-assist-tools/deploy/up.sh replaces __IMAGE__ with AWS_ASSIST_TOOLS_IMAGE (built from
+# aws-assist-tools/Dockerfile by aws-assist-tools/deploy/build-image.sh; the deploy workflow passes it). It reads the
+# existing Secrets aws-assist-ui (key token) and pod-inspector (key token) and never writes to Kubernetes, AWS or the
+# history store. The deploy runs it after the AWS assist UI, which creates the aws-assist namespace. Without the load
+# balancer:
+#   kubectl port-forward -n aws-assist svc/aws-assist-tools 8080:80
+#
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aws-assist-tools
+  namespace: aws-assist
+  labels:
+    app: aws-assist-tools
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: aws-assist-tools
+  template:
+    metadata:
+      labels:
+        app: aws-assist-tools
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+      containers:
+        - name: aws-assist-tools
+          image: __IMAGE__
+          ports:
+            - containerPort: 8080
+          env:
+            - name: ASSIST_UI_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: aws-assist-ui
+                  key: token
+            - name: INSPECTOR_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: pod-inspector
+                  key: token
+          readinessProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 48Mi
+            limits:
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aws-assist-tools
+  namespace: aws-assist
+spec:
+  type: LoadBalancer
+  selector:
+    app: aws-assist-tools
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
