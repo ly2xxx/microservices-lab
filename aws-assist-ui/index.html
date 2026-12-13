@@ -295,6 +295,8 @@ function hasContent(value) {
 }
 
 function answerSections(answer) {
+  // No answer at all keeps the full skeleton (the page's pinned order); a real answer shows only what it fills.
+  if (!answer || Object.keys(answer).length === 0) return ANSWER_SECTIONS.slice();
   return ANSWER_SECTIONS.filter((title) => hasContent(answer[ANSWER_SECTION_KEYS[title]]));
 }
 

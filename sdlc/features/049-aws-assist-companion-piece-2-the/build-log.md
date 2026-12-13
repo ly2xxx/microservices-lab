@@ -59,3 +59,8 @@ Deviations:
 - First push of this phase failed its Phase check: the two `conversationMode` tests wrote a bare string to stdout and
   `_node` parses stdout as JSON. They now write `JSON.stringify(...)`, which is what every other `_node` assertion
   does.
+- The frozen `tests/test_aws_assist_ui_app.py::test_answer_sections_order` asserts `answerSections({})` returns all
+  eight titles, which the plan's "only the titles the answer fills" rule would break for the empty-answer case. The
+  function therefore keeps the full skeleton when it is given no answer at all (`{}`, `null`, `undefined`) and filters
+  whenever the answer has any key; the plan's own `answerSections(<every field empty>) -> []` still holds, and the
+  frozen test keeps passing untouched.
