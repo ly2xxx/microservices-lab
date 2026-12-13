@@ -89,6 +89,16 @@ Read from the code on 2026-12-13 (main at c27eb25; piece 1's build on 93f706f).
   `hasContent(value)` behind `answerSections(answer)` (the full skeleton is kept only when there is no answer at all,
   which the older pinned test requires), and `anchorNode(node)`/`nodeAnchorText(node)` replacing `explainNode`. Known
   cosmetic gap for piece 5: hiding `#mode` leaves its "Mode" label text visible.
+- Piece 3 (PR #406): `aws-assist-tools/server.py` — `FastMCP("aws-assist-tools", host="0.0.0.0", port=8080,
+  streamable_http_path="/mcp", stateless_http=True, json_response=True)`, run with
+  `server.run(transport="streamable-http")`; stdlib helpers `_required`, `_base_url`, `_basic_auth`, `_redact`,
+  `_http_error_message`, `_request` (timeout 60), `_assist_json`, `_inspector_json`, `_inspector_text`, `_node_ref`;
+  the five tools `cluster_graph` (client-side `region` filter), `search_notes` (`/api/search?q=&k=`), `node_details`
+  (node + links in graph order, else `{"error": "unknown node"}`), `pod_logs` (1-5000 validated before the call,
+  plain text) and `cost_report` (`refresh=True` -> `refresh=1`); `aws-assist-tools/requirements.txt`
+  (`mcp==1.30.0`), the root `requirements-dev.txt` `-r` line, and `aws-assist-tools/README.md`; tested in
+  `tests/test_aws_assist_companion_3.py`, including a real `streamablehttp_client` handshake against the server as a
+  subprocess on 8080.
 
 ## Piece 1: The selected node reaches the answer
 
