@@ -34,3 +34,27 @@ A missing required variable raises a `RuntimeError` that names it; a backend err
 pip install -r aws-assist-tools/requirements.txt
 ASSIST_UI_TOKEN=... INSPECTOR_TOKEN=... python3 aws-assist-tools/server.py
 ```
+
+## Running in the cluster
+
+The deploy runs it after the AWS assist UI, which creates the `aws-assist` namespace. Inside the cluster it answers at
+`http://aws-assist-tools.aws-assist.svc.cluster.local/mcp` (the Service is `aws-assist-tools` in `aws-assist`, port 80
+to 8080).
+
+From an IDE on your machine, either forward the port:
+
+```bash
+kubectl port-forward -n aws-assist svc/aws-assist-tools 8080:80
+```
+
+or read the NLB hostname the Service's load balancer gets:
+
+```bash
+kubectl get service aws-assist-tools -n aws-assist -o jsonpath="{.status.loadBalancer.ingress[0].hostname}"
+```
+
+Then register it with Claude Code over streamable HTTP, against the forwarded port:
+
+```bash
+claude mcp add --transport http aws-assist-tools http://127.0.0.1:8080/mcp
+```
