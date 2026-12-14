@@ -1,10 +1,10 @@
 # AWS assist workspace: status
 
-Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · Base branch: `epic/aws-assist-workspace` (one pull request into `main` at the end) · State: designed
+Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · Base branch: `epic/aws-assist-workspace` (one pull request into `main` at the end) · State: building
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
-| 1: JSON logs and request ids in the AWS assist UI | microservices-lab | | | | planned |
+| 1: JSON logs and request ids in the AWS assist UI | microservices-lab | 054-aws-assist-workspace-piece-1-json | #431, #433, #434, #436, #444 | #441 | merged |
 | 2: The same for the tools server and the pod inspector | microservices-lab | | | | planned |
 | 3: The chat under the diagram | microservices-lab | | | | planned |
 | 4: The admin's drawer | microservices-lab | | | | planned |
@@ -21,7 +21,16 @@ Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · 
 
 ## Next
 
-The user reviews and merges this design; then epic branch `epic/aws-assist-workspace` from `main`, the `base:` line
-in `.github/workflows/sdlc.yml`, and piece 1's `sdlc` issue.
+Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-2).
 
 ## Deviations and follow-ups
+
+- Piece 1 (feature 054): planned four times. The first plan followed the design's "error bodies carry request_id",
+  which would break 34 exact body assertions in 12 frozen test files; the design moved the id to the header only
+  (#432) and the piece was re-planned (#433), but a plan-only re-plan kept the old spec, so the intent was revised
+  (#434); a prototype then showed four tests in `tests/test_aws_assist_ui_errors.py` to update, named in the design
+  (#435) and re-planned (#436). Lesson kept: prototype each piece and run the suite before its plan. Built
+  (#437, #438, #439, #440), real checks (JSON stdout from a real run, the id on a page error in Chromium), review
+  follow-ups #442/#443 (ids on the 401/409/logout texts; the late-failure line names the request), re-verified (#444).
+  Deviations: one `except` branch; a late failure logs its own ERROR line; the logout text keeps a pinned prefix.
+  Whole Python suite: 1294.
