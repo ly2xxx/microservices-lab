@@ -80,3 +80,64 @@ def test_tools_server_main_uses_json_logging_and_uvicorn():
 
 def test_tools_server_dockerfile_copies_shared_jsonlog():
     assert "COPY pod-inspector/jsonlog.py /app/jsonlog.py" in (ROOT / "aws-assist-tools" / "Dockerfile").read_text()
+
+
+# Phase 2: the UI passes its request id to the tools server.
+
+import re  # noqa: E402
+
+mcptools = _load("mcptools_ws2", ROOT / "aws-assist-ui" / "mcptools.py")
+
+
+class _Stop(Exception):
+    pass
+
+
+def test_mcptools_call_tool_forwards_request_id(monkeypatch):
+    seen = []
+
+    async def fake(url, name, args, request_id=None):
+        seen.append((url, name, args, request_id))
+        return {}
+
+    monkeypatch.setattr(mcptools, "_call_tool", fake)
+    assert mcptools.call_tool("http://mcp", "describe_node", {"x": 1}, timeout=5, request_id="abc") == {}
+    assert seen == [("http://mcp", "describe_node", {"x": 1}, "abc")]
+
+
+def _recording_client(monkeypatch):
+    calls = []
+
+    class Client:
+        async def __aenter__(self):
+            raise _Stop()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    def fake(*args, **kwargs):
+        calls.append((args, kwargs))
+        return Client()
+
+    monkeypatch.setattr(mcptools, "streamablehttp_client", fake)
+    return calls
+
+
+def test_mcptools_call_tool_sends_request_id_header(monkeypatch):
+    calls = _recording_client(monkeypatch)
+    with pytest.raises(_Stop):
+        asyncio.run(mcptools._call_tool("http://mcp", "describe_node", {}, request_id="abc"))
+    assert calls == [(("http://mcp",), {"headers": {"X-Request-Id": "abc"}})]
+
+
+def test_mcptools_call_tool_omits_request_id_header_when_none(monkeypatch):
+    calls = _recording_client(monkeypatch)
+    with pytest.raises(_Stop):
+        asyncio.run(mcptools._call_tool("http://mcp", "describe_node", {}, request_id=None))
+    assert calls == [(("http://mcp",), {})]
+
+
+def test_tutor_toolbox_passes_current_request_id_source_check():
+    source = (ROOT / "aws-assist-ui" / "app.py").read_text(encoding="utf-8")
+    assert re.search(r"mcptools\.call_tool\([^)]*request_id=self\.request_id", source, re.S)
+    assert "tutor.ask" in source
