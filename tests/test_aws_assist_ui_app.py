@@ -364,7 +364,8 @@ SECTIONS = ["summary", "key concepts", "in this cluster", "architect lens", "exa
 
 def test_index_html_has_tutor_tab_and_learner_controls():
     text = INDEX.read_text(encoding="utf-8")
-    for part in ('id="tab-diagram"', 'id="tab-tutor"', 'id="diagram-view"', 'id="tutor-view"', 'id="conversations"',
+    # No tabs: the chat docks under the diagram, history in a drawer (docs/aws-assist-workspace.md, piece 3).
+    for part in ('id="chat"', 'id="history-drawer"', 'id="history-toggle"', 'id="diagram-view"', 'id="conversations"',
                  'id="messages"', 'id="ask"', 'id="question"', 'id="progress"', 'id="new-conversation"', 'id="mode"'):
         assert part in text, part
 
