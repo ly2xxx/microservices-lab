@@ -39,18 +39,13 @@ ASSIST_UI_TOKEN=... INSPECTOR_TOKEN=... python3 aws-assist-tools/server.py
 
 The deploy runs it after the AWS assist UI, which creates the `aws-assist` namespace. Inside the cluster it answers at
 `http://aws-assist-tools.aws-assist.svc.cluster.local/mcp` (the Service is `aws-assist-tools` in `aws-assist`, port 80
-to 8080).
+to 8080). The server has no login of its own, so it is internal-only: the Service is ClusterIP and a NetworkPolicy
+admits only the AWS assist UI's pods. From your machine, use a port-forward.
 
-From an IDE on your machine, either forward the port:
+From an IDE on your machine, forward the port:
 
 ```bash
 kubectl port-forward -n aws-assist svc/aws-assist-tools 8080:80
-```
-
-or read the NLB hostname the Service's load balancer gets:
-
-```bash
-kubectl get service aws-assist-tools -n aws-assist -o jsonpath="{.status.loadBalancer.ingress[0].hostname}"
 ```
 
 Then register it with Claude Code over streamable HTTP, against the forwarded port:

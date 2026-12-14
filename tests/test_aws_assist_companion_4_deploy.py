@@ -118,7 +118,14 @@ def test_manifest_contract():
                    and re.search(r"^  name: aws-assist-tools$", document, re.M))
     for document in (deployment, service):
         assert re.search(r"^  namespace: aws-assist$", document, re.M)
-    assert re.search(r"^  type: LoadBalancer$", service, re.M)
+    assert not re.search(r"^  type:", service, re.M)  # ClusterIP: internal only (docs/aws-assist-tools-fix.md)
+    policy = next(document for document in documents
+                  if re.search(r"^kind: NetworkPolicy$", document, re.M)
+                  and re.search(r"^  name: aws-assist-tools$", document, re.M))
+    assert re.search(r"^  namespace: aws-assist$", policy, re.M)
+    assert "podSelector:\n    matchLabels:\n      app: aws-assist-tools" in policy
+    assert "- podSelector:\n            matchLabels:\n              app: aws-assist-ui" in policy
+    assert "- protocol: TCP\n          port: 8080" in policy
     assert re.search(r"^      port: 80$", service, re.M)
     assert re.search(r"^      targetPort: 8080$", service, re.M)
     assert re.search(r"^          image: __IMAGE__$", deployment, re.M)
@@ -178,5 +185,5 @@ def test_readme_documents_cluster_access():
     text = (ROOT / "aws-assist-tools" / "README.md").read_text()
     assert "http://aws-assist-tools.aws-assist.svc.cluster.local/mcp" in text
     assert "kubectl port-forward -n aws-assist svc/aws-assist-tools 8080:80" in text
-    assert "NLB" in text
+    assert "NLB" not in text and "NetworkPolicy" in text and "no login" in text
     assert "claude mcp add --transport http aws-assist-tools http://127.0.0.1:8080/mcp" in text

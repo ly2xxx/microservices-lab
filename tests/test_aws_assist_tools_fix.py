@@ -145,3 +145,36 @@ def test_secret_hash_annotation_changes_with_token(tmp_path):
         values.append(_annotation(stdin_dir))
     assert values[0] != values[1]
     assert values[0] == values[2]
+
+
+# Phase 2: internal-only Service and NetworkPolicy.
+
+MANIFEST = "aws-assist-tools/deploy/aws-assist-tools.yaml"
+
+
+def test_service_is_internal_only_cluster_ip():
+    block = _document(MANIFEST, "Service", "aws-assist-tools")
+    assert "\n  type:" not in block
+    assert "selector:\n    app: aws-assist-tools" in block
+    assert "- name: http\n      port: 80\n      targetPort: 8080" in block
+
+
+def test_network_policy_allows_only_ui_pods_on_8080():
+    block = _document(MANIFEST, "NetworkPolicy", "aws-assist-tools")
+    for part in ("namespace: aws-assist", "podSelector:\n    matchLabels:\n      app: aws-assist-tools",
+                 "policyTypes:\n    - Ingress",
+                 "from:\n        - podSelector:\n            matchLabels:\n              app: aws-assist-ui",
+                 "ports:\n        - protocol: TCP\n          port: 8080"):
+        assert part in block, part
+    assert block.count("- from:") == 1
+
+
+def test_readme_documents_internal_access_and_port_forward():
+    text = (ROOT / "aws-assist-tools" / "README.md").read_text(encoding="utf-8")
+    section = text[text.index("## Running in the cluster"):].split("\n## ", 1)[0]
+    for part in ("http://aws-assist-tools.aws-assist.svc.cluster.local/mcp",
+                 "kubectl port-forward -n aws-assist svc/aws-assist-tools 8080:80",
+                 "claude mcp add --transport http aws-assist-tools http://127.0.0.1:8080/mcp", "NetworkPolicy",
+                 "port-forward", "no login"):
+        assert part in section, part
+    assert "NLB" not in section
