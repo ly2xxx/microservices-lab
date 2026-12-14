@@ -57,10 +57,15 @@
                          border-radius: 2px; border: 2px solid var(--swatch); vertical-align: -1px; }
   .tabs { display: inline-flex; gap: 4px; }
   .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-  /* The chat is the diagram's second row; the detail panel spans both, so the chat sits right under the diagram. */
-  #diagram-view main > #diagram-wrap { grid-column: 1; grid-row: 1; }
-  #diagram-view main > #detail { grid-column: 2; grid-row: 1 / span 2; }
-  #diagram-view main > #chat { grid-column: 1; grid-row: 2; }
+  /* One grid for the workspace: <main> lends its children to it (display: contents), so the chat after </main> sits
+     right under the diagram while the detail panel spans both rows beside them. */
+  #diagram-view { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 12px 16px;
+    align-items: start; }
+  #diagram-view > main { display: contents; }
+  #diagram-view > #errors { grid-column: 1 / -1; }
+  #diagram-view #diagram-wrap { grid-column: 1; grid-row: 2; }
+  #diagram-view #detail { grid-column: 2; grid-row: 2 / span 2; }
+  #diagram-view > #chat { grid-column: 1; grid-row: 3; }
   #chat #tutor-main { border: 0; padding: 0; background: none; }
   #history-close { float: right; }
   #history-drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(340px, 100vw); overflow-y: auto;
@@ -94,7 +99,8 @@
   [hidden] { display: none !important; }
   @media (max-width: 760px) {
     main { grid-template-columns: 1fr; padding: 8px; }
-    #diagram-view main > #detail, #diagram-view main > #chat { grid-column: 1; grid-row: auto; }
+    #diagram-view { grid-template-columns: 1fr; padding: 8px; }
+    #diagram-view #diagram-wrap, #diagram-view #detail, #diagram-view > #chat { grid-column: 1; grid-row: auto; }
     header { padding: 8px; }
   }
 </style>
@@ -144,6 +150,8 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
       <span style="--swatch: var(--warn)">flagged (idle, unattached, no targets, unhealthy, stopped)</span>
     </div>
   </section>
+</section>
+</main>
 <section id="chat" hidden>
   <section id="tutor-main">
     <div id="messages" class="muted">Start a conversation, or pick one, then ask about an AWS component.</div>
@@ -153,8 +161,6 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
       <span id="ask-status" class="muted"></span>
     </form>
   </section>
-</section>
-</main>
 </div>
   <aside id="history-drawer" hidden>
     <button id="history-close" type="button">Close</button>

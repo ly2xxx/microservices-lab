@@ -81,3 +81,16 @@ def test_anchor_node_shows_the_docked_chat_without_switching_views():
     anchor = anchor[:anchor.index("\n  }\n")]
     assert 'newConversation("learn", node.label, node.id)' in anchor and "showChat(document)" in anchor
     assert "showView" not in anchor
+
+
+def test_chat_follows_main_inside_the_diagram_view():
+    html = _html()
+    view = html[html.index('<div id="diagram-view">'):]
+    main_end, chat = view.index("</main>"), view.index('<section id="chat" hidden>')
+    assert main_end < chat, "#chat comes after <main>, inside #diagram-view"
+    chat_slice = view[chat:view.index("</section>", view.index('id="tutor-main"'))]
+    for inner in ('id="tutor-main"', 'id="messages"', 'id="ask"', 'id="question"', 'id="send"', 'id="ask-status"'):
+        assert inner in chat_slice, inner
+    css = re.search(r"#diagram-view > main \{[^}]*\}", html).group(0)
+    assert "display: contents" in css
+
