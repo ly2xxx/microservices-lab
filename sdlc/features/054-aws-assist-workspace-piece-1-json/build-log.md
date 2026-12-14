@@ -34,3 +34,8 @@
 
 - A failure after the response started logs its ERROR line with the request's `request_id`, `method`, `path` and `duration_ms` beside `error` and `traceback` (its access line had already gone out with the response's status, so this is the one place the failure can be told). New test `test_failure_after_response_started_names_the_request`; `test_every_response_has_request_id` now reads the history-store 503's header and body.
 - `python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_errors.py -q`: 34 passed.
+
+## Review follow-up (phase 3 targets)
+
+- The special-case messages keep the request id: "duplicate learner" (409) and "invalid credentials" (401) go through `errorText` with the error's `request_id`, and the logout failure appends ` (request <id>)` after the pinned `"Log out failed: " + failure.message`. The `api()` test also covers an empty `X-Request-Id`; new test `test_special_case_error_texts_keep_the_request_id`.
+- `python -m pytest -q`: 1294 passed.
