@@ -227,14 +227,15 @@ async function run(header) {
     return {message: error.message, status: error.status, has: "request_id" in error, request_id: error.request_id || null};
   }
 }
-(async () => console.log(JSON.stringify([await run("abc12345"), await run(null)])))();
+(async () => console.log(JSON.stringify([await run("abc12345"), await run(null), await run("")])))();
 """
     loginview = script[script.index("function loginView("):]
     loginview = loginview[:loginview.index("\n}\n") + 3]
     result = subprocess.run(["node", "-e", loginview + probe], capture_output=True, text=True, timeout=30, check=True)
-    with_id, without = _json.loads(result.stdout)
+    with_id, without, empty = _json.loads(result.stdout)
     assert with_id == {"message": "bad", "status": 400, "has": True, "request_id": "abc12345"}
     assert without == {"message": "bad", "status": 400, "has": False, "request_id": None}
+    assert empty == without  # an empty header adds nothing
 
 
 def test_index_error_displays_use_error_text():
@@ -273,4 +274,13 @@ def test_failure_after_response_started_names_the_request(caplog):
     [record] = [r for r in caplog.records if r.getMessage() == "request failed after the response started"]
     assert (record.request_id, record.method, record.path, record.error) == ("abc12345", "GET", "/api/x", "RuntimeError")
     assert isinstance(record.duration_ms, float) and "late" in record.traceback
+
+
+def test_special_case_error_texts_keep_the_request_id():
+    html = INDEX.read_text(encoding="utf-8")
+    assert 'errorText({ message: "duplicate learner", request_id: error.request_id })' in html
+    assert 'errorText(failure.status === 401 ? { message: "invalid credentials", request_id: failure.request_id } : failure)' in html
+    assert '(failure.request_id ? " (request " + failure.request_id + ")" : "")' in html
+    assert _node('console.log(JSON.stringify(errorText({message: "invalid credentials", request_id: "abc12345"})))') == (
+        "invalid credentials (request abc12345)")
 

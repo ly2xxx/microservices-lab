@@ -938,7 +938,7 @@ if (typeof document !== "undefined") {
       loadLearners();  // the list and the view-as choices
       $("learner-name").value = "";
     } catch (error) {
-      output.textContent = error.status === 409 ? "duplicate learner" : errorText(error);
+      output.textContent = error.status === 409 ? errorText({ message: "duplicate learner", request_id: error.request_id }) : errorText(error);
     }
   }
 
@@ -1031,7 +1031,7 @@ if (typeof document !== "undefined") {
           }),
         });
       } catch (failure) {
-        if (error) error.textContent = failure.status === 401 ? "invalid credentials" : errorText(failure);
+        if (error) error.textContent = errorText(failure.status === 401 ? { message: "invalid credentials", request_id: failure.request_id } : failure);
         showLogin();
         return;
       }
@@ -1046,7 +1046,8 @@ if (typeof document !== "undefined") {
       try {
         await api("/api/logout", { method: "POST" });
       } catch (failure) {  // the session may still be live: say so rather than look logged out
-        document.getElementById("whoami").textContent = "Log out failed: " + failure.message;
+        document.getElementById("whoami").textContent = "Log out failed: " + failure.message
+          + (failure.request_id ? " (request " + failure.request_id + ")" : "");
         return;
       }
       document.getElementById("login-password").value = "";
