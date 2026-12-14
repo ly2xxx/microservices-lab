@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime, timezone
 
 REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")  # an incoming X-Request-Id is kept only when it matches
-_EXTRA_FIELDS = ("request_id", "method", "path", "status", "duration_ms", "error", "traceback")
+_EXTRA_FIELDS = ("request_id", "method", "path", "status", "duration_ms", "error", "traceback", "tool", "outcome")
 
 
 class JsonFormatter(logging.Formatter):
