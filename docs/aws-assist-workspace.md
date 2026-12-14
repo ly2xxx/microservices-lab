@@ -1,0 +1,99 @@
+# AWS assist workspace: logs you can follow, and the chat beside the diagram
+
+Two gaps showed after the tutor's first real use. The services log bare lines (`GET /healthz 200`), so a failure the
+page reports can't be found in the pod log, and there is nothing to ship to an OpenTelemetry collector later. And the
+tutor lives on its own tab, so a learner flips between the diagram and the chat for every question. This epic gives
+aws-assist-ui, aws-assist-tools and the pod inspector one JSON log line per event with a request id the page shows,
+then puts the chat under the diagram in one workspace. Four pieces, in order.
+
+## Rules for every piece
+
+- Logs go to stdout, one JSON object per line, through Python's `logging` and one shared stdlib-only module,
+  `pod-inspector/jsonlog.py` (the shared-code home: the AWS assist UI image already copies `pod-inspector/aws.py`).
+  No log files (read-only root filesystems; every collector reads stdout), no new dependency, setting or secret.
+- Never log a query string, a header value, a token, a password, a cookie or a request body. Paths only.
+- Field names follow OpenTelemetry's where one exists, so a collector maps them without renaming: `ts` (UTC,
+  RFC 3339 with milliseconds), `level` (`INFO`, `WARNING`, `ERROR`), `service`, `logger`, `msg`, and for requests
+  `request_id`, `method`, `path`, `status`, `duration_ms`; for errors `error` (the exception class) and `traceback`.
+- Page logic stays in pure functions at the top of `aws-assist-ui/index.html`'s script, tested with node like
+  `tests/test_aws_assist_ui_app.py::_node`; DOM wiring is checked in the page source and, by the builder, in Chromium.
+- Each piece adds `tests/test_aws_assist_workspace_<n>.py`. An existing test changes only where it pins behaviour
+  the piece changes, and the piece names it. The pipeline's whole-suite command runs only the npm tests, so a piece
+  also runs `python -m pytest -q` before handing back and logs the result.
+
+## Facts the plan must not guess
+
+- `aws-assist-ui/app.py`: `make_handler(...)` returns `Handler`; `Handler._dispatch(method)` wraps `_handle` and
+  answers 503 `{"error": "history store error: <Class>"}` / 500 `{"error": "internal error: <Class>"}` after
+  `traceback.print_exc()`; `_send(status, payload, content_type=..., extra_headers=None)` writes every response and
+  calls `_access_log(path, status)`, which appends `"<METHOD> <path> <status>"` to `self.server.access_log` when that
+  is a list (the tests' servers set `httpd.access_log = []`) and otherwise writes it to stderr; `log_message` is a no-op;
+  `main()` prints `aws-assist-ui listening on port <n>`. Tests that read `access_log` lines:
+  `tests/test_aws_assist_ui_app.py::test_access_log_omits_query_and_shows_method_path_status` and
+  `::test_token_never_appears_in_bodies_or_logs` (keep the list behaviour for them).
+- `aws-assist-ui/mcptools.py`: `call_tool(url, name, args)` opens `streamablehttp_client(url)` per call.
+- `pod-inspector/app.py`: `Handler.log_message` writes `"<METHOD> <path> <status>"` to stderr; `main()` prints a
+  startup line. `pod-inspector/deploy/up.sh` ships every `pod-inspector/*.py` in a ConfigMap.
+- `aws-assist-tools/server.py`: `server = FastMCP(...)` run with `server.run(transport="streamable-http")`; tools
+  call `_request(...)`. `aws-assist-tools/Dockerfile` copies only `server.py`; `.dockerignore` lists the allowed paths.
+- `aws-assist-ui/index.html` today: tabs `#tab-diagram` / `#tab-tutor` switch `#diagram-view` / `#tutor-view`
+  (`showView(name)`); `#tutor-view` holds `#tutor-side` (`#learners` with `#view-as`, `#progress`, `#conversations`
+  with `#practice`, `#mode`, `#new-conversation`, `#conversation-list`) and `#tutor-main` (`#messages`, `#ask`,
+  `#question`, `#send`, `#ask-status`). The detail panel's "Ask about this" calls `anchorNode(node)`, which calls
+  `newConversation("learn", node.label, node.id)` and then `showView("tutor")`. `api(path, options)` throws an
+  `Error` with `.status` and the server's `error` text.
+- Tests pinning the tab layout: `tests/test_aws_assist_ui_app.py::test_index_html_has_tutor_tab_and_learner_controls`
+  (`id="tab-tutor"`, `id="tutor-view"`). `tests/test_aws_assist_accounts_2.py` and `_4.py` use the ids `progress`,
+  `conversations`, `tutor-main`, `ask`, `new-conversation`, `view-as-banner`, `learners`: keep those ids.
+
+## Done
+
+## Piece 1: JSON logs and request ids in the AWS assist UI
+
+A failure on the page names a request id, and `kubectl logs` shows that request as one JSON line, with its traceback.
+
+- `pod-inspector/jsonlog.py`: `setup(service: str) -> None` sends the root logger at INFO to stdout through
+  `JsonFormatter` (the fields above, plus any of `request_id`, `method`, `path`, `status`, `duration_ms`, `error`,
+  `traceback` passed as `extra`); `new_request_id() -> str` (uuid4 hex); `REQUEST_ID_RE` =
+  `^[A-Za-z0-9-]{8,64}$`. `aws-assist-ui/Dockerfile` copies it to `/app/jsonlog.py`; `.dockerignore` allows it.
+- `app.py`: each request takes a valid incoming `X-Request-Id` or a new one, returns it in an `X-Request-Id` header on
+  every response, and logs one access line (`msg` `"request"`, method, path, status, duration_ms) at INFO, or
+  WARNING for 4xx, ERROR for 5xx. `_dispatch`'s errors log at ERROR with `error` and `traceback` (no more
+  `print_exc`). Every JSON error body also carries `"request_id"`. `main()` calls `jsonlog.setup("aws-assist-ui")` and
+  logs the startup line. `access_log` lists in tests keep getting `"<METHOD> <path> <status>"`.
+- Page: pure `errorText(error)` returns the message plus ` (request <id>)` when the error carries one; `api()` copies
+  the body's `request_id` onto the thrown error; the places that show an error use `errorText`.
+- README `## Logs`: the line format and `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
+
+## Piece 2: The same for the tools server and the pod inspector
+
+- `aws-assist-tools`: `jsonlog.setup("aws-assist-tools")` before `server.run`, the server's own loggers (uvicorn,
+  mcp) through the same formatter; one INFO line per tool call (`msg` `"tool"`, `tool`, `duration_ms`, `outcome`
+  `ok`/`error`, the incoming `X-Request-Id` when present). Its Dockerfile copies `pod-inspector/jsonlog.py`;
+  `.dockerignore` allows it.
+- `aws-assist-ui/mcptools.call_tool(url, name, args, request_id=None)` sends `X-Request-Id`; the tutor passes the
+  current request's id, so one id follows a question across both services.
+- `pod-inspector/app.py`: `log_message` becomes the JSON access line; errors log with traceback; startup via
+  `jsonlog.setup("pod-inspector")`. The ConfigMap ships `jsonlog.py` already (every `*.py`).
+
+## Piece 3: The chat under the diagram
+
+The workspace is one view: the diagram with its detail panel, and the chat docked below; no Tutor tab.
+
+- Remove `#tab-tutor`, `#tab-diagram`, `#tutor-view` and `showView`; move `#tutor-main` into `#diagram-view` below
+  `<main>` as a `<section id="chat">` wrapper (ids inside unchanged). Logged out, or without the history store, the
+  chat is hidden and the diagram works as before.
+- "Ask about this" anchors the chat to the node without leaving the view: `anchorNode(node)` starts the `learn`
+  conversation, scrolls `#chat` into view and focuses `#question`. The selected node stays highlighted.
+- `#tutor-side` becomes a collapsible `<aside id="history-drawer">` (a `#history-toggle` button in the header):
+  progress, practice and the conversation list; closed by default.
+- Pure `chatVisible(me)` (a learner: true; the admin: only while viewing as someone; nobody: false).
+- Update `test_index_html_has_tutor_tab_and_learner_controls` (it pins the tab ids) to the new ids.
+
+## Piece 4: The admin's drawer
+
+- `#learners` (add, New token, disable, view-as) moves into an admin-only `<aside id="admin-drawer">` with an
+  `#admin-toggle` button; viewing as a learner shows that learner's conversations in the docked chat, read-only
+  (piece 2 of `docs/aws-assist-accounts.md` rules unchanged).
+- The learner list's failures show `errorText(error)` and a Retry button instead of an empty panel.
+- Tests: the drawer ids, `chatVisible` for the admin, the list error text.
