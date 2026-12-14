@@ -66,6 +66,13 @@ then puts the chat under the diagram in one workspace. Four pieces, in order.
   `pod-inspector/app.py`: `handle_one_request`/`send_response`/`log_message` give one JSON `"request"` line
   (levels by status) and an `X-Request-Id` header; `main()` calls `jsonlog.setup("pod-inspector")`. Whole suite: 1308.
 
+- **Piece 3** (PR #454): no tabs or `showView`; `#diagram-view` is one grid (`<main>` has `display: contents`):
+  `#diagram-wrap` row 2, `#detail` rows 2-3 beside, `<section id="chat" hidden>` (holding `#tutor-main`) after
+  `</main>` in row 3. `<aside id="history-drawer" hidden>` (`#history-close`, holds `#learners`, `#progress`,
+  `#conversations`), opened by `#history-toggle` (`aria-expanded`), Escape closes. Pure `chatVisible(me, viewAs)`
+  and `showChat(doc)`; `anchorNode` calls `showChat(document)`; `applyViewAs` sets `#chat` with
+  `chatVisible({ admin: true }, name)`. Tests: `tests/test_aws_assist_workspace_3.py`. Whole suite: 1314.
+
 ## Piece 1: JSON logs and request ids in the AWS assist UI
 
 A failure on the page names a request id, and `kubectl logs` shows that request as one JSON line, with its traceback.
@@ -150,8 +157,21 @@ The workspace is one view: the diagram with its detail panel, and the chat docke
 
 ## Piece 4: The admin's drawer
 
-- `#learners` (add, New token, disable, view-as) moves into an admin-only `<aside id="admin-drawer">` with an
-  `#admin-toggle` button; viewing as a learner shows that learner's conversations in the docked chat, read-only
-  (piece 2 of `docs/aws-assist-accounts.md` rules unchanged).
-- The learner list's failures show `errorText(error)` and a Retry button instead of an empty panel.
-- Tests: the drawer ids, `chatVisible` for the admin, the list error text.
+The admin's learner tools get their own drawer, and a failing learner list says so instead of staying empty.
+
+- Move `#learners` (with `#add-learner-form`, `#learner-token`, `#learner-list`, `#view-as`, `#view-as-banner`;
+  ids unchanged) out of `#history-drawer` into a new `<aside id="admin-drawer" hidden>` right before it, with an
+  `#admin-close` button first, styled like the history drawer (the same fixed right-hand overlay rule). A header
+  button `<button id="admin-toggle" type="button" aria-expanded="false" aria-controls="admin-drawer" hidden>
+  Learners</button>` after `#history-toggle`, shown only for the admin (`loadMe()`); it opens and closes the drawer
+  with `aria-expanded`; `#admin-close` and Escape close it. Opening one drawer closes the other.
+- Viewing as a learner (`#view-as`) still shows that learner's chat under the diagram, read-only (piece 3's
+  `applyViewAs`), and closes the admin drawer so the chat is in sight.
+- `loadLearners()` catches a failure: `#learner-list` shows one `<li class="error">` with `errorText(error)` and a
+  `Retry` button (`#learners-retry`) that calls `loadLearners()` again. Pure `learnerListError(error)` returns
+  that text (`"Could not load learners: " + errorText(error)`).
+- Update (don't freeze) `tests/test_aws_assist_workspace_3.py::test_workspace_markup_has_no_tabs_and_places_chat`,
+  which expects `id="learners"` inside `#history-drawer`: `#learners` is in `#admin-drawer` now. A prototype of the
+  move breaks only that test.
+- Tests (`tests/test_aws_assist_workspace_4.py`): the drawer markup and order, the header button, `#learners` and its
+  ids inside `#admin-drawer`, the toggle/close/Escape wiring, `learnerListError`.
