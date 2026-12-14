@@ -431,7 +431,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             toolbox = None
             if settings.assist_tools_url and conversation.mode != "quiz":
                 tools_url = settings.assist_tools_url
-                toolbox = lambda name, args: mcptools.call_tool(tools_url, name, args)  # noqa: E731 - a one-use closure
+                toolbox = lambda name, args: mcptools.call_tool(  # noqa: E731 - a one-use closure
+                    tools_url, name, args, request_id=self.request_id)
             query = (f"{conversation.title} {focus['label']} {focus['kind']} {question}" if focus is not None
                      else f"{conversation.title} {question}")
             hits = corpus.search(chunks, query, k=SEARCH_K) or corpus.search(
