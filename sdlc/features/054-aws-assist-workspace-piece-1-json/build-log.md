@@ -22,3 +22,10 @@
 - Verify: `python -m pytest tests/test_aws_assist_workspace_1.py -v`: 18 passed. Whole Python suite: 1291 passed.
 - Real check in Chromium (admin login through the form, then adding an invalid learner name): the page shows `invalid name (request 1df0138a…)`, the same id as the response's `X-Request-Id`; no page errors.
 - Deviations: the graph request (a direct `fetch` in `load()`) also copies the header, so its error banner shows the id too. The logout-failure line keeps `"Log out failed: " + failure.message`: the frozen `tests/test_aws_assist_accounts_4.py::test_logout_failure_keeps_the_page_and_says_so` pins that exact text. The `api()` test runs `api` in its own node process with stand-ins (the page script's own `document` check prevents redefining it in the same script).
+
+## Phase 4: README Logs and handoff verification
+
+- Status: built. Files: `README.md`, `tests/test_aws_assist_workspace_1.py`.
+- A `## Logs` section (before Prerequisites): the JSON line, its fields, that every response carries `X-Request-Id` and the page shows `(request <id>)`, and `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
+- Verify: `python -m pytest tests/test_aws_assist_workspace_1.py -v`: 19 passed; `python -m pytest -q`: 1292 passed, 3 warnings.
+- Deviations: none.
