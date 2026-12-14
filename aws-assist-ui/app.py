@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import logging
 import os
 import re
 import sys
@@ -35,6 +36,14 @@ import mcptools  # noqa: E402
 import tutor  # noqa: E402
 from models import Learner, LoginRequest  # noqa: E402
 from store import SESSION_SECONDS, AlreadyAnswered, DuplicateLearner, PostgresStore, Store  # noqa: E402
+
+try:  # the image copies it to /app/jsonlog.py; from the repository it is the pod inspector's
+    import jsonlog  # noqa: E402
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pod-inspector"))
+    import jsonlog  # noqa: E402
+
+LOGGER = logging.getLogger("aws-assist-ui")
 
 MAX_BODY = 64 * 1024  # bytes of a JSON request body
 NAME_RE = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
@@ -203,16 +212,34 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             """Every request gets a JSON answer: an escaped exception would close the socket with no response (the
             browser's "Failed to fetch"). The traceback goes to the pod log; the reply names only the class."""
             self._started = False  # per request, should a connection ever carry several
+            self._t0 = time.monotonic()
+            self._method = method
+            self._log_error = None
+            self._log_traceback = None
+            headers = getattr(self, "headers", {})
+            incoming = headers.get("X-Request-Id") if headers else None
+            self.request_id = (incoming if incoming and jsonlog.REQUEST_ID_RE.fullmatch(incoming)
+                               else jsonlog.new_request_id())
             try:
                 self._handle(method)
-            except psycopg.Error as exc:
-                traceback.print_exc()
-                if not self._started:
-                    self._send(503, {"error": f"history store error: {type(exc).__name__}"})
             except Exception as exc:  # noqa: BLE001 - the last resort for any route
-                traceback.print_exc()
+                # The access line carries the class and the traceback; the body names only the class.
+                self._log_error = type(exc).__name__
+                self._log_traceback = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+                if isinstance(exc, psycopg.Error):
+                    status, error = 503, f"history store error: {type(exc).__name__}"
+                else:
+                    status, error = 500, f"internal error: {type(exc).__name__}"
                 if not self._started:
-                    self._send(500, {"error": f"internal error: {type(exc).__name__}"})
+                    self._send(status, {"error": error})
+                else:  # the response had started: only the log line is left to write
+                    # Its access line went out with the response's status, so this second line names the same
+                    # request (id, method, path, duration) and carries the error.
+                    LOGGER.error("request failed after the response started",
+                                 extra={"request_id": self.request_id, "method": method,
+                                        "path": urlsplit(getattr(self, "path", "") or "").path,
+                                        "duration_ms": round((time.monotonic() - self._t0) * 1000, 3),
+                                        "error": self._log_error, "traceback": self._log_traceback})
 
         def _handle(self, method):
             path = urlsplit(self.path).path
@@ -566,7 +593,11 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            for key, value in (extra_headers or {}).items():
+            if not getattr(self, "request_id", None):
+                self.request_id = jsonlog.new_request_id()
+            headers = dict(extra_headers or {})
+            headers["X-Request-Id"] = self.request_id  # every response: the page shows it beside an error
+            for key, value in headers.items():
                 self.send_header(key, value)
             self.end_headers()
             self._access_log(urlsplit(self.path).path, status)  # before the body, so a reader of the reply sees it
@@ -574,12 +605,17 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 self.wfile.write(body)
 
         def _access_log(self, path, status):
-            line = f"{self.command} {path} {status}"  # never the query or a header
+            """One JSON line per request (path only: never the query, a header or the body)."""
+            method = getattr(self, "_method", None) or getattr(self, "command", "")
             log = getattr(self.server, "access_log", None)
-            if isinstance(log, list):
-                log.append(line)
-            else:
-                sys.stderr.write(line + "\n")
+            if isinstance(log, list):  # the tests' servers keep the plain lines too
+                log.append(f"{method} {path} {status}")
+            level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
+            extra = {"request_id": self.request_id, "method": method, "path": path, "status": status,
+                     "duration_ms": round((time.monotonic() - getattr(self, "_t0", time.monotonic())) * 1000, 3)}
+            if getattr(self, "_log_error", None) and getattr(self, "_log_traceback", None):
+                extra["error"], extra["traceback"] = self._log_error, self._log_traceback
+            LOGGER.log(level, "request", extra=extra)
 
         def log_message(self, format, *args):
             pass
@@ -588,6 +624,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
 
 
 def main() -> None:
+    jsonlog.setup("aws-assist-ui")
     settings = load_settings(os.environ)
     here = Path(__file__).resolve().parent
     try:
@@ -603,7 +640,7 @@ def main() -> None:
     history = PostgresStore(settings.database_url) if settings.database_url else None  # applies schema.sql
     handler = make_handler(settings, page, lambda: graph.collect(client, settings.regions), store=history)
     server = ThreadingHTTPServer(("0.0.0.0", settings.port), handler)
-    print(f"aws-assist-ui listening on port {settings.port}", flush=True)
+    LOGGER.info("aws-assist-ui listening on port %s", settings.port)
     server.serve_forever()
 
 
