@@ -141,3 +141,106 @@ def test_tutor_toolbox_passes_current_request_id_source_check():
     source = (ROOT / "aws-assist-ui" / "app.py").read_text(encoding="utf-8")
     assert re.search(r"mcptools\.call_tool\([^)]*request_id=self\.request_id", source, re.S)
     assert "tutor.ask" in source
+
+
+# Phase 3: the pod inspector's JSON request lines and X-Request-Id.
+
+import http.client  # noqa: E402
+import threading  # noqa: E402
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "pod-inspector"))
+pod_app = _load("pod_inspector_app_ws2", ROOT / "pod-inspector" / "app.py")
+
+
+class FakeClient:
+    def get_text(self, path: str) -> str:
+        return "log line\n"
+
+
+def _serve_pod_inspector():
+    settings = pod_app.load_settings({})
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), pod_app.make_handler(FakeClient(), settings, "<html></html>"))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    return httpd, thread
+
+
+def _get_pod(httpd, path, headers=None):
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_address[1], timeout=5)
+    try:
+        conn.request("GET", path, headers=headers or {})
+        response = conn.getresponse()
+        response.read()
+        return response.status, response.getheader("X-Request-Id")
+    finally:
+        conn.close()
+
+
+def _pod_records(caplog):
+    return [r for r in caplog.records if r.name == "pod-inspector" and r.getMessage() == "request"]
+
+
+def test_pod_inspector_request_record_omits_query_and_returns_request_id(caplog):
+    caplog.set_level(logging.INFO, logger="pod-inspector")
+    httpd, thread = _serve_pod_inspector()
+    try:
+        status, request_id = _get_pod(httpd, "/api/logs?namespace=ns&pod=p&container=c", {"X-Request-Id": "abc12345"})
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)
+    assert (status, request_id) == (200, "abc12345")
+    [record] = _pod_records(caplog)
+    assert (record.method, record.path, record.status, record.request_id) == ("GET", "/api/logs", 200, "abc12345")
+    assert isinstance(record.duration_ms, (int, float))
+
+
+def test_pod_inspector_request_record_generates_request_id_when_missing_or_invalid(caplog):
+    caplog.set_level(logging.INFO, logger="pod-inspector")
+    httpd, thread = _serve_pod_inspector()
+    try:
+        answers = [_get_pod(httpd, "/healthz"), _get_pod(httpd, "/healthz", {"X-Request-Id": "bad"})]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)
+    records = _pod_records(caplog)
+    assert len(records) == 2
+    for (status, request_id), record in zip(answers, records):
+        assert jsonlog.REQUEST_ID_RE.fullmatch(request_id) and request_id != "bad"
+        assert record.request_id == request_id
+
+
+def test_pod_inspector_main_sets_up_json_logging_and_logs_startup(monkeypatch, caplog):
+    services = []
+    monkeypatch.setattr(pod_app.jsonlog, "setup", lambda service: services.append(service))
+
+    class FakeServer:
+        def __init__(self, address, handler):
+            pass
+
+        def serve_forever(self):
+            raise _Stop()
+
+    monkeypatch.setattr(pod_app, "ThreadingHTTPServer", FakeServer)
+    caplog.set_level(logging.INFO, logger="pod-inspector")
+    with pytest.raises(_Stop):
+        pod_app.main()
+    assert services == ["pod-inspector"]
+    assert any(r.name == "pod-inspector" and r.getMessage().startswith("pod-inspector listening on port")
+               for r in caplog.records)
+
+
+def test_pod_inspector_request_levels_follow_status(caplog):
+    caplog.set_level(logging.INFO, logger="pod-inspector")
+    httpd, thread = _serve_pod_inspector()
+    try:
+        _get_pod(httpd, "/healthz")
+        _get_pod(httpd, "/nope")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=2)
+    assert [r.levelname for r in _pod_records(caplog)] == ["INFO", "WARNING"]
+

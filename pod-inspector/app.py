@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import logging
 import os
 import re
 import ssl
@@ -22,6 +23,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # jsonlog.py sits beside this file (the ConfigMap)
+import jsonlog  # noqa: E402
+
+LOGGER = logging.getLogger("pod-inspector")
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -287,15 +293,41 @@ def make_handler(client, settings, page, audit=None):
         def _send_json(self, status: int, obj, extra_headers: dict[str, str] | None = None):
             self._send(status, json.dumps(obj).encode("utf-8"), "application/json", extra_headers)
 
-        def log_message(self, format, *args):
-            # One line per request (send_response logs through here): method, path without the query, status.
+        def handle_one_request(self) -> None:
+            self._t0 = time.perf_counter()
+            self._request_id = None
+            self._status = 0
+            super().handle_one_request()
+
+        def send_response(self, code: int, message: str | None = None) -> None:
+            self._status = code
+            super().send_response(code, message)  # logs through log_message, which picks the request id
+            request_id = getattr(self, "_request_id", None)
+            if request_id is not None:
+                self.send_header("X-Request-Id", request_id)
+
+        def log_message(self, format: str, *args) -> None:
+            # One JSON line per request: method, path without the query, status, duration, request id.
             path = urllib.parse.urlsplit(getattr(self, "path", "")).path
-            sys.stderr.write(f"{getattr(self, 'command', '-')} {path} {getattr(self, '_last_status', '-')}\n")
+            request_id = getattr(self, "_request_id", None)
+            if request_id is None:
+                incoming = self.headers.get("X-Request-Id") if getattr(self, "headers", None) else None
+                if incoming and jsonlog.REQUEST_ID_RE.fullmatch(incoming):
+                    request_id = incoming
+                else:
+                    request_id = jsonlog.new_request_id()
+                self._request_id = request_id
+            duration_ms = round((time.perf_counter() - getattr(self, "_t0", time.perf_counter())) * 1000, 3)
+            status = getattr(self, "_status", 0)
+            level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO  # as the UI
+            LOGGER.log(level, "request", extra={"request_id": request_id, "method": getattr(self, "command", "-"),
+                                                "path": path, "status": status, "duration_ms": duration_ms})
 
     return Handler
 
 
 def main() -> None:
+    jsonlog.setup("pod-inspector")
     settings = load_settings(os.environ)
     page = Path(__file__).with_name("index.html").read_text(encoding="utf-8")
     client = KubeClient(settings.api_url, settings.token_file, settings.ca_file)
@@ -310,7 +342,7 @@ def main() -> None:
 
     handler = make_handler(client, settings, page, run_cost_audit)
     server = ThreadingHTTPServer(("0.0.0.0", settings.port), handler)
-    print(f"pod-inspector listening on port {settings.port}", flush=True)
+    LOGGER.info(f"pod-inspector listening on port {settings.port}")
     server.serve_forever()
 
 
