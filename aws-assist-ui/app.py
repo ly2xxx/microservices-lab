@@ -233,9 +233,13 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 if not self._started:
                     self._send(status, {"error": error})
                 else:  # the response had started: only the log line is left to write
+                    # Its access line went out with the response's status, so this second line names the same
+                    # request (id, method, path, duration) and carries the error.
                     LOGGER.error("request failed after the response started",
-                                 extra={"request_id": self.request_id, "error": self._log_error,
-                                        "traceback": self._log_traceback})
+                                 extra={"request_id": self.request_id, "method": method,
+                                        "path": urlsplit(getattr(self, "path", "") or "").path,
+                                        "duration_ms": round((time.monotonic() - self._t0) * 1000, 3),
+                                        "error": self._log_error, "traceback": self._log_traceback})
 
         def _handle(self, method):
             path = urlsplit(self.path).path

@@ -29,3 +29,8 @@
 - A `## Logs` section (before Prerequisites): the JSON line, its fields, that every response carries `X-Request-Id` and the page shows `(request <id>)`, and `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
 - Verify: `python -m pytest tests/test_aws_assist_workspace_1.py -v`: 19 passed; `python -m pytest -q`: 1292 passed, 3 warnings.
 - Deviations: none.
+
+## Review follow-up (phase 2 targets)
+
+- A failure after the response started logs its ERROR line with the request's `request_id`, `method`, `path` and `duration_ms` beside `error` and `traceback` (its access line had already gone out with the response's status, so this is the one place the failure can be told). New test `test_failure_after_response_started_names_the_request`; `test_every_response_has_request_id` now reads the history-store 503's header and body.
+- `python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_errors.py -q`: 34 passed.
