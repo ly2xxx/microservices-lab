@@ -116,6 +116,23 @@ Every **Deploy** run installs it in namespace `aws-assist` (`aws-assist-ui/deplo
 over plain HTTP; otherwise reach it with `kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80`. Its NLB
 costs about $0.40 a day plus its public IPs.
 
+
+## Logs
+
+The AWS assist UI (and, through the shared `pod-inspector/jsonlog.py`, the services that adopt it) writes one JSON
+object per line to stdout; Kubernetes keeps stdout, so `kubectl logs`, the pod inspector and any collector read it.
+The fields follow OpenTelemetry's names: `ts` (UTC, RFC 3339 with milliseconds), `level`, `service`, `logger`, `msg`;
+a request's line has `msg` `"request"` and adds `request_id`, `method`, `path` (never the query), `status` and
+`duration_ms`; a failure adds `error` (the exception class) and `traceback`. No header value, token, cookie or body
+is logged.
+
+Every response carries `X-Request-Id`, and the page shows it in every error as `(request <id>)`. To find that
+request in the log:
+
+```bash
+kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>
+```
+
 ## Prerequisites
 
 See the [settings reference](docs/settings.md) for every secret, variable and setting the lab uses: which are

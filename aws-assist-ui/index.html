@@ -57,7 +57,21 @@
                          border-radius: 2px; border: 2px solid var(--swatch); vertical-align: -1px; }
   .tabs { display: inline-flex; gap: 4px; }
   .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-  #tutor-view main { grid-template-columns: 280px minmax(0, 1fr); }
+  /* One grid for the workspace: <main> lends its children to it (display: contents), so the chat after </main> sits
+     right under the diagram while the detail panel spans both rows beside them. */
+  #diagram-view { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 12px 16px;
+    align-items: start; }
+  #diagram-view > main { display: contents; }
+  #diagram-view > #errors { grid-column: 1 / -1; }
+  #diagram-view #diagram-wrap { grid-column: 1; grid-row: 2; }
+  #diagram-view #detail { grid-column: 2; grid-row: 2 / span 2; }
+  #diagram-view > #chat { grid-column: 1; grid-row: 3; }
+  #chat #tutor-main { border: 0; padding: 0; background: none; }
+  #history-close, #admin-close { float: right; }
+  #learner-list li.error { color: var(--warn); }
+  #admin-drawer, #history-drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(340px, 100vw); overflow-y: auto;
+    background: var(--panel, var(--bg)); border-left: 1px solid var(--line, #ccc); padding: 12px; z-index: 10;
+    box-shadow: -4px 0 12px rgba(0, 0, 0, 0.2); }
   #conversation-list { list-style: none; margin: 8px 0 0; padding: 0; }
   #conversation-list button { width: 100%; text-align: left; margin-top: 4px; }
   #conversation-list button.open { border-color: var(--accent); }
@@ -85,7 +99,9 @@
   #learner-token { display: block; margin-top: 6px; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
   [hidden] { display: none !important; }
   @media (max-width: 760px) {
-    main, #tutor-view main { grid-template-columns: 1fr; padding: 8px; }
+    main { grid-template-columns: 1fr; padding: 8px; }
+    #diagram-view { grid-template-columns: 1fr; padding: 8px; }
+    #diagram-view #diagram-wrap, #diagram-view #detail, #diagram-view > #chat { grid-column: 1; grid-row: auto; }
     header { padding: 8px; }
   }
 </style>
@@ -108,10 +124,8 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
 </header>
 <header>
   <h1>AWS Assist</h1>
-  <span class="tabs" role="tablist">
-    <button id="tab-diagram" type="button" role="tab" aria-selected="true">Diagram</button>
-    <button id="tab-tutor" type="button" role="tab" aria-selected="false" hidden>Tutor</button>
-  </span>
+  <button id="history-toggle" type="button" aria-expanded="false" aria-controls="history-drawer" hidden>History</button>
+  <button id="admin-toggle" type="button" aria-expanded="false" aria-controls="admin-drawer" hidden>Learners</button>
   <label>Region <select id="region"></select></label>
   <button id="refresh" type="button">Refresh</button>
   <span id="generated" class="muted"></span>
@@ -138,11 +152,20 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
       <span style="--swatch: var(--warn)">flagged (idle, unattached, no targets, unhealthy, stopped)</span>
     </div>
   </section>
+</section>
 </main>
+<section id="chat" hidden>
+  <section id="tutor-main">
+    <div id="messages" class="muted">Start a conversation, or pick one, then ask about an AWS component.</div>
+    <form id="ask" hidden>
+      <textarea id="question" maxlength="2000" placeholder="Ask about an AWS component, e.g. When would I use an NLB instead of an ALB?"></textarea>
+      <button id="send" type="submit">Ask</button>
+      <span id="ask-status" class="muted"></span>
+    </form>
+  </section>
 </div>
-<div id="tutor-view" hidden>
-<main>
-  <section id="tutor-side">
+  <aside id="admin-drawer" hidden>
+    <button id="admin-close" type="button">Close</button>
     <div id="learners" hidden>
       <h2>Learners</h2>
       <form id="add-learner-form">
@@ -155,6 +178,9 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
       <select id="view-as"><option value="">— pick a learner —</option></select>
       <div id="view-as-banner" hidden></div>
     </div>
+  </aside>
+  <aside id="history-drawer" hidden>
+    <button id="history-close" type="button">Close</button>
     <div id="progress">
       <h2>Progress (SAA-C03)</h2>
       <ul id="progress-rows" class="muted"></ul>
@@ -171,19 +197,64 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
       <button id="new-conversation" type="button">New</button>
       <ul id="conversation-list"></ul>
     </div>
-  </section>
-  <section id="tutor-main">
-    <div id="messages" class="muted">Start a conversation, or pick one, then ask about an AWS component.</div>
-    <form id="ask" hidden>
-      <textarea id="question" maxlength="2000" placeholder="Ask about an AWS component, e.g. When would I use an NLB instead of an ALB?"></textarea>
-      <button id="send" type="submit">Ask</button>
-      <span id="ask-status" class="muted"></span>
-    </form>
-  </section>
-</main>
-</div>
+  </aside>
 <script>
 "use strict";
+// An error as the page shows it: the message, then the request id to find it in the pod log (X-Request-Id).
+// The chat under the diagram: a learner's own; the admin's only while viewing as a learner (read-only).
+function chatVisible(me, viewAs) {
+  if (!me) return false;
+  if (me.admin === true) {
+    return typeof viewAs === "string" && viewAs.length > 0;
+  }
+  return typeof me.name === "string" && me.name.length > 0 && !me.admin;
+}
+
+// "Explain this" on a box: the docked chat shows, scrolls into view and takes the focus; the diagram stays.
+function showChat(doc) {
+  const chat = doc.getElementById("chat");
+  if (chat) {
+    chat.hidden = false;
+    chat.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  const question = doc.getElementById("question");
+  if (question) question.focus();
+}
+
+// The two drawers (history; the admin's learners): one open at a time. Top level, so applyViewAs can close the
+// admin's; a no-op where there is no document (node tests).
+function setDrawerOpen(drawer, toggle, open) {
+  if (!drawer || !toggle) return;
+  drawer.hidden = !open;
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+function closeAdminDrawer() {
+  if (typeof document === "undefined") return;
+  setDrawerOpen(document.getElementById("admin-drawer"), document.getElementById("admin-toggle"), false);
+}
+function closeHistoryDrawer() {
+  if (typeof document === "undefined") return;
+  setDrawerOpen(document.getElementById("history-drawer"), document.getElementById("history-toggle"), false);
+}
+function openAdminDrawer() {
+  closeHistoryDrawer();
+  setDrawerOpen(document.getElementById("admin-drawer"), document.getElementById("admin-toggle"), true);
+}
+function openHistoryDrawer() {
+  closeAdminDrawer();
+  setDrawerOpen(document.getElementById("history-drawer"), document.getElementById("history-toggle"), true);
+}
+
+function learnerListError(error) {
+  return "Could not load learners: " + errorText(error);
+}
+
+function errorText(error) {
+  const message = String((error && error.message) || error || "");
+  const id = error && error.request_id ? String(error.request_id) : "";
+  return id ? `${message} (request ${id})` : message;
+}
+
 function loginView(me, status) {
   return status === 401 ? "login" : "app";
 }
@@ -382,6 +453,11 @@ function applyViewAs(doc, name) {
   doc.getElementById("progress").hidden = !state.progress;
   doc.getElementById("conversations").hidden = !state.conversations;
   doc.getElementById("tutor-main").hidden = !state.tutorMain;
+  // Only the admin views as someone (accounts piece 2); the stand-in documents in its tests have no #chat.
+  const chat = doc && typeof doc.getElementById === "function" ? doc.getElementById("chat") : null;
+  if (chat) chat.hidden = !chatVisible({ admin: true }, name);
+  // Picking a learner in View as: close the admin's drawer so their chat is in sight (not on a list reload).
+  if (name && doc.activeElement && doc.activeElement.id === "view-as") closeAdminDrawer();
   const banner = doc.getElementById("view-as-banner");
   banner.hidden = !state.banner;
   banner.textContent = viewAsBannerText(name);
@@ -482,6 +558,8 @@ if (typeof document !== "undefined") {
     if (!response.ok) {
       const error = new Error((body && body.error) || response.status + " " + response.statusText);
       error.status = response.status;
+      const requestId = response.headers.get("X-Request-Id");
+      if (requestId) error.request_id = requestId;
       throw error;
     }
     return body;
@@ -622,12 +700,6 @@ if (typeof document !== "undefined") {
 
   // ---------------------------------------------------------------- the Tutor tab
 
-  function showView(name) {
-    $("diagram-view").hidden = name !== "diagram";
-    $("tutor-view").hidden = name !== "tutor";
-    $("tab-diagram").setAttribute("aria-selected", String(name === "diagram"));
-    $("tab-tutor").setAttribute("aria-selected", String(name === "tutor"));
-  }
 
   function jumpToNode(id) {
     const region = data ? regionOfNode(data, id) : null;
@@ -636,7 +708,6 @@ if (typeof document !== "undefined") {
       renderRegionSelect(data.regions || [], selectedRegion);
       renderRegion();
     }
-    showView("diagram");
     selectNode(id);
   }
 
@@ -781,7 +852,7 @@ if (typeof document !== "undefined") {
         result.textContent = checkResultText(outcome, check.options);
         loadProgress();
       } catch (error) {
-        result.textContent = error.message;
+        result.textContent = errorText(error);
       }
     });
     return form;
@@ -819,7 +890,7 @@ if (typeof document !== "undefined") {
       $("ask-status").textContent = "";
       loadProgress();
     } catch (error) {
-      $("ask-status").textContent = error.message;
+      $("ask-status").textContent = errorText(error);
     } finally {
       $("send").disabled = false;
     }
@@ -830,7 +901,6 @@ if (typeof document !== "undefined") {
     const body = { mode: chosen, title: title || "" };
     if (nodeId) body.node_id = nodeId;
     const conversation = await api("/api/conversations", { body });
-    showView("tutor");
     await openConversation(conversation.id);
     return conversation;
   }
@@ -838,10 +908,11 @@ if (typeof document !== "undefined") {
   async function anchorNode(node) {
     try {
       await newConversation("learn", node.label, node.id);
+      showChat(document);
       document.getElementById("question").focus();
       document.getElementById("ask-status").textContent = nodeAnchorText(node);
     } catch (error) {
-      $("ask-status").textContent = error.message;
+      $("ask-status").textContent = errorText(error);
     }
   }
 
@@ -852,7 +923,17 @@ if (typeof document !== "undefined") {
       currentMe = null;  // no history store (503): the diagram only
       return;
     }
-    $("tab-tutor").hidden = !(canExplain(currentMe) || currentMe.admin);
+    const chat = document.getElementById("chat");
+    if (chat) chat.hidden = !chatVisible(currentMe, selectedLearnerName(document));
+    const toggle = document.getElementById("history-toggle");
+    if (toggle) {
+      const namedLearner = currentMe && typeof currentMe.name === "string" && currentMe.name.length > 0;
+      toggle.hidden = !(namedLearner || currentMe.admin === true);
+      toggle.setAttribute("aria-expanded", "false");
+    }
+    const drawer = document.getElementById("history-drawer");
+    if (drawer) drawer.hidden = true;
+    document.getElementById("admin-toggle").hidden = !currentMe.admin;
     const admin = !!currentMe.admin;
     $("learners").hidden = !admin;
     for (const id of ["progress", "conversations", "tutor-main"]) $(id).hidden = admin;  // the admin cannot ask
@@ -889,7 +970,7 @@ if (typeof document !== "undefined") {
           label.textContent = learner.name + " (disabled: true)";
           disable.remove();
         } catch (error) {
-          $("learner-token").textContent = error.message;
+          $("learner-token").textContent = errorText(error);
         }
       });
       item.appendChild(disable);
@@ -904,17 +985,41 @@ if (typeof document !== "undefined") {
         document.querySelector("#learner-token").textContent = applied.message;
         item.replaceWith(learnerRow(applied.learner));  // redrawn enabled
       } catch (error) {
-        $("learner-token").textContent = error.message;
+        $("learner-token").textContent = errorText(error);
       }
     });
     item.appendChild(newToken);
     return item;
   }
 
-  async function loadLearners() {
-    const list = $("learner-list");
+  // A failed list says so, with a Retry (it used to stay silently empty).
+  function renderLearnerListError(error) {
+    const list = document.getElementById("learner-list");
     list.replaceChildren();
-    const learners = await api("/api/admin/learners");
+    const item = document.createElement("li");
+    item.className = "error";
+    item.textContent = errorText(error);
+    const retry = document.createElement("button");
+    retry.id = "learners-retry";
+    retry.type = "button";
+    retry.textContent = "Retry";
+    retry.addEventListener("click", () => {
+      loadLearners();
+    });
+    item.appendChild(retry);
+    list.appendChild(item);
+  }
+
+  async function loadLearners() {
+    const list = document.getElementById("learner-list");
+    let learners;
+    try {
+      learners = await api("/api/admin/learners");
+    } catch (error) {
+      renderLearnerListError(error);
+      return;
+    }
+    list.replaceChildren();
     for (const learner of learners) list.appendChild(learnerRow(learner));
     populateViewAs(document, learners);  // every learner, disabled ones too
   }
@@ -929,7 +1034,7 @@ if (typeof document !== "undefined") {
       loadLearners();  // the list and the view-as choices
       $("learner-name").value = "";
     } catch (error) {
-      output.textContent = error.status === 409 ? "duplicate learner" : error.message;
+      output.textContent = error.status === 409 ? errorText({ message: "duplicate learner", request_id: error.request_id }) : errorText(error);
     }
   }
 
@@ -951,7 +1056,10 @@ if (typeof document !== "undefined") {
       if (!response.ok) {
         let message = response.status + " " + response.statusText;
         try { message = (await response.json()).error || message; } catch (e) { /* not JSON */ }
-        throw new Error(message);
+        const error = new Error(message);
+        const requestId = response.headers.get("X-Request-Id");
+        if (requestId) error.request_id = requestId;
+        throw error;
       }
       data = await response.json();
       const regions = data.regions || [];
@@ -961,7 +1069,7 @@ if (typeof document !== "undefined") {
       renderRegion();
     } catch (error) {
       $("generated").textContent = "";
-      renderErrors(null, error.message || String(error));
+      renderErrors(null, errorText(error));
     } finally {
       $("refresh").disabled = false;
     }
@@ -975,10 +1083,26 @@ if (typeof document !== "undefined") {
 
   $("refresh").addEventListener("click", () => load(true));
   $("practice").addEventListener("change", applyPracticeVisibility);
-  $("tab-diagram").addEventListener("click", () => showView("diagram"));
-  $("tab-tutor").addEventListener("click", () => showView("tutor"));
+  const historyToggle = document.getElementById("history-toggle");
+  const historyDrawer = document.getElementById("history-drawer");
+  const historyClose = document.getElementById("history-close");
+  historyToggle.addEventListener("click", () => {
+    if (historyDrawer.hidden) openHistoryDrawer(); else closeHistoryDrawer();
+  });
+  historyClose.addEventListener("click", closeHistoryDrawer);
+  const adminDrawer = document.getElementById("admin-drawer");
+  document.getElementById("admin-toggle").addEventListener("click", () => {
+    if (adminDrawer.hidden) openAdminDrawer(); else closeAdminDrawer();
+  });
+  document.getElementById("admin-close").addEventListener("click", closeAdminDrawer);
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeAdminDrawer();
+      closeHistoryDrawer();
+    }
+  });
   $("new-conversation").addEventListener("click", () => newConversation($("mode").value, "").catch((e) => {
-    $("ask-status").textContent = e.message;
+    $("ask-status").textContent = errorText(e);
   }));
   $("ask").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -987,6 +1111,7 @@ if (typeof document !== "undefined") {
   });
   $("view-as").addEventListener("change", (event) => {
     applyViewAs(document, event.target.value);
+    if (event.target.value) closeAdminDrawer();  // the learner's chat comes into sight
     openConversationId = null;
     $("messages").replaceChildren(element("p", "Pick a conversation to read it.", "muted"));
     if (event.target.value) {
@@ -1019,7 +1144,7 @@ if (typeof document !== "undefined") {
           }),
         });
       } catch (failure) {
-        if (error) error.textContent = failure.status === 401 ? "invalid credentials" : failure.message;
+        if (error) error.textContent = errorText(failure.status === 401 ? { message: "invalid credentials", request_id: failure.request_id } : failure);
         showLogin();
         return;
       }
@@ -1034,7 +1159,8 @@ if (typeof document !== "undefined") {
       try {
         await api("/api/logout", { method: "POST" });
       } catch (failure) {  // the session may still be live: say so rather than look logged out
-        document.getElementById("whoami").textContent = "Log out failed: " + failure.message;
+        document.getElementById("whoami").textContent = "Log out failed: " + failure.message
+          + (failure.request_id ? " (request " + failure.request_id + ")" : "");
         return;
       }
       document.getElementById("login-password").value = "";

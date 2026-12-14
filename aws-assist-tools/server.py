@@ -11,19 +11,61 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import cast
 
+import uvicorn
 from mcp.server.fastmcp import FastMCP
+
+try:  # the image copies it to /app/jsonlog.py; from the repository it is the pod inspector's
+    import jsonlog
+except ImportError:
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pod-inspector"))
+    import jsonlog
+
+LOGGER = logging.getLogger("aws-assist-tools")
 
 AWS_ASSIST_URL_DEFAULT = "http://aws-assist-ui.aws-assist.svc.cluster.local"
 POD_INSPECTOR_URL_DEFAULT = "http://pod-inspector.pod-inspector.svc.cluster.local"
 TIMEOUT = 60  # seconds per backend call
 
-server = FastMCP(
+class _LoggingFastMCP(FastMCP):
+    """FastMCP that logs one JSON line per tool call: the tool, its duration, the outcome and the caller's
+    X-Request-Id (the AWS assist UI sends the id of the question that asked), never the arguments."""
+
+    def _request_id(self) -> str | None:
+        try:  # outside a request get_context() works but its request_context property raises ValueError
+            context = self.get_context()
+            request_context = getattr(context, "request_context", None)
+        except Exception:  # noqa: BLE001
+            return None
+        request = getattr(request_context, "request", None)
+        if request is None:
+            return None
+        return request.headers.get("x-request-id")
+
+    async def call_tool(self, name: str, arguments: dict):
+        started = time.perf_counter()
+        request_id = self._request_id()
+        try:
+            result = await super().call_tool(name, arguments)
+        except Exception:
+            LOGGER.info("tool", extra={"tool": name, "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                                       "outcome": "error", "request_id": request_id})
+            raise
+        LOGGER.info("tool", extra={"tool": name, "duration_ms": round((time.perf_counter() - started) * 1000, 3),
+                                   "outcome": "ok", "request_id": request_id})
+        return result
+
+
+server = _LoggingFastMCP(
     "aws-assist-tools",
     host="0.0.0.0",
     port=8080,
@@ -173,4 +215,12 @@ def cost_report(refresh: bool = False) -> dict:
 
 
 if __name__ == "__main__":
-    server.run(transport="streamable-http")
+    jsonlog.setup("aws-assist-tools")
+    # uvicorn's own log config writes plain lines, and its access line carries the client address and the query.
+    uvicorn.run(
+        server.streamable_http_app(),
+        host="0.0.0.0",
+        port=8080,
+        log_config=None,
+        access_log=False,
+    )
