@@ -63,5 +63,7 @@ def test_citation_and_cluster_evidence_require_fields():
 
 def test_json_schema_is_what_the_model_is_asked_for():
     schema = TutorAnswer.model_json_schema()
+    # architect_lens, exam_domain and common_traps became optional for chat answers (docs/aws-assist-companion.md,
+    # piece 2); the model is still asked for them in quiz mode.
     assert set(schema["required"]) == {"schema_version", "services", "summary", "key_concepts", "in_this_cluster",
-                                       "architect_lens", "exam_domain", "common_traps", "citations", "confidence"}
+                                       "citations", "confidence"}

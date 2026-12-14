@@ -21,8 +21,9 @@ def _lines(path: str) -> list:
     return [line.strip() for line in _read(path).splitlines() if line.strip()]
 
 
-def test_requirements_pin_exactly_two_runtime_dependencies():
-    assert _lines("aws-assist-ui/requirements.txt") == ["pydantic==2.14.4", "psycopg[binary]==3.3.9"]
+def test_requirements_pin_exactly_the_runtime_dependencies():
+    # mcp: the tutor's client for the tools server (docs/aws-assist-companion.md, piece 5).
+    assert _lines("aws-assist-ui/requirements.txt") == ["pydantic==2.14.4", "psycopg[binary]==3.3.9", "mcp==1.30.0"]
 
 
 def test_dev_requirements_include_aws_assist_ui():
@@ -44,8 +45,9 @@ def test_dockerfile_uses_pinned_base_and_copies_runtime_files():
 
 
 def test_dockerignore_allows_only_image_context():
+    # !aws-assist-tools/: the tools server's image shares this build context (docs/aws-assist-companion.md, piece 4).
     assert _lines(".dockerignore") == ["*", "!aws-assist-ui/", "!pod-inspector/aws.py", "!docs/", "!README.md",
-                                       "!pod-inspector/README.md"]
+                                       "!pod-inspector/README.md", "!aws-assist-tools/"]
 
 
 # Like real docker, it writes progress to stdout: the script must send that to stderr.
