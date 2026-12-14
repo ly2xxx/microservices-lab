@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -308,14 +309,16 @@ def test_pods_empty(fake, client):
         assert json.loads(_get(url + "/api/pods?namespace=default")[2]) == {"pods": []}
 
 
-def test_access_log_omits_query_and_shows_method_path_status(fake, client):
+def test_access_log_omits_query_and_shows_method_path_status(fake, client, caplog):
+    # The access line is a JSON "request" record now (docs/aws-assist-workspace.md, piece 2).
+    caplog.set_level(logging.INFO, logger="pod-inspector")
     fake.reply(body={"items": []})
-    stderr = io.StringIO()
-    with contextlib.redirect_stderr(stderr), _run_app(client, _settings()) as url:
+    with _run_app(client, _settings()) as url:
         _get(url + "/api/pods?namespace=default&extra=1")
-    log = stderr.getvalue()
-    assert "GET /api/pods 200" in log
-    assert "namespace=default" not in log and "extra=1" not in log
+    [record] = [r for r in caplog.records if r.name == "pod-inspector" and r.getMessage() == "request"]
+    assert (record.method, record.path, record.status) == ("GET", "/api/pods", 200)
+    flat = repr(vars(record))
+    assert "namespace=default" not in flat and "extra=1" not in flat
 
 
 def test_security_headers_on_error_responses(client):
