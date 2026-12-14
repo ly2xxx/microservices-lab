@@ -57,3 +57,137 @@ def test_dockerignore_allows_only_jsonlog_file():
     lines = (ROOT / ".dockerignore").read_text().splitlines()
     assert lines.count("!pod-inspector/jsonlog.py") == 1
     assert "!pod-inspector/" not in lines
+
+
+# Phase 2: request ids, access lines and error fields in the AWS assist UI.
+
+import json as _json  # noqa: E402
+import sys  # noqa: E402
+import threading  # noqa: E402
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+from test_aws_assist_ui_app import _settings, app  # noqa: E402
+from test_aws_assist_ui_errors import PsycopgCreateStore, _post_learner  # noqa: E402
+from test_aws_assist_ui_learners import _settings as _admin_settings  # noqa: E402  (token admin-secret)
+from store import MemoryStore  # noqa: E402
+
+
+def _request(url, method="GET", headers=None, data=None):
+    request = urllib.request.Request(url, data=data, method=method, headers=headers or {})
+    try:
+        with urllib.request.urlopen(request, timeout=5) as response:
+            return response.status, dict(response.headers), response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, dict(error.headers), error.read()
+
+
+@pytest.fixture
+def ui_server():
+    started = []
+
+    def start(settings, page="<html>PAGE-BODY</html>", collect=None, store=None):
+        httpd = ThreadingHTTPServer(("127.0.0.1", 0), app.make_handler(settings, page, collect, store=store))
+        httpd.access_log = []
+        thread = threading.Thread(target=httpd.serve_forever, args=(0.05,), daemon=True)
+        thread.start()
+        started.append((httpd, thread))
+        return f"http://127.0.0.1:{httpd.server_address[1]}", httpd
+
+    yield start
+    for httpd, thread in started:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def _request_records(caplog):
+    return [r for r in caplog.records if r.name == "aws-assist-ui" and r.getMessage() == "request"]
+
+
+def test_valid_incoming_request_id_is_reused(ui_server, caplog):
+    caplog.set_level(logging.INFO)
+    base, _ = ui_server(_settings())
+    status, headers, _ = _request(base + "/", headers={"X-Request-Id": "abc12345"})
+    assert status == 200 and headers["X-Request-Id"] == "abc12345"
+    assert _request_records(caplog)[-1].request_id == "abc12345"
+
+
+@pytest.mark.parametrize("incoming", [None, "", "bad!", "short"])
+def test_missing_empty_or_invalid_request_id_is_generated(ui_server, caplog, incoming):
+    caplog.set_level(logging.INFO)
+    base, _ = ui_server(_settings())
+    _, headers, _ = _request(base + "/", headers={} if incoming is None else {"X-Request-Id": incoming})
+    rid = headers["X-Request-Id"]
+    assert jsonlog.REQUEST_ID_RE.fullmatch(rid) and rid != incoming
+    assert _request_records(caplog)[-1].request_id == rid
+
+
+def test_every_response_has_request_id(ui_server):
+    base, _ = ui_server(_settings())
+    locked, _ = ui_server(_settings(token="secret"), collect=lambda: {"graphs": []})
+    history, _ = ui_server(_admin_settings(), store=PsycopgCreateStore())
+    answers = [_request(base + "/"), _request(base + "/missing"), _request(base + "/", method="POST", data=b""),
+               _request(locked + "/api/graph"), _request(base + "/api/graph")]
+    assert [a[0] for a in answers] == [200, 404, 405, 401, 503]
+    for _, headers, _ in answers:
+        assert jsonlog.REQUEST_ID_RE.fullmatch(headers["X-Request-Id"])
+    assert _post_learner(history, "alice")[0] == 503
+
+
+def test_access_log_has_one_json_line_and_no_secret_values(ui_server, restore_root, capsys):
+    base, httpd = ui_server(_settings())
+    jsonlog.setup("aws-assist-ui")  # the real stdout handler (it replaces pytest's capture handler)
+    capsys.readouterr()
+    _request(base + "/?token=secret", headers={"Authorization": "Bearer secret", "Cookie": "session=secret"})
+    out = capsys.readouterr().out
+    lines = [_json.loads(line) for line in out.strip().splitlines() if line]  # every line is JSON
+    [line] = [entry for entry in lines if entry["msg"] == "request"]
+    assert (line["path"], line["method"], line["status"], line["service"]) == ("/", "GET", 200, "aws-assist-ui")
+    assert isinstance(line["duration_ms"], float) and jsonlog.REQUEST_ID_RE.fullmatch(line["request_id"])
+    assert httpd.access_log[-1] == "GET / 200"
+    assert "secret" not in out
+
+
+def test_access_levels(ui_server, caplog):
+    caplog.set_level(logging.INFO)
+    base, _ = ui_server(_settings())
+    levels = []
+    for path in ("/", "/missing", "/api/graph"):
+        caplog.clear()
+        _request(base + path)
+        levels.append(_request_records(caplog)[-1].levelname)
+    assert levels == ["INFO", "WARNING", "ERROR"]
+
+
+def test_error_line_has_error_and_traceback(ui_server, caplog):
+    caplog.set_level(logging.INFO)
+    base, _ = ui_server(_admin_settings(), store=PsycopgCreateStore())
+    assert _post_learner(base, "alice")[0] == 503
+    [record] = [r for r in _request_records(caplog) if r.levelname == "ERROR"]
+    assert record.error == "OperationalError"
+    assert "Traceback" in record.traceback and "OperationalError" in record.traceback
+
+
+def test_app_source_has_no_print_exc():
+    assert "traceback.print_exc()" not in (ROOT / "aws-assist-ui" / "app.py").read_text()
+
+
+def test_main_sets_up_jsonlog_and_logs_startup(monkeypatch, caplog):
+    calls = []
+    monkeypatch.setattr(app.jsonlog, "setup", lambda service: calls.append(service))
+    monkeypatch.setattr(app, "load_settings", lambda env: _settings())
+
+    class FakeServer:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def serve_forever(self):
+            return None
+
+    monkeypatch.setattr(app, "ThreadingHTTPServer", FakeServer)
+    caplog.set_level(logging.INFO)
+    app.main()
+    assert calls == ["aws-assist-ui"]
+    assert any(r.getMessage().startswith("aws-assist-ui listening on port") for r in caplog.records)

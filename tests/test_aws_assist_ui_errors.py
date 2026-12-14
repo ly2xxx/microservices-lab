@@ -3,6 +3,7 @@ connections time out, and a redeploy restarts the pod when its Secret changes.""
 from __future__ import annotations
 
 import json  # noqa: F401
+import logging
 import sys
 from pathlib import Path
 
@@ -31,14 +32,21 @@ class RuntimeCreateStore(store_module.MemoryStore):
         raise RuntimeError("secret detail")
 
 
-def test_history_store_psycopg_error_returns_503_class_only(server, capsys):
+def _error_records(caplog):
+    """The ERROR log records (the JSON access line of a failed request carries `error` and `traceback`)."""
+    return [r for r in caplog.records if r.levelno >= logging.ERROR and getattr(r, "traceback", None)]
+
+
+def test_history_store_psycopg_error_returns_503_class_only(server, caplog):
+    caplog.set_level(logging.ERROR)
     base = server(_settings(), store=PsycopgCreateStore())
     status, body = _post_learner(base, "alice")
     assert status == 503
     assert body == {"error": "history store error: OperationalError"}
     assert "boom-secret" not in str(body)
-    err = capsys.readouterr().err
-    assert "Traceback (most recent call last)" in err and "OperationalError" in err and "boom-secret" in err
+    [record] = [r for r in _error_records(caplog) if r.getMessage() == "request"]
+    assert record.status == 503 and record.error == "OperationalError"
+    assert "Traceback (most recent call last)" in record.traceback and "boom-secret" in record.traceback
 
 
 def test_history_store_no_database_503_unchanged(server):
@@ -46,21 +54,25 @@ def test_history_store_no_database_503_unchanged(server):
     assert _post_learner(base, "alice") == (503, {"error": "history store unavailable"})
 
 
-def test_unexpected_exception_returns_500_class_only(server, capsys):
+def test_unexpected_exception_returns_500_class_only(server, caplog):
+    caplog.set_level(logging.ERROR)
     base = server(_settings(), store=RuntimeCreateStore())
     status, body = _post_learner(base, "alice")
     assert status == 500
     assert body == {"error": "internal error: RuntimeError"}
     assert "secret detail" not in str(body)
-    err = capsys.readouterr().err
-    assert "Traceback (most recent call last)" in err and "secret detail" in err
+    [record] = [r for r in _error_records(caplog) if r.getMessage() == "request"]
+    assert record.status == 500 and record.error == "RuntimeError"
+    assert "Traceback (most recent call last)" in record.traceback and "secret detail" in record.traceback
 
 
-def test_dispatch_after_response_started_logs_only(capsys):
+def test_dispatch_after_response_started_logs_only(caplog):
+    caplog.set_level(logging.ERROR)
     Handler = app.make_handler(_settings(), "<html>PAGE</html>")
 
     class Fake:
         _started = False
+        headers = {}
 
         def _handle(self, method):
             self._started = True  # the route had begun its response when it failed
@@ -70,8 +82,9 @@ def test_dispatch_after_response_started_logs_only(capsys):
             raise AssertionError("second response attempted")
 
     Handler._dispatch(Fake(), "GET")
-    err = capsys.readouterr().err
-    assert "Traceback (most recent call last)" in err and "secret detail" in err
+    [record] = _error_records(caplog)
+    assert record.error == "RuntimeError"
+    assert "Traceback (most recent call last)" in record.traceback and "secret detail" in record.traceback
 
 
 def test_send_marks_the_response_started_before_sending():
@@ -98,6 +111,7 @@ def test_dispatch_resets_started_for_each_request(capsys):
 
     class Fake:
         _started = True  # left over from an earlier request
+        headers = {}
 
         def _handle(self, method):
             raise RuntimeError("later failure")

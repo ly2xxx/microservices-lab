@@ -6,3 +6,11 @@
 - `jsonlog.setup(service)` puts one stdout handler with `JsonFormatter` on the root logger at INFO; `JsonFormatter` writes `ts`, `level`, `service`, `logger`, `msg` and any request/error fields; `new_request_id()`; `REQUEST_ID_RE`. The UI image copies it to `/app/jsonlog.py`; `.dockerignore` allows exactly that file.
 - Verify: `python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_image.py::test_dockerignore_allows_only_image_context -v`: passed (the whole image test file: 14 passed with the new tests).
 - Deviations: none.
+
+## Phase 2: Request ids, access logs, and error fields
+
+- Status: built. Files: `aws-assist-ui/app.py`, `tests/test_aws_assist_workspace_1.py`, `tests/test_aws_assist_ui_errors.py`.
+- `_dispatch` takes a valid incoming `X-Request-Id` or a new one; `_send` returns it on every response; `_access_log` writes one JSON `"request"` line (INFO, WARNING for 4xx, ERROR for 5xx; path only) and still fills the tests' `access_log` lists; a caught exception puts `error` and `traceback` on that line (no `print_exc`), and one that happens after the response started gets its own ERROR line; `main()` calls `jsonlog.setup("aws-assist-ui")` and logs the startup line. JSON bodies are unchanged.
+- Verify: `python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_errors.py -v`: 29 passed. Whole Python suite: 1288 passed.
+- Real check: the app run from the repository; `GET /missing?token=secret` answered 404 with `X-Request-Id`, and stdout had only JSON lines: the startup line, a WARNING `request` line with that id, path `/missing` (no query) and `duration_ms`, and an INFO line reusing the incoming id `trace-abc12345`.
+- Deviations: the exception handling is one `except Exception` branch that picks 503 (a `psycopg.Error`) or 500, so the stand-ins in `tests/test_aws_assist_ui_errors.py`, which call `Handler._dispatch` directly, need no new method; a failure after the response started logs its own ERROR line (it has no access line to carry the error). `test_dispatch_after_response_started_logs_only` reads that record through `caplog` (as the two named route tests do) besides getting `headers = {}`. The plain stderr access line is gone: production logs only JSON.
