@@ -14,3 +14,10 @@
 - The Service has no `type` (ClusterIP; applying it removes the old load balancer); NetworkPolicy `aws-assist-tools` admits only `app: aws-assist-ui` pods on TCP 8080; the README drops the NLB hostname and says the server has no login of its own, so it is reachable only from the UI's pods or a port-forward.
 - Verify: `python -m pytest tests/test_aws_assist_companion_4_deploy.py tests/test_aws_assist_tools_fix.py -v`: 20 passed. No `kubectl get service` or `loadBalancer.ingress` left in `up.sh` or the README.
 - Deviations: none.
+
+## Phase 3: Wire the UI and settings documentation
+
+- Status: built. Files: `aws-assist-ui/deploy/aws-assist-ui.yaml`, `docs/settings.md`, `tests/test_aws_assist_tools_fix.py`.
+- The UI container gets `ASSIST_TOOLS_URL=http://aws-assist-tools.aws-assist.svc.cluster.local/mcp` after `TUTOR_DAILY_LIMIT` (with a one-line comment); the `INSPECTOR_TOKEN` row names Secret `aws-assist-tools` key `inspector_token`, the `ASSIST_TOOLS_URL` row says the manifest sets it.
+- Verify: `python -m pytest tests/test_aws_assist_ui_deploy.py tests/test_aws_assist_ui_tutor_deploy.py tests/test_aws_assist_tools_fix.py -v`: 58 passed, 1 failed: `test_aws_assist_ui_deploy.py::test_workflow_deploy_step_position`, which already fails on `main` (it pins the step after "Deploy AWS assist UI" to the seed step; the companion epic inserted "Deploy AWS assist tools" there). Fixed outside this feature in the test-only PR #426 against `main`; once merged, `main` is merged into this branch and the phase is checked again.
+- Deviations: the new env entry has a comment line before it; the phase 3 test's regex allows that one comment line.

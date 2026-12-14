@@ -82,7 +82,7 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `DBNAME` | yes | `video-streaming` (manifest) | video-streaming, db | MongoDB database. |
 | `VIDEO_STORAGE_HOST` | yes | `video-storage` (manifest) | video-streaming, s3-storage | Host of the storage service. |
 | `VIDEO_STORAGE_PORT` | yes | `80` (manifest) | video-streaming, s3-storage | Port of the storage service. |
-| `INSPECTOR_TOKEN` | no | none (no login) | pod-inspector, aws-assist-tools | Login password for the pod inspector (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `pod-inspector`, and the tools server reads the same key as its admin password. |
+| `INSPECTOR_TOKEN` | no | none (no login) | pod-inspector, aws-assist-tools | Login password for the pod inspector (HTTP Basic, any user name); the deploy workflow sets it from `LITELLM_MASTER_KEY` through Secret `pod-inspector`. The tools server reads the same value from its own Secret `aws-assist-tools`, key `inspector_token`, which `aws-assist-tools/deploy/up.sh` writes (the deploy sets it from `LITELLM_MASTER_KEY`), and uses it as the pod inspector's admin password. |
 | `K8S_API_URL` | no | `https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT` | pod-inspector | Kubernetes API base URL for the pod inspector (`http://127.0.0.1:8001` behind `kubectl proxy`). |
 | `K8S_TOKEN_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/token` | pod-inspector | Service-account token file for the Kubernetes API, read on every call; skipped when missing. |
 | `K8S_CA_FILE` | no | `/var/run/secrets/kubernetes.io/serviceaccount/ca.crt` | pod-inspector | Service-account CA file for the Kubernetes API; the system CAs when missing. |
@@ -96,7 +96,7 @@ inspector's are set in `pod-inspector/deploy/pod-inspector.yaml` (see `pod-inspe
 | `TUTOR_MODEL` | no | `summary` | aws-assist-ui | The LiteLLM model alias the tutor asks. |
 | `TUTOR_DAILY_LIMIT` | no | `50` | aws-assist-ui | Questions one learner may ask per UTC day; more answer `429`. |
 | `AWS_ASSIST_URL` | no | `http://aws-assist-ui.aws-assist.svc.cluster.local` | aws-assist-tools | The AWS assist UI's base URL the tools server reads the cluster graph and the notes from. |
-| `ASSIST_TOOLS_URL` | no | none (no tools) | aws-assist-ui | The tools server's MCP endpoint (`http://aws-assist-tools.aws-assist.svc.cluster.local/mcp`); unset, the tutor answers without live evidence. |
+| `ASSIST_TOOLS_URL` | no | none (no tools) | aws-assist-ui | The tools server's MCP endpoint; the manifest (`aws-assist-ui/deploy/aws-assist-ui.yaml`) sets it to `http://aws-assist-tools.aws-assist.svc.cluster.local/mcp`. Unset, the tutor answers without live evidence. |
 | `POD_INSPECTOR_URL` | no | `http://pod-inspector.pod-inspector.svc.cluster.local` | aws-assist-tools | The pod inspector's base URL the tools server reads logs and the cost audit from. |
 | `AWS_ASSIST_TOOLS_IMAGE` | for the tools server | none | deploy, aws-assist-tools | Tools server image reference built by the deploy workflow (`$ECR_REGISTRY/aws-assist-tools:$VERSION`), passed to `aws-assist-tools/deploy/up.sh` to replace `__IMAGE__`. |
 | `AWS_ASSIST_UI_IMAGE` | yes | set by the deploy | deploy, aws-assist-ui | Not a setting: the versioned ECR image the deploy workflow builds and pushes (step `Build and push AWS assist UI image`) and `aws-assist-ui/deploy/up.sh` runs. |

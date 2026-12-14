@@ -178,3 +178,21 @@ def test_readme_documents_internal_access_and_port_forward():
                  "port-forward", "no login"):
         assert part in section, part
     assert "NLB" not in section
+
+
+# Phase 3: the UI uses it; the settings say so.
+
+def test_ui_deployment_sets_assist_tools_url_after_tutor_daily_limit():
+    deployment = _document("aws-assist-ui/deploy/aws-assist-ui.yaml", "Deployment", "aws-assist-ui")
+    env = deployment[deployment.index("env:"):deployment.index("readinessProbe:")]
+    assert re.search(r'- name: TUTOR_DAILY_LIMIT\n\s+value: "50"\n(?:\s+#.*\n)?\s+- name: ASSIST_TOOLS_URL\n'
+                     r'\s+value: "http://aws-assist-tools\.aws-assist\.svc\.cluster\.local/mcp"', env)
+
+
+def test_settings_docs_inspector_token_and_assist_tools_url_rows():
+    lines = (ROOT / "docs" / "settings.md").read_text(encoding="utf-8").splitlines()
+    inspector = next(line for line in lines if line.startswith("| `INSPECTOR_TOKEN`"))
+    for part in ("aws-assist-tools", "inspector_token", "LITELLM_MASTER_KEY"):
+        assert part in inspector, part
+    tools = next(line for line in lines if line.startswith("| `ASSIST_TOOLS_URL`"))
+    assert "manifest" in tools and "sets it" in tools
