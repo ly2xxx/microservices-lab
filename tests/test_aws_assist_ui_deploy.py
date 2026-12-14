@@ -334,7 +334,9 @@ WORKFLOW = ".github/workflows/deploy.yaml"
 def test_workflow_deploy_step_position():
     names = _step_names(_job_block(_read(WORKFLOW), "deploy"))
     i = names.index("Deploy AWS assist UI")
-    assert names[i - 1] == "Deploy pod inspector" and names[i + 1] == "Seed database fixture (idempotent)"
+    # The tools server deploys right after the UI (docs/aws-assist-companion.md, piece 4), then the seed.
+    assert names[i - 1] == "Deploy pod inspector" and names[i + 1] == "Deploy AWS assist tools"
+    assert names[i + 2] == "Seed database fixture (idempotent)"
 
 
 def test_workflow_deploy_step_env():
