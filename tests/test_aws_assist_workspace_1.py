@@ -237,3 +237,16 @@ def test_index_error_displays_use_error_text():
     html = INDEX.read_text(encoding="utf-8")
     assert len(re.findall(r"textContent = errorText\(", html)) >= 2
     assert ".textContent = error.message" not in html and ".textContent = err.message" not in html
+
+
+# Phase 4: the README's Logs section.
+
+def test_readme_logs_documents_format_and_lookup():
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "## Logs" in text
+    section = text[text.index("## Logs"):].split("\n## ", 1)[0]
+    for field in ("ts", "level", "service", "logger", "msg", "request_id", "method", "path", "status", "duration_ms",
+                  "error", "traceback"):
+        assert f"`{field}`" in section, field
+    assert '`msg` `"request"`' in section and "(request <id>)" in section
+    assert "kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>" in section
