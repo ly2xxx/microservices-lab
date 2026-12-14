@@ -49,9 +49,12 @@ def test_workspace_markup_has_no_tabs_and_places_chat():
     assert 'id="tutor-main"' in chat_slice
     assert re.search(r'<button id="history-toggle"[^>]*aria-expanded="false"[^>]*hidden', html)
     assert re.search(r'<aside id="history-drawer" hidden>', html)
-    drawer = html[html.index('id="history-drawer"'):html.index("</aside>")]
-    for part in ('id="learners"', 'id="progress"', 'id="conversations"', 'id="history-close"'):
+    drawer = html[html.index('id="history-drawer"'):html.index("</aside>", html.index('id="history-drawer"'))]
+    for part in ('id="progress"', 'id="conversations"', 'id="history-close"'):
         assert part in drawer, part
+    # The learners panel is the admin's own drawer now (docs/aws-assist-workspace.md, piece 4).
+    admin = html[html.index('id="admin-drawer"'):html.index("</aside>", html.index('id="admin-drawer"'))]
+    assert 'id="learners"' in admin and 'id="learners"' not in drawer
 
 
 def test_history_drawer_is_fixed_right_overlay():
