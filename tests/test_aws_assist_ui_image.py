@@ -46,7 +46,7 @@ def test_dockerfile_uses_pinned_base_and_copies_runtime_files():
 
 def test_dockerignore_allows_only_image_context():
     # !aws-assist-tools/: the tools server's image shares this build context (docs/aws-assist-companion.md, piece 4).
-    assert _lines(".dockerignore") == ["*", "!aws-assist-ui/", "!pod-inspector/aws.py", "!docs/", "!README.md",
+    assert _lines(".dockerignore") == ["*", "!aws-assist-ui/", "!pod-inspector/aws.py", "!pod-inspector/jsonlog.py", "!docs/", "!README.md",
                                        "!pod-inspector/README.md", "!aws-assist-tools/"]
 
 

@@ -11,5 +11,6 @@ COPY aws-assist-ui/README.md /app/corpus/aws-assist-ui/README.md
 COPY aws-assist-ui/notes/ /app/corpus/aws-assist-ui/notes/
 COPY pod-inspector/README.md /app/corpus/pod-inspector/README.md
 COPY pod-inspector/aws.py /app/aws.py
+COPY pod-inspector/jsonlog.py /app/jsonlog.py
 USER 65534
 CMD ["python", "-B", "/app/app.py"]

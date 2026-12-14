@@ -1,6 +1,7 @@
 *
 !aws-assist-ui/
 !pod-inspector/aws.py
+!pod-inspector/jsonlog.py
 !docs/
 !README.md
 !pod-inspector/README.md
