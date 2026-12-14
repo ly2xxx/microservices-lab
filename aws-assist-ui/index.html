@@ -57,7 +57,15 @@
                          border-radius: 2px; border: 2px solid var(--swatch); vertical-align: -1px; }
   .tabs { display: inline-flex; gap: 4px; }
   .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
-  #tutor-view main { grid-template-columns: 280px minmax(0, 1fr); }
+  /* The chat is the diagram's second row; the detail panel spans both, so the chat sits right under the diagram. */
+  #diagram-view main > #diagram-wrap { grid-column: 1; grid-row: 1; }
+  #diagram-view main > #detail { grid-column: 2; grid-row: 1 / span 2; }
+  #diagram-view main > #chat { grid-column: 1; grid-row: 2; }
+  #chat #tutor-main { border: 0; padding: 0; background: none; }
+  #history-close { float: right; }
+  #history-drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(340px, 100vw); overflow-y: auto;
+    background: var(--panel, var(--bg)); border-left: 1px solid var(--line, #ccc); padding: 12px; z-index: 10;
+    box-shadow: -4px 0 12px rgba(0, 0, 0, 0.2); }
   #conversation-list { list-style: none; margin: 8px 0 0; padding: 0; }
   #conversation-list button { width: 100%; text-align: left; margin-top: 4px; }
   #conversation-list button.open { border-color: var(--accent); }
@@ -85,7 +93,8 @@
   #learner-token { display: block; margin-top: 6px; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
   [hidden] { display: none !important; }
   @media (max-width: 760px) {
-    main, #tutor-view main { grid-template-columns: 1fr; padding: 8px; }
+    main { grid-template-columns: 1fr; padding: 8px; }
+    #diagram-view main > #detail, #diagram-view main > #chat { grid-column: 1; grid-row: auto; }
     header { padding: 8px; }
   }
 </style>
@@ -108,10 +117,7 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
 </header>
 <header>
   <h1>AWS Assist</h1>
-  <span class="tabs" role="tablist">
-    <button id="tab-diagram" type="button" role="tab" aria-selected="true">Diagram</button>
-    <button id="tab-tutor" type="button" role="tab" aria-selected="false" hidden>Tutor</button>
-  </span>
+  <button id="history-toggle" type="button" aria-expanded="false" aria-controls="history-drawer" hidden>History</button>
   <label>Region <select id="region"></select></label>
   <button id="refresh" type="button">Refresh</button>
   <span id="generated" class="muted"></span>
@@ -138,11 +144,20 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
       <span style="--swatch: var(--warn)">flagged (idle, unattached, no targets, unhealthy, stopped)</span>
     </div>
   </section>
+<section id="chat" hidden>
+  <section id="tutor-main">
+    <div id="messages" class="muted">Start a conversation, or pick one, then ask about an AWS component.</div>
+    <form id="ask" hidden>
+      <textarea id="question" maxlength="2000" placeholder="Ask about an AWS component, e.g. When would I use an NLB instead of an ALB?"></textarea>
+      <button id="send" type="submit">Ask</button>
+      <span id="ask-status" class="muted"></span>
+    </form>
+  </section>
+</section>
 </main>
 </div>
-<div id="tutor-view" hidden>
-<main>
-  <section id="tutor-side">
+  <aside id="history-drawer" hidden>
+    <button id="history-close" type="button">Close</button>
     <div id="learners" hidden>
       <h2>Learners</h2>
       <form id="add-learner-form">
@@ -171,20 +186,30 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
       <button id="new-conversation" type="button">New</button>
       <ul id="conversation-list"></ul>
     </div>
-  </section>
-  <section id="tutor-main">
-    <div id="messages" class="muted">Start a conversation, or pick one, then ask about an AWS component.</div>
-    <form id="ask" hidden>
-      <textarea id="question" maxlength="2000" placeholder="Ask about an AWS component, e.g. When would I use an NLB instead of an ALB?"></textarea>
-      <button id="send" type="submit">Ask</button>
-      <span id="ask-status" class="muted"></span>
-    </form>
-  </section>
-</main>
-</div>
+  </aside>
 <script>
 "use strict";
 // An error as the page shows it: the message, then the request id to find it in the pod log (X-Request-Id).
+// The chat under the diagram: a learner's own; the admin's only while viewing as a learner (read-only).
+function chatVisible(me, viewAs) {
+  if (!me) return false;
+  if (me.admin === true) {
+    return typeof viewAs === "string" && viewAs.length > 0;
+  }
+  return typeof me.name === "string" && me.name.length > 0 && !me.admin;
+}
+
+// "Explain this" on a box: the docked chat shows, scrolls into view and takes the focus; the diagram stays.
+function showChat(doc) {
+  const chat = doc.getElementById("chat");
+  if (chat) {
+    chat.hidden = false;
+    chat.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  const question = doc.getElementById("question");
+  if (question) question.focus();
+}
+
 function errorText(error) {
   const message = String((error && error.message) || error || "");
   const id = error && error.request_id ? String(error.request_id) : "";
@@ -389,6 +414,9 @@ function applyViewAs(doc, name) {
   doc.getElementById("progress").hidden = !state.progress;
   doc.getElementById("conversations").hidden = !state.conversations;
   doc.getElementById("tutor-main").hidden = !state.tutorMain;
+  // Only the admin views as someone (accounts piece 2); the stand-in documents in its tests have no #chat.
+  const chat = doc && typeof doc.getElementById === "function" ? doc.getElementById("chat") : null;
+  if (chat) chat.hidden = !chatVisible({ admin: true }, name);
   const banner = doc.getElementById("view-as-banner");
   banner.hidden = !state.banner;
   banner.textContent = viewAsBannerText(name);
@@ -631,12 +659,6 @@ if (typeof document !== "undefined") {
 
   // ---------------------------------------------------------------- the Tutor tab
 
-  function showView(name) {
-    $("diagram-view").hidden = name !== "diagram";
-    $("tutor-view").hidden = name !== "tutor";
-    $("tab-diagram").setAttribute("aria-selected", String(name === "diagram"));
-    $("tab-tutor").setAttribute("aria-selected", String(name === "tutor"));
-  }
 
   function jumpToNode(id) {
     const region = data ? regionOfNode(data, id) : null;
@@ -645,7 +667,6 @@ if (typeof document !== "undefined") {
       renderRegionSelect(data.regions || [], selectedRegion);
       renderRegion();
     }
-    showView("diagram");
     selectNode(id);
   }
 
@@ -839,7 +860,6 @@ if (typeof document !== "undefined") {
     const body = { mode: chosen, title: title || "" };
     if (nodeId) body.node_id = nodeId;
     const conversation = await api("/api/conversations", { body });
-    showView("tutor");
     await openConversation(conversation.id);
     return conversation;
   }
@@ -847,6 +867,7 @@ if (typeof document !== "undefined") {
   async function anchorNode(node) {
     try {
       await newConversation("learn", node.label, node.id);
+      showChat(document);
       document.getElementById("question").focus();
       document.getElementById("ask-status").textContent = nodeAnchorText(node);
     } catch (error) {
@@ -861,7 +882,16 @@ if (typeof document !== "undefined") {
       currentMe = null;  // no history store (503): the diagram only
       return;
     }
-    $("tab-tutor").hidden = !(canExplain(currentMe) || currentMe.admin);
+    const chat = document.getElementById("chat");
+    if (chat) chat.hidden = !chatVisible(currentMe, selectedLearnerName(document));
+    const toggle = document.getElementById("history-toggle");
+    if (toggle) {
+      const namedLearner = currentMe && typeof currentMe.name === "string" && currentMe.name.length > 0;
+      toggle.hidden = !(namedLearner || currentMe.admin === true);
+      toggle.setAttribute("aria-expanded", "false");
+    }
+    const drawer = document.getElementById("history-drawer");
+    if (drawer) drawer.hidden = true;
     const admin = !!currentMe.admin;
     $("learners").hidden = !admin;
     for (const id of ["progress", "conversations", "tutor-main"]) $(id).hidden = admin;  // the admin cannot ask
@@ -987,8 +1017,27 @@ if (typeof document !== "undefined") {
 
   $("refresh").addEventListener("click", () => load(true));
   $("practice").addEventListener("change", applyPracticeVisibility);
-  $("tab-diagram").addEventListener("click", () => showView("diagram"));
-  $("tab-tutor").addEventListener("click", () => showView("tutor"));
+  const historyToggle = document.getElementById("history-toggle");
+  const historyDrawer = document.getElementById("history-drawer");
+  const historyClose = document.getElementById("history-close");
+  function setHistoryOpen(open) {
+    if (!historyDrawer || !historyToggle) return;
+    historyDrawer.hidden = !open;
+    historyToggle.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if (historyToggle && historyDrawer) {
+    historyToggle.addEventListener("click", function () {
+      setHistoryOpen(historyDrawer.hidden);
+    });
+  }
+  if (historyClose && historyDrawer) {
+    historyClose.addEventListener("click", function () {
+      setHistoryOpen(false);
+    });
+  }
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") setHistoryOpen(false);
+  });
   $("new-conversation").addEventListener("click", () => newConversation($("mode").value, "").catch((e) => {
     $("ask-status").textContent = errorText(e);
   }));
