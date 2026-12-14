@@ -14,3 +14,10 @@
 - The Service has no `type` (ClusterIP; applying it removes the old load balancer); NetworkPolicy `aws-assist-tools` admits only `app: aws-assist-ui` pods on TCP 8080; the README drops the NLB hostname and says the server has no login of its own, so it is reachable only from the UI's pods or a port-forward.
 - Verify: `python -m pytest tests/test_aws_assist_companion_4_deploy.py tests/test_aws_assist_tools_fix.py -v`: 20 passed. No `kubectl get service` or `loadBalancer.ingress` left in `up.sh` or the README.
 - Deviations: none.
+
+## Phase 3: Wire the UI and settings documentation
+
+- Status: built. Files: `aws-assist-ui/deploy/aws-assist-ui.yaml`, `docs/settings.md`, `tests/test_aws_assist_tools_fix.py`.
+- The UI container gets `ASSIST_TOOLS_URL=http://aws-assist-tools.aws-assist.svc.cluster.local/mcp` after `TUTOR_DAILY_LIMIT` (with a one-line comment); the `INSPECTOR_TOKEN` row names Secret `aws-assist-tools` key `inspector_token`, the `ASSIST_TOOLS_URL` row says the manifest sets it.
+- Verify: `python -m pytest tests/test_aws_assist_ui_deploy.py tests/test_aws_assist_ui_tutor_deploy.py tests/test_aws_assist_tools_fix.py -v`: 59 passed after `main` (with the test-only fix #426) was merged in; first run 58 passed, 1 failed on `test_aws_assist_ui_deploy.py::test_workflow_deploy_step_position`, a stale pin that also failed on `main`. Whole Python suite (`python -m pytest -q`): 1284 passed.
+- Deviations: the new env entry has a comment line before it; the phase 3 test's regex allows that one comment line.
