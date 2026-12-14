@@ -1,94 +1,69 @@
-<!-- sdlc stage=spec model=deepseek-v4.1-flash:cloud from=intent.md,docs/aws-assist-workspace.md#rules-for-every-piece,docs/aws-assist-workspace.md#facts-the-plan-must-not-guess,docs/aws-assist-workspace.md#piece-1@169d93e -->
+<!-- sdlc stage=spec model=deepseek-v4.1-flash:cloud from=intent.md,docs/aws-assist-workspace.md#rules-for-every-piece,docs/aws-assist-workspace.md#facts-the-plan-must-not-guess,docs/aws-assist-workspace.md#piece-1@c21d209 -->
 ## Summary
-The AWS assist UI will emit one JSON log line per request and use a validated `X-Request-Id` on every response, in error bodies, and in the page’s error text. Operators can match a page failure to the request in `kubectl logs` through the shared stdlib-only `pod-inspector/jsonlog.py`.
+The AWS assist UI gains structured JSON logging with a per-request `X-Request-Id`, emitted by a shared stdlib-only `pod-inspector/jsonlog.py` and used by `aws-assist-ui/app.py`. Operators see `X-Request-Id` on every response, page errors include `(request <id>)`, and the root README documents the log format and lookup command.
 
 ## Behaviour
-1. Given `pod-inspector/jsonlog.py` and a call to `setup("aws-assist-ui")`, when a root `INFO` record is emitted, then stdout contains one JSON object with `ts` in UTC RFC 3339 with milliseconds, `level` `"INFO"`, `service` `"aws-assist-ui"`, `logger`, and `msg`.
-2. Given a log record is emitted with any of `request_id`, `method`, `path`, `status`, `duration_ms`, `error`, or `traceback` passed as `extra`, when `JsonFormatter` formats it, then each supplied key appears in the JSON line with its value.
-3. Given `jsonlog.setup("aws-assist-ui")` has run, when a `WARNING` or `ERROR` record is emitted, then its JSON line has `level` `"WARNING"` or `"ERROR"` respectively and no log file is created.
-4. Given `new_request_id()` is called, when it returns, then the value is a 32-character lowercase hexadecimal string matching `REQUEST_ID_RE`.
-5. Given an AWS assist UI request with no `X-Request-Id`, when it receives a response, then the response has an `X-Request-Id` matching `^[A-Za-z0-9-]{8,64}$` and the same id appears in that request’s access log line.
-6. Given an AWS assist UI request with a valid `X-Request-Id`, when it receives a response, then the response’s `X-Request-Id` equals the incoming value and the access log line uses it.
-7. Given an AWS assist UI request with an invalid `X-Request-Id` (wrong length or a character outside `[A-Za-z0-9-]`), when it receives a response, then the response’s `X-Request-Id` matches the valid pattern and differs from the invalid value.
-8. Given any AWS assist UI response, including a 404, 405, 401, 503, or 500, when it is sent, then it includes an `X-Request-Id` header.
-9. Given a completed AWS assist UI request, when the access log line is emitted, then the JSON line has `msg` `"request"`, `request_id`, `method`, `path` without a query string, `status`, and a non-negative numeric `duration_ms`.
-10. Given a completed request with status below 400, when the access log line is emitted, then its `level` is `"INFO"`.
-11. Given a completed request with status 400 through 499, when the access log line is emitted, then its `level` is `"WARNING"`.
-12. Given a completed request with status 500 or higher, when the access log line is emitted, then its `level` is `"ERROR"`.
-13. Given a request whose URL has a query string and whose headers or body contain token, password, cookie, or other secret values, when access and error logs are emitted, then no logged JSON line contains those values and the logged `path` is the request path only.
-14. Given `self.server.access_log` is a list, when a request completes, then that list receives exactly `"<METHOD> <path> <status>"` with the path excluding any query string.
-15. Given `_dispatch` handles an exception, when it logs the failure, then an `ERROR` JSON line carries `error` as the exception class and `traceback` containing the traceback, and the traceback is not emitted by `print_exc` outside the JSON line.
-16. Given a request produces a JSON error response, when the body is parsed, then it retains the existing `error` value and adds `request_id` equal to the response’s `X-Request-Id`.
-17. Given a history store error, when `_dispatch` sends its 503, then the body is `{"error": "history store error: <Class>", "request_id": "<id>"}`.
-18. Given an unexpected exception, when `_dispatch` sends its 500, then the body is `{"error": "internal error: <Class>", "request_id": "<id>"}`.
-19. Given `main()` starts the AWS assist UI, when startup logging runs, then stdout contains one JSON `INFO` line with `service` `"aws-assist-ui"` and `msg` `"aws-assist-ui listening on port <n>"`.
-20. Given the AWS assist UI image build inputs, when the Dockerfile and `.dockerignore` are inspected, then `pod-inspector/jsonlog.py` is copied to `/app/jsonlog.py` and allowed in the build context.
-21. Given the change, when dependency files, deployment manifests, and runtime files are inspected, then `jsonlog` adds no new dependency, setting, secret, or log file.
-22. Given an `Error` with message `"boom"` and `request_id` `"abc12345"`, when `errorText(error)` is called, then it returns `"boom (request abc12345)"`.
-23. Given an `Error` with no `request_id` or an empty one, when `errorText(error)` is called, then it returns only the error message.
-24. Given `api(path, options)` receives a JSON error body with `error` and `request_id`, when it throws, then the thrown error has the body’s `error` as its message, the HTTP status as `.status`, and the body’s `request_id` as `.request_id`.
-25. Given `api(path, options)` receives a JSON error body without a `request_id`, when it throws, then the thrown error still has its message and `.status` and `errorText` returns only the message.
-26. Given `aws-assist-ui/index.html`, when its user-visible API error display code is inspected, then it renders errors through `errorText(error)`.
-27. Given repository root `README.md`, when it is inspected, then it has a `## Logs` section documenting the JSON line format and the exact command `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
-28. Given the repository, when `python -m pytest -q` runs, then `tests/test_aws_assist_workspace_1.py` passes, the existing tests still pass, and the run result is recorded in the build log.
+1. Given `pod-inspector/jsonlog.py` is used with `setup("aws-assist-ui")`, when a record at INFO or above is emitted to the root logger, then stdout receives one JSON object per line with `ts` as UTC RFC 3339 with milliseconds, `level`, `service`, `logger`, `msg`, and any supplied `request_id`, `method`, `path`, `status`, `duration_ms`, `error`, or `traceback` fields, and no log file is written.
+2. Given `new_request_id()` is called, when it returns, then it returns a uuid4 hex string matching `REQUEST_ID_RE`.
+3. Given an AWS assist UI request whose incoming `X-Request-Id` value fully matches `REQUEST_ID_RE`, when it is handled, then the response `X-Request-Id` equals that incoming value and the access line uses that same `request_id`.
+4. Given an AWS assist UI request with a missing, empty, or invalid `X-Request-Id` value, when it is handled, then the server generates a new id with `new_request_id()`, returns it in `X-Request-Id`, and uses it in the access line.
+5. Given any AWS assist UI request, when its response is sent, then the response includes an `X-Request-Id` header matching `REQUEST_ID_RE`, including on 2xx, 4xx, 5xx, authentication failures, 404, 405, graph 503/502, and history 503 responses.
+6. Given any AWS assist UI request that returns a JSON body, when the response is sent, then the body shape and content are unchanged from the current routes and do not carry the request id; the id appears only in the `X-Request-Id` header.
+7. Given an AWS assist UI request completes, when its access line is emitted, then there is exactly one JSON access line with `msg` `"request"`, `request_id`, `method`, `path`, `status`, and numeric `duration_ms`; `path` has no query string, and the line contains no header value, token, password, cookie, or request body.
+8. Given an AWS assist UI access line, when its status is 2xx or 3xx then `level` is `INFO`, when 4xx then `WARNING`, and when 5xx then `ERROR`.
+9. Given an exception caught by `Handler._dispatch`, when the 503 history-store or 500 internal-error response is sent, then the ERROR request line includes `error` as the exception class and `traceback` as the formatted traceback, and `traceback.print_exc()` is not used.
+10. Given a test server with `httpd.access_log = []`, when an AWS assist UI request finishes, then the list receives exactly `"<METHOD> <path> <status>"` with no query string appended.
+11. Given `main()` starts the AWS assist UI, when it initializes, then it calls `jsonlog.setup("aws-assist-ui")` and logs the existing startup text `aws-assist-ui listening on port <n>` as a JSON log line rather than printing it.
+12. Given an `api(path, options)` call receives an error response with a non-empty `X-Request-Id` header, when it throws, then the thrown `Error` has `request_id` equal to that header and keeps its existing `status` and server `error` message; if the header is missing or empty, no `request_id` is added.
+13. Given pure `errorText(error)`, when `error.request_id` is present and non-empty, then it returns the message followed by ` (request <id>)`; when `request_id` is absent or empty, then it returns only the message.
+14. Given an existing place in `aws-assist-ui/index.html` renders an API error, when it displays the error, then it uses `errorText(error)` rather than the raw message alone.
+15. Given the AWS assist UI image context, when Docker builds it, then `pod-inspector/jsonlog.py` is copied to `/app/jsonlog.py`, `.dockerignore` contains exactly one additional allow line `!pod-inspector/jsonlog.py`, and no new requirement, setting, secret, or log file is added.
+16. Given the repository root `README.md`, when `## Logs` is read, then it documents the JSON line format and includes the lookup command `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
+17. Given `tests/test_aws_assist_workspace_1.py`, when run without network access, then it covers the jsonlog, request-id, access-log, page `errorText`, image-context, and README behaviours, and the handoff log records the result of `python -m pytest -q`.
+18. Given the full test suite, when `python -m pytest -q` runs, then it passes, with only `tests/test_aws_assist_ui_image.py::test_dockerignore_allows_only_image_context` updated to expect the added `!pod-inspector/jsonlog.py` line.
 
 ## Interfaces
-**`pod-inspector/jsonlog.py` (new)**
-```python
-REQUEST_ID_RE: re.Pattern[str]  # matches ^[A-Za-z0-9-]{8,64}$
-
-def setup(service: str) -> None
-def new_request_id() -> str
-
-class JsonFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str
-```
+**`pod-inspector/jsonlog.py`**
+- `REQUEST_ID_RE` — module-level pattern with value `^[A-Za-z0-9-]{8,64}$`.
+- `class JsonFormatter` — formatter installed by `setup`, producing one JSON object per record with `ts`, `level`, `service`, `logger`, `msg`, and any supplied `request_id`, `method`, `path`, `status`, `duration_ms`, `error`, or `traceback`.
+- `def setup(service: str) -> None`
+- `def new_request_id() -> str`
 
 **`aws-assist-ui/app.py`**
-```python
-def make_handler(settings: Settings, page: str, collect=None, store: Store | None = None)
-
-    class Handler(BaseHTTPRequestHandler)
-        def _dispatch(self, method: str) -> None
-        def _send(self, status: int, payload, content_type=..., extra_headers=None) -> None
-        def _access_log(self, path: str, status: int) -> None
-        def log_message(self, format: str, *args) -> None
-
-def main() -> None
-```
-- `_send` adds `X-Request-Id` to every response.
-- `_access_log` keeps appending `"<METHOD> <path> <status>"` to `self.server.access_log` when that is a list, and emits the JSON access line.
-- `_dispatch` logs exceptions at `ERROR` with `error` and `traceback` instead of `print_exc`.
-- Every JSON error body adds `"request_id": "<id>"`; the 503 body is `{"error": "history store error: <Class>", "request_id": "<id>"}` and the 500 body is `{"error": "internal error: <Class>", "request_id": "<id>"}`.
-- `main()` calls `jsonlog.setup("aws-assist-ui")` and logs the startup line.
+- `make_handler(settings: Settings, page: str, collect=None, store: Store | None = None)` — unchanged signature; returns the `Handler` class as today, with request-id handling in `Handler`.
+- `Handler._send(status, payload, content_type=..., extra_headers=None)` — unchanged signature; always adds `X-Request-Id`.
+- `Handler._dispatch(method)` — unchanged signature; logs caught exceptions with `error` and `traceback` at ERROR and no `traceback.print_exc()`.
+- `main() -> None` — unchanged signature; calls `jsonlog.setup("aws-assist-ui")` and logs the startup line.
 
 **`aws-assist-ui/index.html`**
-```javascript
-function errorText(error)
-function api(path, options)
-```
-- `api` copies a JSON error body’s `request_id` onto the thrown `Error` as `.request_id`.
-- `errorText(error)` returns the message plus `" (request <id>)"` when `.request_id` is present.
-- The page’s user-visible API error displays call `errorText`.
+- `function api(path, options)` — unchanged call signature; the thrown `Error` gains `request_id: string` when the response has a non-empty `X-Request-Id` header.
+- `function errorText(error) -> string` — new pure function at the top of the script; returns the message, plus ` (request <id>)` when `error.request_id` is present and non-empty.
+
+**`aws-assist-ui/Dockerfile`**
+- Add `COPY pod-inspector/jsonlog.py /app/jsonlog.py`.
+
+**`.dockerignore`**
+- Add exactly one line, `!pod-inspector/jsonlog.py`; do not allow the whole `pod-inspector/` folder.
 
 **`README.md`**
-- Add a `## Logs` section documenting the JSON line format and `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
+- Add a `## Logs` section documenting the JSON line format and the lookup command.
 
-**`aws-assist-ui/Dockerfile` and `.dockerignore`**
-- `aws-assist-ui/Dockerfile` copies `pod-inspector/jsonlog.py` to `/app/jsonlog.py`.
-- `.dockerignore` allows `pod-inspector/jsonlog.py` in the AWS assist UI build context.
-
-**`tests/test_aws_assist_workspace_1.py` (new)**
-- New test module covering this piece.
+**`tests/`**
+- Add `tests/test_aws_assist_workspace_1.py`.
+- Update `tests/test_aws_assist_ui_image.py::test_dockerignore_allows_only_image_context` to include `!pod-inspector/jsonlog.py`.
 
 ## Out of scope
-This change does not cover other AWS assist workspace pieces, logging changes in `pod-inspector/app.py` or `aws-assist-tools/server.py`, a log collector or retention system, log files, new dependencies, settings, or secrets, or any tutor/tab layout change beyond the error display and request-id flow described here.
+- Other AWS assist workspace pieces.
+- Logging changes in `pod-inspector/app.py` or `aws-assist-tools/server.py`.
+- Any log collector, retention system, or log files.
+- New dependencies, settings, or secrets.
+- Changes to HTTP routes, JSON response bodies, or JSON schemas.
+- Any change to the tutor/tab layout beyond the error display and request-id flow described here.
 
 ## Open questions
-- README location: assume repository root `README.md`.
-- Page error field: assume the thrown `Error` carries `request_id` and `errorText` renders ` (request <id>)` with one leading space.
-- `REQUEST_ID_RE` Python type: the design gives the pattern but not whether it is a compiled regex or a string; assume `re.Pattern[str]`.
-- `JsonFormatter` constructor: the design names the class but not its constructor; assume `JsonFormatter(service: str)`, used only by `setup`.
-- `error` log value: assume the exception class name string, for example `"RuntimeError"`.
-- `duration_ms`: assume integer milliseconds.
-- Startup line: assume the existing bare print in `main()` is replaced by the JSON `INFO` log line so stdout remains one JSON object per line.
+- `JsonFormatter` is named but its constructor/`format` signature is not shown; assumption: it is a `logging.Formatter` subclass used only by `setup`.
+- `REQUEST_ID_RE`’s concrete type is not shown; assumption: it is the module-level pattern used for a full match against header values.
+- The design suggests `_t0` for the request start time but does not require it; assumption: a private attribute such as `_t0` may hold it and is not part of the public interface.
+- The design requires one access line per request and also error fields; assumption: `error` and `traceback` are fields on the single ERROR request line, not a second log line.
+- `main()`’s startup log text is not restated; assumption: `msg` is the existing `aws-assist-ui listening on port <n>` text.
+- README location is not restated; assumption: the repository root `README.md`, as stated in the intent.
