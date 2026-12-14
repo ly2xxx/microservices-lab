@@ -1,0 +1,32 @@
+<!-- sdlc stage=intent model=deepseek-v4.1-flash:cloud from=idea,docs/aws-assist-workspace.md#rules-for-every-piece,docs/aws-assist-workspace.md#facts-the-plan-must-not-guess,docs/aws-assist-workspace.md#piece-1@16e4043 -->
+# Intent: JSON logs and request ids in the AWS assist UI
+
+**Owner:** @ly2xxx · **Status:** proposed (approving the review gate approves it)
+
+## Problem
+When the AWS assist UI fails, the page does not give the operator a request identifier, and the server's request and error logging is not one structured JSON line per request. Developers diagnosing a failure in `kubectl logs` cannot reliably connect the page error to that request, its status, duration, or traceback. This costs time and makes incidents harder to hand off.
+
+## Outcome
+A failure on the page names a request id, and `kubectl logs` shows that request as one JSON line, with its traceback for errors. AWS assist UI requests use a valid incoming `X-Request-Id` or a generated one, return it on every response, log it with the request fields at the appropriate level, and include it in JSON error bodies. The shared stdlib-only logging code lives in `pod-inspector/jsonlog.py`, the AWS assist UI server uses it in `aws-assist-ui/app.py`, the page's pure `errorText` logic in `aws-assist-ui/index.html` shows request ids, and the README's Logs section explains the format and lookup command.
+
+## Done when
+- `pod-inspector/jsonlog.py` provides `setup(service)`, `new_request_id()`, and `REQUEST_ID_RE`, sends root INFO logging to stdout through `JsonFormatter` with the specified fields, and is copied into the AWS assist UI image without a new dependency, setting, secret, or log file.
+- Every AWS assist UI request takes a valid incoming `X-Request-Id` or a new one, returns `X-Request-Id` on every response, and emits one access JSON line with `msg` `"request"`, `request_id`, `method`, `path`, `status`, and `duration_ms` at INFO/WARNING/ERROR; errors log `error` and `traceback` instead of `print_exc`, JSON error bodies carry `request_id`, test `access_log` lists still receive `"<METHOD> <path> <status>"`, and no query string, header value, token, password, cookie, or request body is logged (paths only).
+- The page's `api()` copies a body's `request_id` onto the thrown error, `errorText(error)` returns the message plus `(request <id>)` when present, and the error displays use `errorText`.
+- README `## Logs` documents the JSON line format and `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
+- `tests/test_aws_assist_workspace_1.py` covers this piece, and `python -m pytest -q` is run and its result logged.
+- The existing tests still pass.
+
+## Not in scope
+This does not cover the other AWS assist workspace pieces, logging changes in `pod-inspector/app.py` or `aws-assist-tools/server.py`, a log collector or retention system, log files, new dependencies, settings, or secrets, or any change to the tutor/tab layout beyond the error display and request-id flow described here.
+
+## Open questions
+- **README location:** the design says README `## Logs`; assume the repository root `README.md`, since that is where cross-service operational docs live.
+- **Page error field:** the design says `api()` copies the body's `request_id` onto the thrown error and `errorText` reads it; assume the page error carries it as `request_id` while the UI text renders `(request <id>)`.
+
+## Design
+Written from these approved sections, which the spec and plan stages read word for word:
+- `docs/aws-assist-workspace.md#rules-for-every-piece`
+- `docs/aws-assist-workspace.md#facts-the-plan-must-not-guess`
+- `docs/aws-assist-workspace.md#piece-1`
+
