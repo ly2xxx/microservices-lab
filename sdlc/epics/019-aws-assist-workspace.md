@@ -5,7 +5,7 @@ Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: JSON logs and request ids in the AWS assist UI | microservices-lab | 054-aws-assist-workspace-piece-1-json | #431, #433, #434, #436, #444 | #441 | merged |
-| 2: The same for the tools server and the pod inspector | microservices-lab | | | | planned |
+| 2: The same for the tools server and the pod inspector | microservices-lab | 055-aws-assist-workspace-piece-2-json | #446 | #450 | merged |
 | 3: The chat under the diagram | microservices-lab | | | | planned |
 | 4: The admin's drawer | microservices-lab | | | | planned |
 
@@ -21,7 +21,7 @@ Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · 
 
 ## Next
 
-Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-2).
+Piece 3: open its `sdlc` issue with the design lines (rules, facts, done, piece-3).
 
 ## Deviations and follow-ups
 
@@ -34,3 +34,9 @@ Piece 2: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   follow-ups #442/#443 (ids on the 401/409/logout texts; the late-failure line names the request), re-verified (#444).
   Deviations: one `except` branch; a late failure logs its own ERROR line; the logout text keeps a pinned prefix.
   Whole Python suite: 1294.
+- Piece 2 (feature 055): prototyped before planning (only the named pod-inspector test broke), planned once, built
+  (#447, #448, #449); real runs of the tools server (an MCP client with `X-Request-Id`: every line JSON, the tool line
+  carries the id, no query) and the pod inspector. Deviations: `_request_id` also guards the context property that
+  raises outside a request; the pod inspector puts its folder on `sys.path` for `jsonlog`; its request lines use
+  levels by status like the UI's. Accepted review notes: keep-alive timing (the pod inspector speaks HTTP/1.0); the
+  spec's `abc` example is shorter than `REQUEST_ID_RE`. Whole suite: 1308.

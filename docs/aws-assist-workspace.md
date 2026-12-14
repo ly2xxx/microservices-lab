@@ -59,6 +59,13 @@ then puts the chat under the diagram in one workspace. Four pieces, in order.
   errors as `request_id`. README `## Logs`. `tests/test_aws_assist_ui_errors.py` reads errors through `caplog`.
   Whole Python suite: 1294.
 
+- **Piece 2** (PR #450): `jsonlog._EXTRA_FIELDS` adds `tool`, `outcome`. `aws-assist-tools/server.py`: `server` is a
+  `_LoggingFastMCP` (one `"tool"` line per call with the caller's `x-request-id`); `__main__` runs
+  `uvicorn.run(..., log_config=None, access_log=False)` after `jsonlog.setup`; its image copies `jsonlog.py`.
+  `mcptools.call_tool(..., request_id=None)` sends `X-Request-Id`; the tutor's toolbox passes `self.request_id`.
+  `pod-inspector/app.py`: `handle_one_request`/`send_response`/`log_message` give one JSON `"request"` line
+  (levels by status) and an `X-Request-Id` header; `main()` calls `jsonlog.setup("pod-inspector")`. Whole suite: 1308.
+
 ## Piece 1: JSON logs and request ids in the AWS assist UI
 
 A failure on the page names a request id, and `kubectl logs` shows that request as one JSON line, with its traceback.
@@ -120,15 +127,26 @@ UI into the tools server.
 
 The workspace is one view: the diagram with its detail panel, and the chat docked below; no Tutor tab.
 
-- Remove `#tab-tutor`, `#tab-diagram`, `#tutor-view` and `showView`; move `#tutor-main` into `#diagram-view` below
-  `<main>` as a `<section id="chat">` wrapper (ids inside unchanged). Logged out, or without the history store, the
-  chat is hidden and the diagram works as before.
-- "Ask about this" anchors the chat to the node without leaving the view: `anchorNode(node)` starts the `learn`
-  conversation, scrolls `#chat` into view and focuses `#question`. The selected node stays highlighted.
-- `#tutor-side` becomes a collapsible `<aside id="history-drawer">` (a `#history-toggle` button in the header):
-  progress, practice and the conversation list; closed by default.
-- Pure `chatVisible(me)` (a learner: true; the admin: only while viewing as someone; nobody: false).
-- Update `test_index_html_has_tutor_tab_and_learner_controls` (it pins the tab ids) to the new ids.
+- Remove `#tab-diagram`, `#tab-tutor` (and their `.tabs` wrapper), `#tutor-view` and `showView`. Move
+  `#tutor-main` (ids inside unchanged) into `#diagram-view`, after its `<main>`, inside `<section id="chat" hidden>`.
+  `#tutor-side` becomes `<aside id="history-drawer" hidden>` (same children: `#learners`, `#progress`,
+  `#conversations`), a right-hand overlay (`position: fixed`, `width: min(340px, 100vw)`) with its own
+  `#history-close` button; a `#history-toggle` button in the header (hidden until `/api/me` names a learner or the
+  admin) opens and closes it, with `aria-expanded`. Escape closes it too.
+- Pure `chatVisible(me, viewAs)`: a learner (non-empty `name`, `admin` false) true; the admin only while `viewAs` is
+  a learner name; nobody false. `loadMe()` sets `#chat`'s `hidden` from it; `applyViewAs(doc, name)` also sets
+  `#chat` when the element exists (the accounts tests' stand-in document has no `chat`).
+- `anchorNode(node)` (the detail panel's "Explain this") starts the `learn` conversation, shows `#chat`, scrolls it
+  into view and focuses `#question`; the diagram and the selected box stay on screen. `newConversation` no longer
+  switches views.
+- Layout found by a prototype: `main`'s grid row must not stretch the diagram to the detail panel's height (`align-
+  items: start` already; the chat must follow the diagram, not the taller column), and `#tutor-main` inside `#chat`
+  drops its own panel border (no double frame).
+- Update (don't freeze) `tests/test_aws_assist_ui_app.py::test_index_html_has_tutor_tab_and_learner_controls`, which
+  pins `id="tab-diagram"`, `id="tab-tutor"` and `id="tutor-view"`: it checks `id="chat"`, `id="history-drawer"`,
+  `id="history-toggle"` instead (the other ids it lists stay). A prototype of this piece breaks only that test.
+- Tests (`tests/test_aws_assist_workspace_3.py`): `chatVisible`; the markup (no tab ids, `#tutor-main` inside
+  `#chat` inside `#diagram-view`, the drawer's children and buttons); `anchorNode` no longer calls `showView`.
 
 ## Piece 4: The admin's drawer
 
