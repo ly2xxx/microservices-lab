@@ -133,7 +133,11 @@ def test_every_response_has_request_id(ui_server):
     assert [a[0] for a in answers] == [200, 404, 405, 401, 503]
     for _, headers, _ in answers:
         assert jsonlog.REQUEST_ID_RE.fullmatch(headers["X-Request-Id"])
-    assert _post_learner(history, "alice")[0] == 503
+    status, headers, body = _request(history + "/api/admin/learners", method="POST",
+                                     headers={"Authorization": "Basic YW55OmFkbWluLXNlY3JldA==",
+                                              "Content-Type": "application/json"}, data=b'{"name": "alice"}')
+    assert status == 503 and _json.loads(body) == {"error": "history store error: OperationalError"}
+    assert jsonlog.REQUEST_ID_RE.fullmatch(headers["X-Request-Id"])
 
 
 def test_access_log_has_one_json_line_and_no_secret_values(ui_server, restore_root, capsys):
@@ -250,3 +254,23 @@ def test_readme_logs_documents_format_and_lookup():
         assert f"`{field}`" in section, field
     assert '`msg` `"request"`' in section and "(request <id>)" in section
     assert "kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>" in section
+
+
+def test_failure_after_response_started_names_the_request(caplog):
+    caplog.set_level(logging.ERROR)
+    Handler = app.make_handler(_settings(), "<html>PAGE</html>")
+
+    class Fake:
+        _started = False
+        headers = {"X-Request-Id": "abc12345"}
+        path = "/api/x?token=secret"
+
+        def _handle(self, method):
+            self._started = True
+            raise RuntimeError("late")
+
+    Handler._dispatch(Fake(), "GET")
+    [record] = [r for r in caplog.records if r.getMessage() == "request failed after the response started"]
+    assert (record.request_id, record.method, record.path, record.error) == ("abc12345", "GET", "/api/x", "RuntimeError")
+    assert isinstance(record.duration_ms, float) and "late" in record.traceback
+
