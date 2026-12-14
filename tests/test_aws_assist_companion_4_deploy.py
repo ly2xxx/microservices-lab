@@ -26,10 +26,13 @@ case "$1" in
   apply)
     prev=""
     for arg in "$@"; do
-      if [ "$prev" = "-f" ]; then cp "$arg" "$KUBECTL_APPLIED"; fi
+      if [ "$prev" = "-f" ]; then
+        if [ "$arg" = "-" ]; then cat > /dev/null; else cp "$arg" "$KUBECTL_APPLIED"; fi
+      fi
       prev="$arg"
     done
     ;;
+  rollout) exit "${FAKE_ROLLOUT_EXIT:-0}" ;;
   get) printf '%s\n' "tools.example.com" ;;
 esac
 exit 0
@@ -120,9 +123,11 @@ def test_manifest_contract():
     assert re.search(r"^      targetPort: 8080$", service, re.M)
     assert re.search(r"^          image: __IMAGE__$", deployment, re.M)
     assert re.search(r"^            - containerPort: 8080$", deployment, re.M)
-    for name, secret in (("ASSIST_UI_TOKEN", "aws-assist-ui"), ("INSPECTOR_TOKEN", "pod-inspector")):
-        assert re.search(rf"- name: {name}\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: {secret}\n\s+key: token\n",
+    for name, secret, key in (("ASSIST_UI_TOKEN", "aws-assist-ui", "token"),
+                              ("INSPECTOR_TOKEN", "aws-assist-tools", "inspector_token")):
+        assert re.search(rf"- name: {name}\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: {secret}\n\s+key: {key}\n",
                          deployment), name
+    assert 'aws-assist-tools/secret-sha256: "__SECRET_SHA256__"' in deployment
     for part in ("runAsNonRoot: true", "readOnlyRootFilesystem: true", 'drop: ["ALL"]'):
         assert part in deployment, part
     selector = [line.strip() for line in
@@ -133,16 +138,23 @@ def test_manifest_contract():
 
 
 def test_up_script_applies_replaced_manifest_and_prints_address(tmp_path):
-    env = _env(tmp_path, AWS_ASSIST_TOOLS_IMAGE=IMAGE)
+    token = "tok-companion-4"
+    env = _env(tmp_path, AWS_ASSIST_TOOLS_IMAGE=IMAGE, INSPECTOR_TOKEN=token)
     proc = _run("aws-assist-tools/deploy/up.sh", env)
     assert proc.returncode == 0, proc.stderr
-    assert proc.stdout.strip() == "tools.example.com"
+    assert proc.stdout.strip().splitlines()[-1] == (
+        "AWS assist tools: http://aws-assist-tools.aws-assist.svc.cluster.local/mcp (in-cluster only)")
     applied = (tmp_path / "applied.yaml").read_text()
     assert IMAGE in applied
-    assert "__IMAGE__" not in applied
+    assert "__IMAGE__" not in applied and "__SECRET_SHA256__" not in applied
     calls = _calls(tmp_path / "record")
-    assert calls[0][:2] == ["apply", "-f"]
-    assert calls[1][:3] == ["get", "service", "aws-assist-tools"]
+    assert calls[0] == ["apply", "-f", "-"]
+    assert calls[1][:2] == ["apply", "-f"] and calls[1][2] != "-"
+    assert calls[2] == ["rollout", "status", "deployment/aws-assist-tools", "-n", "aws-assist", "--timeout=180s"]
+    assert not [call for call in calls if call[0] == "get"]
+    token_b64 = __import__("base64").b64encode(token.encode()).decode()
+    for text in (proc.stdout, proc.stderr):
+        assert token not in text and token_b64 not in text
 
 
 def test_up_script_requires_image(tmp_path):
