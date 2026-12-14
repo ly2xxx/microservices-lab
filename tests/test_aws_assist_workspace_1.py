@@ -191,3 +191,49 @@ def test_main_sets_up_jsonlog_and_logs_startup(monkeypatch, caplog):
     app.main()
     assert calls == ["aws-assist-ui"]
     assert any(r.getMessage().startswith("aws-assist-ui listening on port") for r in caplog.records)
+
+
+# Phase 3: the page shows the request id beside an error.
+
+import subprocess  # noqa: E402
+
+from test_aws_assist_ui_app import _node  # noqa: E402
+
+INDEX = ROOT / "aws-assist-ui" / "index.html"
+
+
+def test_error_text_appends_request_id():
+    out = _node('console.log(JSON.stringify([errorText({message: "boom", request_id: "abc12345"}), '
+                'errorText({message: "boom"}), errorText({message: "boom", request_id: ""}), errorText(new Error("plain"))]))')
+    assert out == ["boom (request abc12345)", "boom", "boom", "plain"]
+
+
+def test_api_copies_x_request_id_header_on_error():
+    script = re.search(r"<script>(.*?)</script>", INDEX.read_text(encoding="utf-8"), re.S).group(1)
+    api_source = script[script.index("  async function api(path, options = {}) {"):]
+    api_source = api_source[:api_source.index("\n  }\n") + 4]
+    probe = r"""
+const document = {getElementById: () => null, body: {classList: {add() {}}}};
+function showLogin() {}
+""" + api_source + r"""
+async function run(header) {
+  globalThis.fetch = async () => ({ok: false, status: 400, statusText: "Bad Request",
+    headers: {get: (name) => name === "X-Request-Id" ? header : null}, json: async () => ({error: "bad"})});
+  try { await api("/x"); } catch (error) {
+    return {message: error.message, status: error.status, has: "request_id" in error, request_id: error.request_id || null};
+  }
+}
+(async () => console.log(JSON.stringify([await run("abc12345"), await run(null)])))();
+"""
+    loginview = script[script.index("function loginView("):]
+    loginview = loginview[:loginview.index("\n}\n") + 3]
+    result = subprocess.run(["node", "-e", loginview + probe], capture_output=True, text=True, timeout=30, check=True)
+    with_id, without = _json.loads(result.stdout)
+    assert with_id == {"message": "bad", "status": 400, "has": True, "request_id": "abc12345"}
+    assert without == {"message": "bad", "status": 400, "has": False, "request_id": None}
+
+
+def test_index_error_displays_use_error_text():
+    html = INDEX.read_text(encoding="utf-8")
+    assert len(re.findall(r"textContent = errorText\(", html)) >= 2
+    assert ".textContent = error.message" not in html and ".textContent = err.message" not in html
