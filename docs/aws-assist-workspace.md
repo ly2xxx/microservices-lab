@@ -67,6 +67,13 @@ A failure on the page names a request id, and `kubectl logs` shows that request 
   in 12 test files compare error bodies exactly). `main()` calls `jsonlog.setup("aws-assist-ui")` and logs the startup
   line. `access_log` lists in tests keep getting `"<METHOD> <path> <status>"`. `Handler._started` already exists (a
   bool: the response has started); the request's start time needs another name, e.g. `_t0`.
+- The piece updates (does not freeze) four tests in `tests/test_aws_assist_ui_errors.py` that pin today's error
+  output: `test_history_store_psycopg_error_returns_503_class_only` and
+  `test_unexpected_exception_returns_500_class_only` read the traceback from stderr (`print_exc`): they read the
+  ERROR line through `caplog` instead, same assertions on class, message and no leak in the body;
+  `test_dispatch_after_response_started_logs_only` and `test_dispatch_resets_started_for_each_request` call
+  `Handler._dispatch` on a stand-in without `headers`: give it `headers = {}`. A prototype of this piece breaks
+  exactly these four and nothing else.
 - Page: pure `errorText(error)` returns the message plus ` (request <id>)` when the error carries one; `api()` copies
   the response's `X-Request-Id` header onto the thrown error as `request_id`; the places that show an error use
   `errorText`.
