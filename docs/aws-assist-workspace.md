@@ -31,6 +31,8 @@ then puts the chat under the diagram in one workspace. Four pieces, in order.
   `main()` prints `aws-assist-ui listening on port <n>`. Tests that read `access_log` lines:
   `tests/test_aws_assist_ui_app.py::test_access_log_omits_query_and_shows_method_path_status` and
   `::test_token_never_appears_in_bodies_or_logs` (keep the list behaviour for them).
+- `GET /api/graph` with no collector answers 503 `{"error": "collection unavailable"}`; the history routes without a
+  store answer 503 `{"error": "history store unavailable"}`.
 - `aws-assist-ui/mcptools.py`: `call_tool(url, name, args)` opens `streamablehttp_client(url)` per call.
 - `pod-inspector/app.py`: `Handler.log_message` writes `"<METHOD> <path> <status>"` to stderr; `main()` prints a
   startup line. `pod-inspector/deploy/up.sh` ships every `pod-inspector/*.py` in a ConfigMap.
@@ -55,14 +57,19 @@ A failure on the page names a request id, and `kubectl logs` shows that request 
 - `pod-inspector/jsonlog.py`: `setup(service: str) -> None` sends the root logger at INFO to stdout through
   `JsonFormatter` (the fields above, plus any of `request_id`, `method`, `path`, `status`, `duration_ms`, `error`,
   `traceback` passed as `extra`); `new_request_id() -> str` (uuid4 hex); `REQUEST_ID_RE` =
-  `^[A-Za-z0-9-]{8,64}$`. `aws-assist-ui/Dockerfile` copies it to `/app/jsonlog.py`; `.dockerignore` allows it.
+  `^[A-Za-z0-9-]{8,64}$`. `aws-assist-ui/Dockerfile` copies it to `/app/jsonlog.py`; `.dockerignore` gets exactly
+  one more line, `!pod-inspector/jsonlog.py` (not the whole folder), and the piece updates the test that pins that list,
+  `tests/test_aws_assist_ui_image.py::test_dockerignore_allows_only_image_context`.
 - `app.py`: each request takes a valid incoming `X-Request-Id` or a new one, returns it in an `X-Request-Id` header on
   every response, and logs one access line (`msg` `"request"`, method, path, status, duration_ms) at INFO, or
   WARNING for 4xx, ERROR for 5xx. `_dispatch`'s errors log at ERROR with `error` and `traceback` (no more
-  `print_exc`). Every JSON error body also carries `"request_id"`. `main()` calls `jsonlog.setup("aws-assist-ui")` and
-  logs the startup line. `access_log` lists in tests keep getting `"<METHOD> <path> <status>"`.
+  `print_exc`). JSON bodies do not change: the id travels only in the `X-Request-Id` header (34 existing assertions
+  in 12 test files compare error bodies exactly). `main()` calls `jsonlog.setup("aws-assist-ui")` and logs the startup
+  line. `access_log` lists in tests keep getting `"<METHOD> <path> <status>"`. `Handler._started` already exists (a
+  bool: the response has started); the request's start time needs another name, e.g. `_t0`.
 - Page: pure `errorText(error)` returns the message plus ` (request <id>)` when the error carries one; `api()` copies
-  the body's `request_id` onto the thrown error; the places that show an error use `errorText`.
+  the response's `X-Request-Id` header onto the thrown error as `request_id`; the places that show an error use
+  `errorText`.
 - README `## Logs`: the line format and `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
 
 ## Piece 2: The same for the tools server and the pod inspector
