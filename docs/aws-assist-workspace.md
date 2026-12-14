@@ -50,6 +50,15 @@ then puts the chat under the diagram in one workspace. Four pieces, in order.
 
 ## Done
 
+- **Piece 1** (PR #441): `pod-inspector/jsonlog.py` (`setup(service)`, `JsonFormatter`, `new_request_id()`,
+  `REQUEST_ID_RE`; fields `_EXTRA_FIELDS`), copied into the UI image. `app.py`: `LOGGER = logging.getLogger(
+  "aws-assist-ui")`; `_dispatch` sets `self.request_id` (valid incoming `X-Request-Id` or new), `_t0`, `_method`;
+  one `except Exception` picks 503 (psycopg) or 500 and puts `error`/`traceback` on the access line; `_send` sends
+  `X-Request-Id`; `_access_log` logs one `"request"` line (INFO/WARNING/ERROR) and still fills test `access_log`
+  lists; `main()` calls `jsonlog.setup`. Page: `errorText(error)`; `api()` and the graph `load()` copy the header onto
+  errors as `request_id`. README `## Logs`. `tests/test_aws_assist_ui_errors.py` reads errors through `caplog`.
+  Whole Python suite: 1294.
+
 ## Piece 1: JSON logs and request ids in the AWS assist UI
 
 A failure on the page names a request id, and `kubectl logs` shows that request as one JSON line, with its traceback.
@@ -81,14 +90,31 @@ A failure on the page names a request id, and `kubectl logs` shows that request 
 
 ## Piece 2: The same for the tools server and the pod inspector
 
-- `aws-assist-tools`: `jsonlog.setup("aws-assist-tools")` before `server.run`, the server's own loggers (uvicorn,
-  mcp) through the same formatter; one INFO line per tool call (`msg` `"tool"`, `tool`, `duration_ms`, `outcome`
-  `ok`/`error`, the incoming `X-Request-Id` when present). Its Dockerfile copies `pod-inspector/jsonlog.py`;
-  `.dockerignore` allows it.
-- `aws-assist-ui/mcptools.call_tool(url, name, args, request_id=None)` sends `X-Request-Id`; the tutor passes the
-  current request's id, so one id follows a question across both services.
-- `pod-inspector/app.py`: `log_message` becomes the JSON access line; errors log with traceback; startup via
-  `jsonlog.setup("pod-inspector")`. The ConfigMap ships `jsonlog.py` already (every `*.py`).
+The tools server and the pod inspector log the same JSON lines, and one request id follows a tutor question from the
+UI into the tools server.
+
+- `pod-inspector/jsonlog.py`: `_EXTRA_FIELDS` also carries `tool` and `outcome`.
+- `aws-assist-tools/server.py`: `server` becomes an instance of a `FastMCP` subclass whose `async call_tool(self,
+  name, arguments)` wraps `super().call_tool` and logs one INFO line `msg` `"tool"` with `tool`, `duration_ms`,
+  `outcome` (`ok`/`error`, re-raising) and `request_id` from `self.get_context().request_context.request.headers
+  .get("x-request-id")` (None outside a request). `__main__` calls `jsonlog.setup("aws-assist-tools")` and runs
+  `uvicorn.run(server.streamable_http_app(), host="0.0.0.0", port=8080, log_config=None, access_log=False)`
+  instead of `server.run(...)`: uvicorn's default config writes plain lines, and its access line carries the client
+  address and the query string. A prototype of exactly this logs only JSON lines and carries the client's id onto
+  the tool line. Import `jsonlog` as `aws-assist-ui/app.py` does (fallback to `../pod-inspector`). The Dockerfile
+  copies `pod-inspector/jsonlog.py` to `/app/jsonlog.py` (`.dockerignore` already allows it); the companion test
+  `tests/test_aws_assist_companion_4_deploy.py::test_dockerfile_contract` still passes (it checks presence).
+- `aws-assist-ui/mcptools.call_tool(url, name, args, request_id=None)` passes `headers={"X-Request-Id": request_id}`
+  to `streamablehttp_client` when given; `tutor.ask`'s toolbox gets the current request's id from `app.py`
+  (`self.request_id`).
+- `pod-inspector/app.py`: `log_message` becomes the JSON `"request"` line (method, path without query, status,
+  `duration_ms`, `request_id` from a valid incoming `X-Request-Id` or new, sent back in `X-Request-Id`);
+  `main()` calls `jsonlog.setup("pod-inspector")` and logs its startup line. Update (don't freeze)
+  `tests/test_pod_inspector_app.py::test_access_log_omits_query_and_shows_method_path_status`, which reads the plain
+  stderr line: read the JSON `"request"` record through `caplog` (same assertions: path, status, no query). A prototype of
+  the whole piece breaks only that test.
+- Tests in `tests/test_aws_assist_workspace_2.py`: the tool line (a fake call through the subclass), the uvicorn
+  arguments in `__main__` (source check), the header from `mcptools`, the pod inspector's JSON line and header.
 
 ## Piece 3: The chat under the diagram
 
