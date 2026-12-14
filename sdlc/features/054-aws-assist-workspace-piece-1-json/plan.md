@@ -1,254 +1,204 @@
-<!-- sdlc stage=plan model=deepseek-v4.1-flash:cloud from=intent.md,spec.md,docs/aws-assist-workspace.md#rules-for-every-piece,docs/aws-assist-workspace.md#facts-the-plan-must-not-guess,docs/aws-assist-workspace.md#piece-1@462bd67 -->
+<!-- sdlc stage=plan model=deepseek-v4.1-flash:cloud from=intent.md,spec.md,docs/aws-assist-workspace.md#rules-for-every-piece,docs/aws-assist-workspace.md#facts-the-plan-must-not-guess,docs/aws-assist-workspace.md#piece-1@7c1090f -->
 ## Approach
-Add the shared stdlib-only JSON formatter and request-id helpers, copy that module into the AWS assist UI image, then wire the handler to parse or generate `X-Request-Id`, return it on every response, and emit one JSON access line while preserving existing error bodies and `access_log` list lines; finally read the header in the page, render it through `errorText`, and document the lookup in the root README.
+Add a stdlib-only `pod-inspector/jsonlog.py`, copy it into the AWS assist UI image, then wire `aws-assist-ui/app.py` so every request validates or generates an `X-Request-Id`, returns it on every response, and emits exactly one JSON access line with error details on caught exceptions. Then update the page’s pure `api()`/`errorText()` logic and every error display, document the format and lookup command in the root README, and prove the whole piece with `tests/test_aws_assist_workspace_1.py` plus the pinned existing tests.
 
 ## Coverage
+
 | Done when (intent.md) | Spec behaviours | Phase |
 | :-- | :-- | :-- |
-| `pod-inspector/jsonlog.py` provides `setup(service)`, `new_request_id()`, and `REQUEST_ID_RE`, sends root INFO logging to stdout through `JsonFormatter` with the specified fields, and is copied into the AWS assist UI image without a new dependency, setting, secret, or log file. | 1, 2, 15 | 1 |
-| Every AWS assist UI request takes a valid incoming `X-Request-Id` or a new one, returns `X-Request-Id` on every response, and emits one access JSON line with `msg` `"request"`, `request_id`, `method`, `path`, `status`, and `duration_ms` at INFO/WARNING/ERROR; errors log `error` and `traceback` instead of `print_exc`, JSON bodies do not change (the request id travels only in the `X-Request-Id` header), test `access_log` lists still receive `"<METHOD> <path> <status>"`, and no query string, header value, token, password, cookie, or request body is logged (paths only). | 3, 4, 5, 6, 7, 8, 9, 10, 11 | 2 |
-| The page's `api()` copies the response's `X-Request-Id` header onto the thrown error as `request_id`, `errorText(error)` returns the message plus `(request <id>)` when present, and the error displays use `errorText`; JSON bodies are not used to carry the id. | 12, 13, 14 | 3 |
-| README `## Logs` documents the JSON line format and `kubectl logs -n aws-assist deploy/aws-assist-ui \| grep <request id>`. | 16 | 3 |
-| `tests/test_aws_assist_workspace_1.py` covers this piece, and `python -m pytest -q` is run and its result logged. | 17, 18 | 3 |
-| The existing tests still pass. | 18 | 1, 2, 3 |
+| `pod-inspector/jsonlog.py` provides `setup(service)`, `new_request_id()`, and `REQUEST_ID_RE`, sends root INFO logging to stdout through `JsonFormatter` with the specified fields, and is copied into the AWS assist UI image without a new dependency, setting, secret, or log file. | 1, 2, 15, 18 (image-test update) | Phase 1 |
+| Every AWS assist UI request takes a valid incoming `X-Request-Id` or a new one, returns `X-Request-Id` on every response, and emits one access JSON line with `msg` `"request"`, `request_id`, `method`, `path`, `status`, and `duration_ms` at INFO/WARNING/ERROR; errors log `error` and `traceback` instead of `print_exc`, JSON bodies do not change, test `access_log` lists still receive `"<METHOD> <path> <status>"`, and no query string, header value, token, password, cookie, or request body is logged. | 3, 4, 5, 6, 7, 8, 9, 10, 11, 18 (errors-test updates) | Phase 2 |
+| The page’s `api()` copies the response’s `X-Request-Id` header onto the thrown error as `request_id`, `errorText(error)` returns the message plus `(request <id>)` when present, and the error displays use `errorText`; JSON bodies are not used to carry the id. | 12, 13, 14 | Phase 3 |
+| README `## Logs` documents the JSON line format and `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`. | 16 | Phase 4 |
+| `tests/test_aws_assist_workspace_1.py` covers this piece, and `python -m pytest -q` is run and its result logged. | 17 | Phase 1-4 (completed Phase 4) |
+| The existing tests still pass. | 18 | Phase 1, Phase 2, Phase 4 |
 
-## Phase 1: Shared JSON logging and image allow line
+## Phase 1: Shared JSON logging and image context
 <!-- phase: 1 -->
 <!-- targets: pod-inspector/jsonlog.py, aws-assist-ui/Dockerfile, .dockerignore, tests/test_aws_assist_workspace_1.py, tests/test_aws_assist_ui_image.py -->
-<!-- frozen: aws-assist-ui/app.py, aws-assist-ui/index.html, README.md, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_accounts_*.py -->
+<!-- frozen: aws-assist-ui/app.py, aws-assist-ui/index.html, aws-assist-ui/requirements.txt, requirements-dev.txt, README.md, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_errors.py -->
 
-**Goal:** `pod-inspector/jsonlog.py` exists with the shared formatter/request-id API and the AWS assist UI image allows and copies it.
+**Goal:** `pod-inspector/jsonlog.py` emits one JSON object per log record to stdout, and the AWS assist UI image allow-lists exactly that shared file.
 
 **Changes:**
-- `pod-inspector/jsonlog.py`: create the module with stdlib imports only:
-  ```python
-  from __future__ import annotations
-
-  import json
-  import logging
-  import re
-  import sys
-  import uuid
-  from datetime import datetime, timezone
-
-  REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
-  _EXTRA_FIELDS = ("request_id", "method", "path", "status", "duration_ms", "error", "traceback")
-
-  class JsonFormatter(logging.Formatter):
-      def __init__(self, service: str) -> None:
-          super().__init__()
-          self.service = service
-
-      def format(self, record: logging.LogRecord) -> str:
-          entry: dict[str, object] = {
-              "ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-              "level": record.levelname,
-              "service": self.service,
-              "logger": record.name,
-              "msg": record.getMessage(),
-          }
-          for name in _EXTRA_FIELDS:
-              if hasattr(record, name):
-                  entry[name] = getattr(record, name)
-          return json.dumps(entry, separators=(",", ":"), ensure_ascii=False)
-
-  def setup(service: str) -> None:
-      root = logging.getLogger()
-      root.setLevel(logging.INFO)
-      for handler in list(root.handlers):
-          root.removeHandler(handler)
-          handler.close()
-      handler = logging.StreamHandler(sys.stdout)
-      handler.setFormatter(JsonFormatter(service))
-      root.addHandler(handler)
-
-  def new_request_id() -> str:
-      return uuid.uuid4().hex
-  ```
-- `aws-assist-ui/Dockerfile`: add exactly `COPY pod-inspector/jsonlog.py /app/jsonlog.py` next to the existing `pod-inspector/aws.py` copy. Do not add requirements, settings, secrets, or log files.
-- `.dockerignore`: append exactly one line, `!pod-inspector/jsonlog.py`. Do not add `!pod-inspector/` or any other allow line.
-- `tests/test_aws_assist_ui_image.py`: update `test_dockerignore_allows_only_image_context` so its expected list includes `!pod-inspector/jsonlog.py` in the same position as `.dockerignore`. Change no other assertion.
-- `tests/test_aws_assist_workspace_1.py`: add the phase tests below.
+- `pod-inspector/jsonlog.py`: create a new stdlib-only module.
+  - Imports: `json`, `logging`, `re`, `sys`, `uuid`, `from datetime import datetime, timezone`.
+  - `REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")`.
+  - `class JsonFormatter(logging.Formatter)` with `def __init__(self, service: str) -> None` storing `self.service`.
+  - `def format(self, record: logging.LogRecord) -> str`: build a dict with exactly `ts`, `level`, `service`, `logger`, `msg`, and then any of `request_id`, `method`, `path`, `status`, `duration_ms`, `error`, `traceback` present on the record. Use:
+    - `ts = datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")`
+    - `level = record.levelname`
+    - `service = self.service`
+    - `logger = record.name`
+    - `msg = record.getMessage()`
+    - Return `json.dumps(payload, ensure_ascii=False)`.
+  - `def setup(service: str) -> None`: get `logging.getLogger()`, replace `root.handlers[:]` with one `logging.StreamHandler(sys.stdout)` whose formatter is `JsonFormatter(service)`, and set `root.setLevel(logging.INFO)`. Do not add a `FileHandler`.
+  - `def new_request_id() -> str`: return `uuid.uuid4().hex`.
+- `aws-assist-ui/Dockerfile`: add exactly `COPY pod-inspector/jsonlog.py /app/jsonlog.py` next to the existing `pod-inspector/aws.py` copy. Do not add packages, settings, secrets, or log files.
+- `.dockerignore`: add exactly one line, `!pod-inspector/jsonlog.py`, immediately after the existing `!pod-inspector/aws.py` allow line. Do not add `!pod-inspector/` or any other `pod-inspector` line.
+- `tests/test_aws_assist_ui_image.py`: update `test_dockerignore_allows_only_image_context` so its expected allow-list contains exactly one additional line, `!pod-inspector/jsonlog.py`, after `!pod-inspector/aws.py`. Keep all other expected lines unchanged.
+- `tests/test_aws_assist_workspace_1.py`: create the file with a `restore_root` fixture that saves `logging.getLogger().handlers[:]` and `.level`, yields, then restores both. Add tests:
+  - `test_new_request_id_matches_request_id_re`: call `jsonlog.new_request_id()` and assert `jsonlog.REQUEST_ID_RE.fullmatch(value)` is truthy and `len(value) == 32`.
+  - `test_jsonlog_setup_emits_one_json_line_with_fields`: call `jsonlog.setup("unit-service")`, emit `logging.getLogger("unit.test").info("hello", extra={"request_id": "abc12345", "method": "GET", "path": "/x", "status": 200, "duration_ms": 1.5})`, assert `capsys.readouterr().out.strip().splitlines()` has exactly one line, parse it with `json.loads`, assert `payload["level"] == "INFO"`, `payload["service"] == "unit-service"`, `payload["logger"] == "unit.test"`, `payload["msg"] == "hello"`, all extra keys/values match, and `payload["ts"]` matches `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`.
+  - `test_dockerfile_copies_jsonlog`: read `aws-assist-ui/Dockerfile` and assert the exact line `COPY pod-inspector/jsonlog.py /app/jsonlog.py` is present.
+  - `test_dockerignore_allows_only_jsonlog_file`: read `.dockerignore` lines, assert exactly one `!pod-inspector/jsonlog.py`, and assert `!pod-inspector/` is absent.
 
 **Definition of done:**
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_jsonlog_setup_writes_one_json_object_per_record_to_stdout`: in a `try/finally`, save `logging.getLogger().handlers[:]` and `logging.getLogger().level`; call `jsonlog.setup("aws-assist-ui")`; emit `logging.getLogger("test").info("hello", extra={"request_id": "abc12345", "method": "GET", "path": "/x", "status": 200, "duration_ms": 1.5})`; flush handlers; read `capsys.readouterr().out.strip().splitlines()`; assert the last line parses to a dict with `level == "INFO"`, `service == "aws-assist-ui"`, `logger == "test"`, `msg == "hello"`, the supplied extra keys, and `ts` matching `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`; assert no `logging.FileHandler` is installed. In `finally`, remove/close the new root handlers and restore the saved handlers and level.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_new_request_id_matches_request_id_re`: call `jsonlog.new_request_id()` 100 times; assert every value is `jsonlog.REQUEST_ID_RE.fullmatch(value)` and `len(set(values)) == 100`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_dockerfile_and_dockerignore_include_jsonlog`: assert `COPY pod-inspector/jsonlog.py /app/jsonlog.py` is in `aws-assist-ui/Dockerfile`; assert `.dockerignore` lines contain `!pod-inspector/jsonlog.py` and do not contain `!pod-inspector/`.
-- [ ] `tests/test_aws_assist_ui_image.py::test_dockerignore_allows_only_image_context` passes with the new expected line.
+- [ ] `tests/test_aws_assist_workspace_1.py::test_new_request_id_matches_request_id_re` proves `new_request_id()` returns a valid `REQUEST_ID_RE` value.
+- [ ] `tests/test_aws_assist_workspace_1.py::test_jsonlog_setup_emits_one_json_line_with_fields` proves `setup()` configures root INFO logging to stdout through `JsonFormatter` with `ts`, `level`, `service`, `logger`, `msg`, and extra fields, and writes no log file.
+- [ ] `tests/test_aws_assist_workspace_1.py::test_dockerfile_copies_jsonlog` and `::test_dockerignore_allows_only_jsonlog_file`, plus updated `tests/test_aws_assist_ui_image.py::test_dockerignore_allows_only_image_context`, prove `pod-inspector/jsonlog.py` is copied to `/app/jsonlog.py` without allowing the whole `pod-inspector/` folder.
+- [ ] Review diff confirms no new dependency, setting, secret, log file, or change to `aws-assist-ui/requirements.txt` or `requirements-dev.txt`.
+- [ ] Run the Verify block and confirm it passes.
 
 **Verify:**
 ```bash
-python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_image.py -v
+python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_image.py::test_dockerignore_allows_only_image_context -v
 ```
 
 **Attempt budget:** 3 failed attempts, then stop and revise this plan instead of retrying.
 
-## Phase 2: Request ids and JSON access lines in the AWS assist UI server
+## Phase 2: Request ids, access logs, and error fields
 <!-- phase: 2 -->
-<!-- targets: aws-assist-ui/app.py, tests/test_aws_assist_workspace_1.py -->
-<!-- frozen: pod-inspector/jsonlog.py, aws-assist-ui/Dockerfile, .dockerignore, aws-assist-ui/index.html, README.md, tests/test_aws_assist_ui_image.py, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_accounts_*.py -->
+<!-- targets: aws-assist-ui/app.py, tests/test_aws_assist_workspace_1.py, tests/test_aws_assist_ui_errors.py -->
+<!-- frozen: pod-inspector/jsonlog.py, aws-assist-ui/Dockerfile, .dockerignore, aws-assist-ui/index.html, aws-assist-ui/requirements.txt, requirements-dev.txt, README.md, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_image.py -->
 
-**Goal:** Every AWS assist UI response carries `X-Request-Id` and emits exactly one JSON access line, with error fields on 5xx and unchanged JSON bodies.
+**Goal:** Every AWS assist UI response carries `X-Request-Id`, and every finished request emits exactly one JSON access line with the right level and error fields.
 
 **Changes:**
-- `aws-assist-ui/app.py`: add `import logging`, `import time`, `import traceback`, and load the shared module. Because the Docker image copies it to `/app/jsonlog.py` and tests run from the repository root, use:
-  ```python
-  try:
-      import jsonlog
-  except ModuleNotFoundError:
-      import importlib.util
-      from pathlib import Path
-
-      _jsonlog_path = Path(__file__).resolve().parent.parent / "pod-inspector" / "jsonlog.py"
-      _spec = importlib.util.spec_from_file_location("jsonlog", _jsonlog_path)
-      if _spec is None or _spec.loader is None:
-          raise
-      jsonlog = importlib.util.module_from_spec(_spec)
-      _spec.loader.exec_module(jsonlog)
-  ```
-- `aws-assist-ui/app.py`: add a module-level helper:
-  ```python
-  def _request_id_from_header(value: str | None) -> str | None:
-      if value is None:
-          return None
-      if jsonlog.REQUEST_ID_RE.fullmatch(value) is None:
-          return None
-      return value
-  ```
-- `aws-assist-ui/app.py`, `Handler._dispatch(method)`: unchanged signature. Insert these three assignments at the top of `_dispatch` before the existing `try:`:
-  ```python
-  self._t0 = time.monotonic()
-  self._request_id = _request_id_from_header(self.headers.get("X-Request-Id")) or jsonlog.new_request_id()
-  self._log_error: tuple[str, str] | None = None
-  self._access_logged = False
-  ```
-  In every existing `except` block that currently calls `traceback.print_exc()`, replace that call with:
-  ```python
-  self._log_error = (exc.__class__.__name__, traceback.format_exc())
-  ```
-  Keep the existing `_send(...)` call and payload exactly as it is, so the existing 503/500 JSON bodies do not change.
-- `aws-assist-ui/app.py`, `Handler._send(...)`: unchanged signature. Immediately before `self.end_headers()`, after any existing `extra_headers` loop, add:
-  ```python
-  if not hasattr(self, "_request_id"):
-      self._request_id = jsonlog.new_request_id()
-  self.send_header("X-Request-Id", self._request_id)
-  ```
-  Do not change body/content-type/security-header logic.
-- `aws-assist-ui/app.py`, `Handler._access_log(path, status)`: keep the existing list/stderr behaviour and extend it:
-  ```python
-  if getattr(self, "_access_logged", False):
-      return
-  self._access_logged = True
-  clean_path = path.split("?", 1)[0]
-  line = f"{self.command} {clean_path} {status}"
-  if isinstance(getattr(self.server, "access_log", None), list):
-      self.server.access_log.append(line)
-  else:
-      print(line, file=sys.stderr)
-  duration_ms = round((time.monotonic() - getattr(self, "_t0", time.monotonic())) * 1000, 3)
-  request_id = getattr(self, "_request_id", None) or jsonlog.new_request_id()
-  extra = {
-      "request_id": request_id,
-      "method": self.command,
-      "path": clean_path,
-      "status": status,
-      "duration_ms": duration_ms,
-  }
-  if getattr(self, "_log_error", None):
-      extra["error"], extra["traceback"] = self._log_error
-  level = logging.ERROR if status >= 500 else logging.WARNING if status >= 400 else logging.INFO
-  logging.getLogger("aws-assist-ui").log(level, "request", extra=extra)
-  ```
-- `aws-assist-ui/app.py`, `main() -> None`: call `jsonlog.setup("aws-assist-ui")` before starting the server, and replace the existing startup `print` with:
-  ```python
-  logging.getLogger("aws-assist-ui").info("aws-assist-ui listening on port %s", port)
-  ```
-- `tests/test_aws_assist_workspace_1.py`: add a `server` fixture and a `log_stream` fixture:
-  - `server`: `handler_cls = make_handler(load_settings({}), "<html>PAGE</html>")`; `httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)`; `httpd.access_log = []`; start `threading.Thread(target=httpd.serve_forever, daemon=True)`; yield `httpd`; in `finally`, call `httpd.shutdown()`, `httpd.server_close()`, and `thread.join(timeout=5)`.
-  - `log_stream`: install one root `logging.StreamHandler(io.StringIO())` with `jsonlog.JsonFormatter("aws-assist-ui")`, set root level to `INFO`, yield the stream, then restore the previous root handlers and level.
-  - Add a `_serve(handler_cls)` context manager for the monkeypatched-handler test, with the same teardown.
+- `aws-assist-ui/app.py`:
+  - Add imports `jsonlog`, `logging`, `time`, and `urllib.parse` if not already present; keep `traceback`. Add `LOGGER = logging.getLogger("aws-assist-ui")`. Do not call `jsonlog.setup()` at import time.
+  - Keep `make_handler(settings, page, collect=None, store=None)` and `Handler` signatures unchanged.
+  - In `Handler._dispatch(self, method: str) -> None`, before the existing `try`:
+    - `self._started = False`
+    - `self._t0 = time.monotonic()`
+    - `self._method = method`
+    - `self._path = urllib.parse.urlsplit(getattr(self, "path", "")).path`
+    - `self._log_error = None`
+    - `self._log_traceback = None`
+    - `headers = getattr(self, "headers", {})`
+    - `incoming = headers.get("X-Request-Id") if headers else None`
+    - `self.request_id = incoming if incoming and jsonlog.REQUEST_ID_RE.fullmatch(incoming) else jsonlog.new_request_id()`
+  - Keep the existing `_dispatch` exception branches and 503/500 JSON bodies exactly as they are. Before each `_send` from an exception branch, set:
+    - `self._log_error = type(exc).__name__`
+    - `self._log_traceback = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))`
+    - Remove every `traceback.print_exc()` call.
+  - Keep `Handler._send(self, status: int, payload, content_type: str = "application/json", extra_headers: dict | None = None) -> None` with its current default `content_type`. If `self.request_id` is missing, set it to `jsonlog.new_request_id()`. Build a local `headers = dict(extra_headers or {})`, set `headers["X-Request-Id"] = self.request_id`, and send that header on every response. Keep the existing body bytes and content type unchanged. Ensure `_send` calls `self._access_log(self._path, status)` exactly once.
+  - Implement `Handler._access_log(self, path: str, status: int) -> None`:
+    - `method = getattr(self, "_method", getattr(self, "command", ""))`
+    - If `isinstance(getattr(self.server, "access_log", None), list)`, append exactly `f"{method} {path} {status}"`. Do not append a query string.
+    - Choose level: `logging.INFO` for `200 <= status < 400`, `logging.WARNING` for `400 <= status < 500`, `logging.ERROR` for `status >= 500`, otherwise `logging.INFO`.
+    - Build `extra = {"request_id": self.request_id, "method": method, "path": path, "status": status, "duration_ms": round((time.monotonic() - getattr(self, "_t0", time.monotonic())) * 1000, 3)}`.
+    - If `getattr(self, "_log_error", None)` and `getattr(self, "_log_traceback", None)` are set, add `extra["error"]` and `extra["traceback"]`.
+    - Call `LOGGER.log(level, "request", extra=extra)`. Do not write the old plain access line to stderr.
+  - In `main() -> None`, call `jsonlog.setup("aws-assist-ui")` before startup logging. Replace the startup `print(...)` with `LOGGER.info("aws-assist-ui listening on port %s", port)` using the same port value.
+- `tests/test_aws_assist_ui_errors.py`: update exactly these four tests:
+  - `test_history_store_psycopg_error_returns_503_class_only`: replace `capsys` with `caplog`, add `caplog.set_level(logging.ERROR)`, and assert the single `msg == "request"` record has `status == 503`, `error` equal to the exception class, and `traceback` containing that class. Keep the exact body assertion and no-leak assertion.
+  - `test_unexpected_exception_returns_500_class_only`: same pattern for the 500 response and `error` class.
+  - `test_dispatch_after_response_started_logs_only`: on the `Fake` object set `headers = {}`; keep the existing assertions.
+  - `test_dispatch_resets_started_for_each_request`: on each stand-in set `headers = {}`; keep the existing assertions.
+- `tests/test_aws_assist_workspace_1.py`: extend the file:
+  - Add imports `base64`, `json`, `logging`, `threading`, `urllib.error`, `urllib.request`, `from http.server import ThreadingHTTPServer`, `pytest`, `app`, and `jsonlog`. Use `from test_aws_assist_ui_app import _settings` for settings.
+  - Add `_request(url, method="GET", headers=None, data=None, auth=None)` returning `(status: int, headers: dict[str, str], body: bytes)`; catch `urllib.error.HTTPError` and return its code, headers, and body.
+  - Add a `ui_server` fixture with `start(settings, page="<html>PAGE-BODY</html>", collect=None, store=None)` that creates `app.make_handler(...)`, wraps it in `ThreadingHTTPServer(("127.0.0.1", 0), handler)`, sets `httpd.access_log = []`, starts a daemon thread running `serve_forever`, returns `(base_url, httpd)`, and tears down with `shutdown()`, `server_close()`, and `thread.join(timeout=5)`.
+  - `test_valid_incoming_request_id_is_reused`: GET `/` with `X-Request-Id: abc12345`; assert response header equals `abc12345` and the `msg == "request"` caplog record has the same `request_id`.
+  - `test_missing_empty_or_invalid_request_id_is_generated`: parameterize `None`, `""`, `"bad!"`, `"short"`; request with the header when not `None`; assert response `X-Request-Id` matches `jsonlog.REQUEST_ID_RE.fullmatch` and the access record uses the same id.
+  - `test_every_response_has_request_id`: cover `GET /` 200, `GET /missing` 404, `POST /` 405, unauthenticated `GET /` with `_settings(token="secret")` 401, `GET /api/graph` with `collect=None` 503, and the history-store 503 using the same helper/route as `tests/test_aws_assist_ui_errors.py::_post_learner`. Assert each response has a valid `X-Request-Id`.
+  - `test_access_log_has_one_json_line_and_no_secret_values`: clear caplog, GET `/?token=secret` with an `Authorization` header and `Cookie: session=secret`; assert exactly one `msg == "request"` record, `path == "/"`, `method == "GET"`, `status == 200`, numeric `duration_ms`, and the serialized record contains no `"secret"` token/cookie/query value. Assert `httpd.access_log[-1] == "GET / 200"`.
+  - `test_access_levels`: clear caplog for each request; `GET /` gives an INFO `"request"` record, `GET /missing` gives WARNING, `GET /api/graph` with no collector gives ERROR.
+  - `test_error_line_has_error_and_traceback`: start a server with `store=PsycopgCreateStore()` imported from `tests/test_aws_assist_ui_errors.py`, call its `_post_learner(base)` helper, assert 503, and assert the ERROR `"request"` record has `error` equal to the exception class and `traceback` containing both `"Traceback"` and that class.
+  - `test_app_source_has_no_print_exc`: read `aws-assist-ui/app.py` and assert `"traceback.print_exc()"` is absent.
+  - `test_main_sets_up_jsonlog_and_logs_startup`: monkeypatch `app.jsonlog.setup` to record its argument, monkeypatch `app.load_settings` to return `_settings()`, monkeypatch any `ThreadingHTTPServer` or `HTTPServer` attribute on `app` to a fake server whose `serve_forever` returns immediately, call `app.main()`, assert setup was called with `"aws-assist-ui"`, and assert a caplog record whose `msg` starts with `"aws-assist-ui listening on port "`.
 
 **Definition of done:**
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_access_line_for_valid_request_id_uses_it_and_keeps_access_log_list(server, log_stream)`: request `GET /healthz` with `X-Request-Id: abc12345`; assert `200`, response `X-Request-Id == "abc12345"`, `server.access_log == ["GET /healthz 200"]`, and the captured JSON entry with `msg == "request"` and `request_id == "abc12345"` has `level == "INFO"`, `method == "GET"`, `path == "/healthz"`, `status == 200`, and numeric `duration_ms`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_missing_or_invalid_request_id_is_generated(server, log_stream, request_id)` parametrized with `[None, "", "bad", "x" * 65]`: request `GET /healthz` with or without the header; assert the response `X-Request-Id` fully matches `jsonlog.REQUEST_ID_RE`; for non-`None` invalid/empty values assert the response id differs; assert the access list is `["GET /healthz 200"]` and the JSON entry uses the same response id.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_request_id_header_on_404_405_and_graph_503(server)`: `GET /missing` raises `HTTPError` 404 with a matching `X-Request-Id`; `POST /healthz` raises `HTTPError` 405 with a matching header; `GET /api/graph` raises `HTTPError` 503 with a matching header and body exactly `{"error": "collection unavailable"}`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_access_log_levels_and_redaction(server, log_stream)`: request `GET /missing?token=secret` with `X-Request-Id: abc12345`, `Authorization: Bearer secret`, and `Cookie: session=secret`; assert `server.access_log == ["GET /missing 404"]`; the JSON entry has `level == "WARNING"`, `path == "/missing"`, `status == 404`; and `json.dumps(entry)` contains neither `"secret"`, `"Authorization"`, nor `"Cookie"`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_internal_error_logs_error_and_traceback(log_stream, monkeypatch, capsys)`: build `handler_cls = make_handler(load_settings({}), "<html>PAGE</html>")`, monkeypatch `handler_cls._handle` to `def _boom(self, method): raise RuntimeError("boom")`, start `_serve(handler_cls)` with `access_log = []`, request `GET /healthz`; assert 500 body exactly `{"error": "internal error: RuntimeError"}`, response header matches, access list is `["GET /healthz 500"]`, JSON entry has `level == "ERROR"`, `status == 500`, `error == "RuntimeError"`, `traceback` contains `"RuntimeError: boom"` and `"Traceback (most recent call last)"`, and `capsys.readouterr().err` does not contain `"Traceback (most recent call last)"`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_main_uses_jsonlog_setup_and_logs_startup_text`: read `aws-assist-ui/app.py`; assert it contains `jsonlog.setup("aws-assist-ui")`, contains `logging.getLogger("aws-assist-ui").info("aws-assist-ui listening on port %s", port)`, and does not contain `print(f"aws-assist-ui listening`.
-- [ ] Existing `tests/test_aws_assist_ui_app.py` and `tests/test_aws_assist_accounts_2.py` still pass, especially the `access_log` list assertions.
+- [ ] `tests/test_aws_assist_workspace_1.py::test_valid_incoming_request_id_is_reused` proves acceptance of a valid incoming id.
+- [ ] `::test_missing_empty_or_invalid_request_id_is_generated` proves generation for missing, empty, and invalid ids.
+- [ ] `::test_every_response_has_request_id` proves the header on 2xx, 4xx, 401, graph 503, and history 503 responses.
+- [ ] `::test_access_log_has_one_json_line_and_no_secret_values` proves exactly one JSON access line, path-only logging, no query string, no token/cookie/body leak, and the unchanged `access_log` list string.
+- [ ] `::test_access_levels` proves INFO/WARNING/ERROR by status.
+- [ ] `::test_error_line_has_error_and_traceback` and `::test_app_source_has_no_print_exc` prove caught errors include `error` and `traceback` and do not use `traceback.print_exc()`.
+- [ ] `::test_main_sets_up_jsonlog_and_logs_startup` proves `main()` configures `jsonlog` and logs the startup text as a JSON log line rather than printing it.
+- [ ] Updated `tests/test_aws_assist_ui_errors.py` tests pass with `caplog` and the `headers = {}` stand-ins.
+- [ ] Existing JSON response bodies are unchanged; review diff shows no payload key added for `request_id`.
 
 **Verify:**
 ```bash
-python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_app.py tests/test_aws_assist_accounts_2.py -v
+python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_errors.py -v
 ```
 
 **Attempt budget:** 3 failed attempts, then stop and revise this plan instead of retrying.
 
-## Phase 3: Page request id display and README Logs section
+## Phase 3: Page request ids and errorText
 <!-- phase: 3 -->
-<!-- targets: aws-assist-ui/index.html, README.md, tests/test_aws_assist_workspace_1.py, sdlc/features/054-aws-assist-workspace-piece-1-json/build-log.md -->
-<!-- frozen: aws-assist-ui/app.py, pod-inspector/jsonlog.py, aws-assist-ui/Dockerfile, .dockerignore, tests/test_aws_assist_ui_image.py, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_accounts_*.py -->
+<!-- targets: aws-assist-ui/index.html, tests/test_aws_assist_workspace_1.py -->
+<!-- frozen: pod-inspector/jsonlog.py, aws-assist-ui/app.py, aws-assist-ui/Dockerfile, .dockerignore, aws-assist-ui/requirements.txt, requirements-dev.txt, README.md, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_errors.py, tests/test_aws_assist_ui_image.py, tests/test_aws_assist_accounts_2.py, tests/test_aws_assist_accounts_4.py -->
 
-**Goal:** Page errors render `(request <id>)` from the response header, and the root README documents the JSON log line and lookup command.
+**Goal:** Page API failures carry the response `X-Request-Id` as `error.request_id`, and every API error display uses `errorText(error)` to append `(request <id>)`.
 
 **Changes:**
-- `aws-assist-ui/index.html`: add this pure function at the top of the `<script>` block:
-  ```javascript
-  function errorText(error) {
-    const message = error && error.message ? error.message : String(error);
-    const id = error && error.request_id ? String(error.request_id) : "";
-    return id ? `${message} (request ${id})` : message;
-  }
-  ```
-- `aws-assist-ui/index.html`, `api(path, options)`: in the existing non-OK branch, after the server error message is read and before `throw`, add:
-  ```javascript
-  const requestId = res.headers.get("X-Request-Id");
-  if (requestId) error.request_id = requestId;
-  ```
-  where `error` is the existing `Error` object that already has `.status` and the server `error` message. Do not change the existing message/status assignment and do not add the id to any JSON body.
-- `aws-assist-ui/index.html`: in every existing API error display that currently assigns `textContent = err.message` or `textContent = error.message`, change it to use `errorText(err)` or `errorText(error)`. Keep all existing ids, tab layout, and `textContent` usage; do not use `innerHTML`.
-- `README.md`: add a `## Logs` section with the JSON line format and the exact lookup command:
-  ```markdown
-  ## Logs
+- `aws-assist-ui/index.html`:
+  - At the top of the script, add pure `function errorText(error)`: return `error.message` when `error.request_id` is absent or empty; otherwise return `` `${error.message} (request ${error.request_id})` ``. Guard `error.message` with `String(error && error.message || error || "")`.
+  - In `api(path, options)`, after the response is received and before throwing for a non-OK response, read `const requestId = response.headers.get("X-Request-Id");`. Keep the existing `Error` message from the server `error` field and `.status`. If `requestId` is non-empty, set `error.request_id = requestId`; otherwise do not add the property. Do not read or write the id in any JSON body.
+  - Replace every API error display that currently assigns `<error>.message` to a `textContent` with `errorText(<error>)`. This includes at least the `#ask-status` display used by the tutor ask flow and any other status element that renders an API failure. Do not change the tutor/tab layout or DOM ids.
+- `tests/test_aws_assist_workspace_1.py`: extend the file:
+  - `test_error_text_appends_request_id`: use `_node` imported from `tests/test_aws_assist_ui_app.py`; assert `errorText({message: "boom", request_id: "abc12345"})` yields `"boom (request abc12345)"`, and absent/empty `request_id` yields `"boom"`.
+  - `test_api_copies_x_request_id_header_on_error`: use `_node` with a self-invoking async expression that stubs `globalThis.fetch` to return a `Response` with status 400, JSON body `{"error": "bad"}`, and header `X-Request-Id: abc12345`; call `await api("/x")`, catch the thrown error, and print a JSON line containing `message`, `status`, and `request_id`. The test asserts that JSON line has `message == "bad"`, `status == 400`, and `request_id == "abc12345"`. Add a second case with no header and assert `request_id` is absent from the JSON.
+  - `test_index_error_displays_use_error_text`: read `aws-assist-ui/index.html`, assert at least two occurrences of `errorText(` in error display assignments, and assert no `.textContent = error.message` or `.textContent = err.message` remains. Do not assert against unrelated non-error message text.
 
-  The AWS assist UI writes one JSON object per line to stdout. Fields: `ts` (UTC RFC 3339 with milliseconds), `level`, `service`, `logger`, `msg`; request lines add `request_id`, `method`, `path`, `status`, `duration_ms`; errors add `error` (exception class) and `traceback`. Paths omit query strings and no headers, tokens, passwords, cookies, or request bodies are logged.
+**Definition of done:**
+- [ ] `tests/test_aws_assist_workspace_1.py::test_error_text_appends_request_id` proves the pure `errorText` formatting.
+- [ ] `::test_api_copies_x_request_id_header_on_error` proves `api()` copies a non-empty `X-Request-Id` header onto the thrown error and leaves it absent when the header is missing.
+- [ ] `::test_index_error_displays_use_error_text` proves the page’s API error displays call `errorText` rather than raw `.message`.
+- [ ] Review diff confirms no JSON response shape, route, tab layout, or DOM id changes.
 
-  Look up a request id from the page in the logs:
+**Verify:**
+```bash
+python -m pytest tests/test_aws_assist_workspace_1.py -v
+```
 
+**Attempt budget:** 3 failed attempts, then stop and revise this plan instead of retrying.
+
+## Phase 4: README Logs and handoff verification
+<!-- phase: 4 -->
+<!-- targets: README.md, tests/test_aws_assist_workspace_1.py -->
+<!-- frozen: pod-inspector/jsonlog.py, aws-assist-ui/app.py, aws-assist-ui/index.html, aws-assist-ui/Dockerfile, .dockerignore, aws-assist-ui/requirements.txt, requirements-dev.txt, tests/test_aws_assist_ui_app.py, tests/test_aws_assist_ui_errors.py, tests/test_aws_assist_ui_image.py, tests/test_aws_assist_accounts_2.py, tests/test_aws_assist_accounts_4.py -->
+
+**Goal:** The root README documents the JSON log format and the `kubectl logs` lookup command, and the full Python suite passes with the result recorded in the phase handback.
+
+**Changes:**
+- `README.md`: add a `## Logs` section. It must state that AWS assist UI and the shared `pod-inspector/jsonlog.py` write one JSON object per line to stdout; list the fields `ts`, `level`, `service`, `logger`, `msg`, `request_id`, `method`, `path`, `status`, `duration_ms`, `error`, `traceback`; state that a request log has `msg` `"request"` and a page error shows `(request <id>)`; and include the exact fenced command:
   ```bash
   kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>
   ```
-  ```
-- `tests/test_aws_assist_workspace_1.py`: add `_node(script: str) -> dict` and `_function_source(html: str, name: str) -> str` helpers following the existing `tests/test_aws_assist_ui_app.py::_node` pattern: read `aws-assist-ui/index.html`, extract the named top-level function, run `node -e <script>` with `subprocess.run(..., check=True, capture_output=True, text=True)`, and `json.loads` its stdout.
-- `sdlc/features/054-aws-assist-workspace-piece-1-json/build-log.md`: create or append the phase handoff entry with the result of `python -m pytest -q`.
+- `tests/test_aws_assist_workspace_1.py`: add `test_readme_logs_documents_format_and_lookup`. Read the repository root `README.md`, assert it contains `## Logs`, each field name, `msg` `"request"`, `(request <id>)`, and the exact command string `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>`.
+- Run `python -m pytest -q` and record the exact result in the phase handback/build log.
 
 **Definition of done:**
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_error_text_appends_request_id_only_when_present`: extract `errorText` from `aws-assist-ui/index.html`; run a node script that calls it with `{message:"boom", request_id:"abc12345"}`, `{message:"boom"}`, `{message:"boom", request_id:""}`, and `new Error("plain")`; assert the results are exactly `["boom (request abc12345)", "boom", "boom", "plain"]`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_api_copies_x_request_id_header_onto_thrown_error`: extract `api`; run node with `global.fetch = async () => ({ ok:false, status:503, statusText:"Service Unavailable", headers:{ get:(name) => name === "X-Request-Id" ? "abc12345" : null }, json: async () => ({error:"history store unavailable"}), text: async () => JSON.stringify({error:"history store unavailable"}) })`; call `await api("/api/x")` in `try/catch`; assert the thrown error has `message == "history store unavailable"`, `status == 503`, and `request_id == "abc12345"`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_api_does_not_add_request_id_when_header_missing`: same node pattern but `headers.get` returns `null`; assert the thrown error has `message == "history store unavailable"`, `status == 503`, and `!("request_id" in error)`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_error_displays_use_error_text`: read `aws-assist-ui/index.html`; assert it contains `textContent = errorText(` or `textContent=errorText(`, and does not contain `textContent = err.message` or `textContent = error.message`.
-- [ ] `tests/test_aws_assist_workspace_1.py`, test `test_readme_logs_section_documents_format_and_lookup`: read root `README.md`; assert `## Logs` is present, assert the exact command `kubectl logs -n aws-assist deploy/aws-assist-ui | grep <request id>` is present, and assert the section mentions `ts`, `level`, `service`, `logger`, `msg`, `request_id`, `method`, `path`, `status`, `duration_ms`, `error`, and `traceback`.
-- [ ] Run `python -m pytest -q` from the repository root and append the command and pass/fail summary to `sdlc/features/054-aws-assist-workspace-piece-1-json/build-log.md`.
+- [ ] `tests/test_aws_assist_workspace_1.py::test_readme_logs_documents_format_and_lookup` proves the README documents the JSON format and the lookup command.
+- [ ] `tests/test_aws_assist_workspace_1.py` covers jsonlog, request-id, access-log, page `errorText`, image-context, and README behaviours.
+- [ ] `python -m pytest -q` passes and the exact result is recorded in the phase handback.
+- [ ] Existing tests pass, including the updated image and errors tests.
 
 **Verify:**
 ```bash
-python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_app.py -v
+python -m pytest tests/test_aws_assist_workspace_1.py -v
+python -m pytest -q
 ```
 
 **Attempt budget:** 3 failed attempts, then stop and revise this plan instead of retrying.
 
 ## Risks
-- `jsonlog.setup()` replaces root handlers; if a test forgets to restore them, later tests lose logging capture. Phase 1’s handler-restoration `finally` and Phase 2’s `log_stream` teardown catch this.
-- The `jsonlog` import fallback must find `pod-inspector/jsonlog.py` in tests and `/app/jsonlog.py` in the image. Phase 1’s Dockerfile/image test and Phase 2’s app-server tests catch a broken import.
-- A response path that bypasses `_send` could omit `X-Request-Id`. Phase 2 tests 404, 405, and graph 503; existing auth/error tests run in the same Verify block.
-- `_send` could be called more than once for one request, causing duplicate access lines. The `_access_logged` guard and Phase 2’s exact-one-line assertions catch this.
-- Logging `self.path` directly would leak query strings. Phase 2’s `?token=secret` redaction test catches this.
-- Changing `api()` or error display code could break the existing tutor/tab layout. Phase 3’s Verify runs `tests/test_aws_assist_ui_app.py`, which pins the tab ids and page wiring.
-- Adding `!pod-inspector/` instead of exactly `!pod-inspector/jsonlog.py` would widen the image context. Phase 1’s updated `test_dockerignore_allows_only_image_context` catches this.
-- The README command could drift from the required text. Phase 3’s README test catches this.
+- Replacing all root logging handlers in `jsonlog.setup()` could hide pytest’s `caplog` if `main()` is exercised with the real setup. Phase 2’s startup test monkeypatches `jsonlog.setup`, and Phase 1’s fixture restores root handlers.
+- `_send` could accidentally call `_access_log` twice if the existing code path already calls it. Phase 2’s “exactly one `msg == "request"` record” test catches this.
+- Existing error tests may still read stderr from the removed `traceback.print_exc()`. Phase 2 updates the four named tests and runs the whole `tests/test_aws_assist_ui_errors.py` file.
+- The `.dockerignore` allow-list test is order-sensitive. Phase 1 inserts exactly one line after `!pod-inspector/aws.py` and runs the updated image test.
+- Node extraction for `api()` could be fragile. Phase 3 reuses the existing `_node` helper and keeps a separate source assertion for error displays.
 
 ## Open questions
-None. The spec’s open questions are resolved by the stated assumptions: `JsonFormatter` is a `logging.Formatter` subclass used only by `setup`, `REQUEST_ID_RE` is a compiled regex used with `fullmatch`, `_t0` is private, `error` and `traceback` are fields on the single ERROR request line, the startup `msg` is the existing `aws-assist-ui listening on port <n>` text, and the README is the repository root `README.md`. Existing `_dispatch` exception classes and error bodies are preserved by changing only the `traceback.print_exc()` calls and leaving every `_send` payload untouched.
+- `JsonFormatter` constructor signature is assumed to be `__init__(self, service: str)`; the spec only names the class. The plan uses that signature only through `setup()` and Phase 1 tests.
+- `REQUEST_ID_RE` is assumed to be a compiled `re.Pattern`; tests use `.fullmatch()`.
+- The exact history-store 503 route is not restated in the facts. Phase 2 reuses the existing `_post_learner` helper and `PsycopgCreateStore` from `tests/test_aws_assist_ui_errors.py` rather than inventing a route.
+- `jsonlog.setup()` is assumed to replace all root handlers to guarantee one JSON line. Phase 1 restores handlers in its fixture.
+- The page test helper `_node` is assumed to be importable from `tests/test_aws_assist_ui_app.py`; Phase 3 reuses it rather than duplicating its extraction logic.
 
 ## Hand back
 When every phase is built and its Verify block passes:
