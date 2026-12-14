@@ -14,3 +14,11 @@
 - Verify: `python -m pytest tests/test_aws_assist_workspace_1.py tests/test_aws_assist_ui_errors.py -v`: 29 passed. Whole Python suite: 1288 passed.
 - Real check: the app run from the repository; `GET /missing?token=secret` answered 404 with `X-Request-Id`, and stdout had only JSON lines: the startup line, a WARNING `request` line with that id, path `/missing` (no query) and `duration_ms`, and an INFO line reusing the incoming id `trace-abc12345`.
 - Deviations: the exception handling is one `except Exception` branch that picks 503 (a `psycopg.Error`) or 500, so the stand-ins in `tests/test_aws_assist_ui_errors.py`, which call `Handler._dispatch` directly, need no new method; a failure after the response started logs its own ERROR line (it has no access line to carry the error). `test_dispatch_after_response_started_logs_only` reads that record through `caplog` (as the two named route tests do) besides getting `headers = {}`. The plain stderr access line is gone: production logs only JSON.
+
+## Phase 3: Page request ids and errorText
+
+- Status: built. Files: `aws-assist-ui/index.html`, `tests/test_aws_assist_workspace_1.py`.
+- Pure `errorText(error)`; `api()` copies a non-empty `X-Request-Id` header onto the thrown error as `request_id`; the error displays (quiz result, ask status, learner panel, add-learner, login error, the graph's error banner) use `errorText`.
+- Verify: `python -m pytest tests/test_aws_assist_workspace_1.py -v`: 18 passed. Whole Python suite: 1291 passed.
+- Real check in Chromium (admin login through the form, then adding an invalid learner name): the page shows `invalid name (request 1df0138a…)`, the same id as the response's `X-Request-Id`; no page errors.
+- Deviations: the graph request (a direct `fetch` in `load()`) also copies the header, so its error banner shows the id too. The logout-failure line keeps `"Log out failed: " + failure.message`: the frozen `tests/test_aws_assist_accounts_4.py::test_logout_failure_keeps_the_page_and_says_so` pins that exact text. The `api()` test runs `api` in its own node process with stand-ins (the page script's own `document` check prevents redefining it in the same script).
