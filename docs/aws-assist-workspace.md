@@ -72,6 +72,11 @@ then puts the chat under the diagram in one workspace. Four pieces, in order.
   `#conversations`), opened by `#history-toggle` (`aria-expanded`), Escape closes. Pure `chatVisible(me, viewAs)`
   and `showChat(doc)`; `anchorNode` calls `showChat(document)`; `applyViewAs` sets `#chat` with
   `chatVisible({ admin: true }, name)`. Tests: `tests/test_aws_assist_workspace_3.py`. Whole suite: 1314.
+- **Piece 4** (PR #460): `#learners` moved into `<aside id="admin-drawer" hidden>` (first control `#admin-close`),
+  opened by `#admin-toggle` ("Learners", shown only when `/api/me` says admin). Top-level `setDrawerOpen`,
+  `openAdminDrawer`/`closeAdminDrawer`, `openHistoryDrawer`/`closeHistoryDrawer`; one drawer at a time; choosing a
+  learner in View as closes the admin drawer; adding a learner keeps it open. A failed learner list shows one
+  `li.error` with `errorText(error)` and `#learners-retry`. Tests: `tests/test_aws_assist_workspace_4.py`. Whole suite: 1323.
 
 ## Piece 1: JSON logs and request ids in the AWS assist UI
 
