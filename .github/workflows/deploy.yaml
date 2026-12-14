@@ -362,6 +362,8 @@ jobs:
         run: bash aws-assist-ui/deploy/up.sh
 
       - name: Deploy AWS assist tools
+        env:
+          INSPECTOR_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
         run: aws-assist-tools/deploy/up.sh
 
       - name: Seed database fixture (idempotent)

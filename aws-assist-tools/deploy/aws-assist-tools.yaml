@@ -3,7 +3,7 @@
 # tutor or an IDE asks one server instead of the AWS assist UI and pod-inspector separately.
 # aws-assist-tools/deploy/up.sh replaces __IMAGE__ with AWS_ASSIST_TOOLS_IMAGE (built from
 # aws-assist-tools/Dockerfile by aws-assist-tools/deploy/build-image.sh; the deploy workflow passes it). It reads the
-# existing Secrets aws-assist-ui (key token) and pod-inspector (key token) and never writes to Kubernetes, AWS or the
+# Secrets aws-assist-ui (key token) and aws-assist-tools (key inspector_token, which up.sh writes) and never writes to Kubernetes, AWS or the
 # history store. The deploy runs it after the AWS assist UI, which creates the aws-assist namespace. Without the load
 # balancer:
 #   kubectl port-forward -n aws-assist svc/aws-assist-tools 8080:80
@@ -25,6 +25,8 @@ spec:
     metadata:
       labels:
         app: aws-assist-tools
+      annotations:
+        aws-assist-tools/secret-sha256: "__SECRET_SHA256__"
     spec:
       securityContext:
         runAsNonRoot: true
@@ -43,8 +45,8 @@ spec:
             - name: INSPECTOR_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: pod-inspector
-                  key: token
+                  name: aws-assist-tools
+                  key: inspector_token
           readinessProbe:
             tcpSocket:
               port: 8080
