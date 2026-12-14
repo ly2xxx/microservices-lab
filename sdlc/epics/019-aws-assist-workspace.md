@@ -1,13 +1,13 @@
 # AWS assist workspace: status
 
-Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · Base branch: `epic/aws-assist-workspace` (one pull request into `main` at the end) · State: building
+Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · Base branch: `epic/aws-assist-workspace` (one pull request into `main` at the end) · State: complete
 
 | Piece | Repository | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- | :-- |
 | 1: JSON logs and request ids in the AWS assist UI | microservices-lab | 054-aws-assist-workspace-piece-1-json | #431, #433, #434, #436, #444 | #441 | merged |
 | 2: The same for the tools server and the pod inspector | microservices-lab | 055-aws-assist-workspace-piece-2-json | #446 | #450 | merged |
 | 3: The chat under the diagram | microservices-lab | 056-aws-assist-workspace-piece-3-the | #452, #456 | #454 | merged |
-| 4: The admin's drawer | microservices-lab | | | | planned |
+| 4: The admin's drawer | microservices-lab | 057-aws-assist-workspace-piece-4-the | #458 | #460 | merged |
 
 ## Decisions
 
@@ -21,7 +21,8 @@ Design: [`docs/aws-assist-workspace.md`](../../docs/aws-assist-workspace.md) · 
 
 ## Next
 
-Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-4).
+Epic complete: main merged into the epic, the `base:` lines removed from `sdlc.yml`, the final pull request into
+`main` is with the user.
 
 ## Deviations and follow-ups
 
@@ -45,3 +46,9 @@ Piece 4: open its `sdlc` issue with the design lines (rules, facts, done, piece-
   Review follow-up #455: `#chat` after `</main>` as specified, with `<main>` `display: contents` in one workspace
   grid; re-verified (#456). Deviations: the pure `showChat(doc)` (anchorNode is pinned by the companion tests);
   `applyViewAs` uses the admin identity (only the admin views as someone). Whole suite: 1314.
+- Piece 4 (feature 057): prototyped before planning; planned once, built, checked in Chromium as the admin (drawer
+  open, add keeps it open, one drawer at a time, View as closes it and shows the learner's chat read-only, a routed
+  503 shows the error with the request id and Retry works). Deviations: piece 3's CSS test pinned the selector
+  order (`#admin-drawer, #history-drawer`); the `#view-as` change listener also closes the drawer, because a
+  programmatic select doesn't focus. Accepted review notes: tests read the source (Chromium covered the runtime);
+  `learnerListError` is unused beside `errorText`; a failed reload replaces the earlier rows. Whole suite: 1323.

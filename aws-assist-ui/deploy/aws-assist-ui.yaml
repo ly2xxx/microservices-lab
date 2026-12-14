@@ -74,6 +74,9 @@ spec:
               value: "summary"
             - name: TUTOR_DAILY_LIMIT
               value: "50"
+            # The tutor's live evidence: the in-cluster tools server (aws-assist-tools/README.md).
+            - name: ASSIST_TOOLS_URL
+              value: "http://aws-assist-tools.aws-assist.svc.cluster.local/mcp"
           readinessProbe:
             httpGet:
               path: /healthz
