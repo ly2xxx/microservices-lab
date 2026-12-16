@@ -92,6 +92,15 @@ Read from the code on 2026-12-16.
   admin gets 409 `cannot change your own account` on their own disable/token. MCP `create_learner(name, role)`; the
   README's "The first admin" section; `up.sh` sets `ASSIST_UI_SECURE_COOKIE=1` only when it applies the public Service.
   Tests: `tests/test_aws_assist_frontend_2.py`. Whole suite: 1373.
+- **Piece 3** (PR #488, feature 060): `_parse_tool_plan` returns an empty plan for empty or non-JSON content or `calls`
+  not a list; `mcptools.call_tool` raises `ToolUnavailable` only around the transport (`_call_tool` now returns the MCP
+  result as a dict; a tool error, no content or non-JSON text is `{"error": <200 chars>}`). A per-learner lock in
+  `make_handler` (`_learner_lock`, `Handler._learner_lock`) holds from the daily-limit check to the stored message
+  (`_ask` → `_ask_locked`). `Store.add_quiz_result` increments atomically (Postgres upsert); `app.py` no longer calls
+  `record_quiz`. The tutor's `get_graph` (`Handler.get_graph`) never waits for a collect, keeps the last good graph
+  after a failure for `GRAPH_RETRY_SECONDS` 30. `_fetch_network_interfaces` retries one id at a time on
+  `InvalidNetworkInterfaceID.NotFound`. Memory 96Mi request / 256Mi limit. Tests: `tests/test_aws_assist_frontend_3.py`
+  (also the Postgres role paths). Whole suite: 1409.
 
 ## Piece 1: HTTPS or nothing
 
@@ -181,18 +190,52 @@ Seven failures found by the quality run stop happening. A prototype of exactly t
 
 ## Piece 4: The page builds from TypeScript
 
-The same page, now compiled from type-checked TypeScript.
+The same page, now compiled from type-checked TypeScript. A prototype of exactly this passes every test except the 5
+source-text tests below.
 
-- `aws-assist-ui/web/`: `package.json` (`"type": "module"`, devDependencies exactly `typescript` 7.0.2,
-  `@types/node` 22.20.8; scripts `build` = `tsc -p . && node build.mjs`, `test` = `tsc -p . && node build.mjs --check`),
-  `package-lock.json`, `tsconfig.json` (as the Facts, `strict: false`), `index.html` (today's markup with the script
-  replaced by `/*@app*/`), `build.mjs` (concatenates `dist/*.js` in a fixed listed order into `/*@app*/`; `--check`
-  exits 1 when `../index.html` differs), `.gitignore` for `node_modules` and `dist`.
-- `src/`: today's script split by area (`errors.ts`, `layout.ts`, `tutor.ts`, `accounts.ts`, `drawers.ts`, `main.ts`
-  for the DOM wiring), behaviour unchanged; fix the 76 errors with element casts and optional parameters only.
-- Update the 5 source-text tests in the Facts to read the `.ts` sources; Dockerfile and `.dockerignore` unchanged.
-- Tests: `tests/test_aws_assist_frontend_4.py`: the committed page equals a fresh build (skip without node_modules
-  unless `CI`), no `<script src>`, the package pins.
+- `aws-assist-ui/web/package.json`: `"name": "aws-assist-ui-web"`, `"private": true`, `"type": "module"`,
+  devDependencies exactly `"typescript": "7.0.2"` and `"@types/node": "22.20.8"`, scripts `build` = `tsc -p . && node
+  build.mjs`, `test` = `tsc -p . && node build.mjs --check`; `package-lock.json` from `npm install`.
+- `aws-assist-ui/web/tsconfig.json`: `target` ES2022, `lib` `["ES2022", "DOM"]`, `rootDir` `src`, `outDir` `dist`,
+  `strict` false, `skipLibCheck` true, `types` `[]`, `include` `["src"]`. `.gitignore`: `node_modules/` and `dist/`.
+- `aws-assist-ui/web/index.html`: today's `aws-assist-ui/index.html` with everything between `<script>\n` and
+  `</script>` replaced by `/*@app*/`.
+- `aws-assist-ui/web/build.mjs`: `ORDER = ["errors", "layout", "tutor", "accounts", "drawers", "main"]`; reads each
+  `dist/<name>.js`, drops its leading `"use strict";` line, joins them with newlines, and puts `"use strict";\n` + that
+  + `\n` in place of `/*@app*/` (a replacer function, so `$` in the code is literal). It writes `../index.html`; with
+  `--check` it writes nothing and exits 1 (saying to run the build) when `../index.html` differs.
+- `src/` holds today's script (without its `"use strict";` line), every top-level declaration moved whole with the
+  comments above it, in today's order within each file:
+  - `errors.ts`: `learnerListError`, `errorText`.
+  - `layout.ts`: the constants `COLUMN_ORDER` to `SVG_NS`, `layout`, `neighbours`, `graphForRegion`, `subtitle`,
+    `shorten`, `nodeAnchorText`, `regionOfNode`.
+  - `tutor.ts`: `chatVisible`, `showChat`, `ANSWER_SECTIONS`, `progressRows`, `ANSWER_SECTION_KEYS`, `toolCitations`,
+    `hasContent`, `answerSections`, `practiceVisibility`, `conversationMode`, `canExplain`, `checkResultText`,
+    `explainQuestion`.
+  - `accounts.ts`: `loginView`, `whoLabel`, `viewAsQuery` to `applyTokenReset`, `requestNewToken`.
+  - `drawers.ts`: `setDrawerOpen`, `closeAdminDrawer`, `closeHistoryDrawer`, `openAdminDrawer`, `openHistoryDrawer`.
+  - `main.ts`: the `if (typeof document !== "undefined") { ... }` block.
+- The 76 errors go with type-only changes (nothing new is emitted): `const $ = (id: string): any => ...`;
+  `api(path, options: any = {})`; `const error: any = new Error(...)` (both places); `const body: any = { mode: ... }`
+  in `newConversation`; optional `text?`, `className?` on `element`, `attributes?` on `svgElement`, `className?` on
+  `selectNode`'s `add`, `message?` on `renderErrors`, `nodeId?` on `newConversation`; `(event.target as
+  HTMLSelectElement).value` (4 places); `(document.getElementById("login-name" / "login-password") as
+  HTMLInputElement).value` (3 places); in `accounts.ts` above `requestNewToken`, `declare function api(path: string,
+  options?: any): Promise<any>;` (the page always passes its `api`).
+- `aws-assist-ui/index.html` is then `npm --prefix aws-assist-ui/web run build`'s output (committed). `tsc` re-prints
+  the code, so these 5 tests, which match source text, read the sources instead (the six `src/*.ts` files joined in
+  `ORDER`, through one helper per test file) with their assertions unchanged:
+  `test_aws_assist_accounts_2.py::test_view_as_page_wires_api_paths_and_change_listener`,
+  `test_aws_assist_companion_2.py::test_anchor_node_focuses_question_and_sets_status`,
+  `test_aws_assist_workspace_1.py::test_api_copies_x_request_id_header_on_error`,
+  `test_aws_assist_workspace_3.py::test_anchor_node_shows_the_docked_chat_without_switching_views`,
+  `test_aws_assist_workspace_4.py::test_drawer_wiring_in_source`. Every test that runs the page's script with node keeps
+  reading `aws-assist-ui/index.html`. Dockerfile and `.dockerignore` unchanged (the image copies `index.html` only).
+- Tests (`tests/test_aws_assist_frontend_4.py`): the package pins and scripts; the tsconfig; the template has
+  `/*@app*/` and no other script; the built page has one inline `<script>`, no `<script src` or `<link`; `build.mjs`
+  lists the six names in `ORDER`; and the committed page equals a fresh build: run `npm --prefix aws-assist-ui/web ci`
+  when `node_modules` is missing, then `npm --prefix aws-assist-ui/web test`, and assert exit 0. Skip that one only when
+  `npm` is not on `PATH` and `CI` is unset (the pipeline's runner has npm, and sets `CI`).
 
 ## Piece 5: Strict types and page tests
 

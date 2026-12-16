@@ -6,7 +6,7 @@ Design: [`docs/aws-assist-frontend.md`](../../docs/aws-assist-frontend.md) · Ba
 | :-- | :-- | :-- | :-- | :-- |
 | 1: HTTPS or nothing | 058-aws-assist-frontend-piece-1-https | #466, #471, #473 | #474 | merged |
 | 2: Admins are accounts | 059-aws-assist-frontend-piece-2-admins | #476 | #481 | merged |
-| 3: The tutor and its store hold up | | | | planned |
+| 3: The tutor and its store hold up | 060-aws-assist-frontend-piece-3-the | #483 | #488 | merged |
 | 4: The page builds from TypeScript | | | | planned |
 | 5: Strict types and page tests | | | | planned |
 | 6: Who is logged in | | | | planned |
@@ -30,7 +30,7 @@ Status is one of: `planned`, `building` (the run has started), `in review` (the 
 
 ## Next
 
-Start piece 3 (prototyped: it breaks no existing test).
+Start piece 4 (prototyped: the 5 source-text tests it updates are named; the prototype is in a scratch worktree).
 
 ## Deviations and follow-ups
 
@@ -48,3 +48,12 @@ Start piece 3 (prototyped: it breaks no existing test).
   Review: concerns 1 (`verify_token` dropping `role`) and 2 (Secure condition broader than dev) checked and not real
   (`verify_token` keeps every column but the hash; `up.sh` accepts only dev or production); concern 3 (Postgres role
   paths untested) taken into piece 3. Whole Python suite: 1373.
+- Piece 3 (feature 060): prototyped (no existing test broken), planned once, four phases (#484 to #487), verified and
+  scanned clean first time. The plan guessed several shapes; the build followed the code and logged each: the
+  transport catch is `Exception` (an unreachable server raises an `ExceptionGroup`, shown in the build log; the frozen
+  no-server test needs it), `_call_tool` returns the MCP result dict and a dict without `content`/`isError` passes
+  through (a frozen test), `_ask` stays a `Handler` method, the cache key stays `value`, the repository's `AwsError`
+  rather than botocore, store.py unchanged in phase 4 (piece 2 already returned `role`). Review concerns: `graph.py`
+  "narrower" safety net is not a regression (`_guarded` only ever caught `AwsError`); the `Exception` catch is
+  deliberate. Follow-up (not in any piece): an end-to-end test that two parallel asks at the daily limit store one
+  message and answer 429 to the other; tests for empty content and a missing `calls` key. Whole Python suite: 1409.
