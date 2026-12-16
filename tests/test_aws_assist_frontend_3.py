@@ -189,3 +189,184 @@ def test_ask_delegates_to_ask_locked_under_lock():
     assert "_ask_locked(learner, conversation, question)" in text
     assert "with lock:" in text
     assert "_learner_lock(learner.id)" in text
+
+
+# ---------------------------------------------------------------- phase 3: the tutor's graph and missing interfaces
+
+import xml.etree.ElementTree as ET  # noqa: E402
+
+from graph import AwsError  # noqa: E402
+
+GOOD = {"graphs": [{"id": "good"}]}
+NEW = {"graphs": [{"id": "new"}]}
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(app.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(app.time, "time", lambda: now[0])
+    return now
+
+
+class Collector:
+    """collect() for make_handler: returns or raises what `behaviour` says, counting calls."""
+
+    def __init__(self, behaviour):
+        self.behaviour, self.calls = behaviour, 0
+
+    def __call__(self):
+        self.calls += 1
+        if isinstance(self.behaviour, Exception):
+            raise self.behaviour
+        return self.behaviour() if callable(self.behaviour) else self.behaviour
+
+
+def _handler(collect):
+    return app.make_handler(types.SimpleNamespace(token="t"), "<html>", collect=collect, store=None)
+
+
+def test_get_graph_returns_cached_graph_without_collect(clock):
+    collect = Collector(GOOD)
+    Handler = _handler(collect)
+    assert Handler.get_graph() == GOOD
+    assert Handler.get_graph() == GOOD
+    assert collect.calls == 1
+
+
+def test_get_graph_failed_collect_returns_empty_until_retry_window(clock):
+    collect = Collector(RuntimeError("boom"))
+    Handler = _handler(collect)
+    assert Handler.get_graph() == {"graphs": []}
+    clock[0] += 1
+    assert Handler.get_graph() == {"graphs": []}
+    assert collect.calls == 1
+    clock[0] += 31
+    collect.behaviour = NEW
+    assert Handler.get_graph() == NEW
+    assert collect.calls == 2
+
+
+def test_get_graph_failed_collect_returns_last_good_until_retry_window(clock):
+    collect = Collector(GOOD)
+    Handler = _handler(collect)
+    assert Handler.get_graph() == GOOD
+    clock[0] += 10**9
+    collect.behaviour = RuntimeError("boom")
+    assert Handler.get_graph() == GOOD
+    assert collect.calls == 2
+    clock[0] += 1
+    assert Handler.get_graph() == GOOD
+    assert collect.calls == 2  # failed_at remembered: no retry inside the window
+    clock[0] += 31
+    collect.behaviour = NEW
+    assert Handler.get_graph() == NEW
+    assert collect.calls == 3
+
+
+def test_get_graph_does_not_block_when_collect_lock_held(clock):
+    collect = Collector(GOOD)
+    Handler = _handler(collect)
+    assert Handler.get_graph() == GOOD
+    clock[0] += 10**9
+    started, release = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        release.wait(5)
+        return NEW
+
+    collect.behaviour = slow
+    results = []
+    thread = threading.Thread(target=lambda: results.append(Handler.get_graph()))
+    thread.start()
+    assert started.wait(5)
+    assert Handler.get_graph() == GOOD
+    assert collect.calls == 2  # no second collect started
+    release.set()
+    thread.join(5)
+    assert not thread.is_alive()
+    assert results == [NEW]
+
+
+# _query_ec2_pages returns parsed EC2 XML roots; addresses carry "network_interface_id".
+EC2 = ' xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"'
+NOT_FOUND = "InvalidNetworkInterfaceID.NotFound"
+
+
+def _root(*enis):
+    items = "".join(f"<item><networkInterfaceId>{eni}</networkInterfaceId><description>ELB net/lb/1</description></item>"
+                    for eni in enis)
+    return ET.fromstring(f"<DescribeNetworkInterfacesResponse{EC2}><networkInterfaceSet>{items}</networkInterfaceSet>"
+                         "</DescribeNetworkInterfacesResponse>")
+
+
+def _fake_pages(monkeypatch, answers):
+    """answers: tuple(ids) -> list of ids to return, or an AwsError to raise. Returns the recorded id lists."""
+    requested = []
+
+    def fake(client, region, action, extra=None):
+        assert action == "DescribeNetworkInterfaces"
+        ids = tuple(v for _, v in sorted((extra or {}).items()))
+        requested.append(list(ids))
+        answer = answers[ids]
+        if isinstance(answer, Exception):
+            raise answer
+        return [_root(*answer)]
+
+    monkeypatch.setattr(graph, "_query_ec2_pages", fake)
+    return requested
+
+
+def _addresses(*enis):
+    return [{"network_interface_id": eni} for eni in enis]
+
+
+def _recording_guarded(monkeypatch):
+    markers = []
+    real = graph._guarded
+
+    def fake(errors, step, fetch):
+        markers.append(step)
+        return real(errors, step, fetch)
+
+    monkeypatch.setattr(graph, "_guarded", fake)
+    return markers
+
+
+def test_fetch_network_interfaces_retries_missing_ids_one_by_one(monkeypatch):
+    requested = _fake_pages(monkeypatch, {
+        ("eni-1", "eni-missing"): AwsError(400, NOT_FOUND, "The networkInterface ID 'eni-missing' does not exist"),
+        ("eni-1",): ["eni-1"],
+        ("eni-missing",): AwsError(400, NOT_FOUND, "The networkInterface ID 'eni-missing' does not exist"),
+    })
+    errors = []
+    found = graph._fetch_network_interfaces(None, "eu-west-1", _addresses("eni-1", "eni-missing"), errors)
+    assert "eni-1" in found and "eni-missing" not in found
+    assert requested[0] == ["eni-1", "eni-missing"]
+    assert errors == []
+
+
+def test_fetch_network_interfaces_sends_other_per_id_errors_to_guarded(monkeypatch):
+    _fake_pages(monkeypatch, {
+        ("eni-1", "eni-bad"): AwsError(400, NOT_FOUND, "missing"),
+        ("eni-1",): ["eni-1"],
+        ("eni-bad",): AwsError(403, "UnauthorizedOperation", "no"),
+    })
+    markers = _recording_guarded(monkeypatch)
+    errors = []
+    found = graph._fetch_network_interfaces(None, "eu-west-1", _addresses("eni-1", "eni-bad"), errors)
+    assert len(markers) == 1
+    assert "eni-1" in found and "eni-bad" not in found
+    assert [e["step"] for e in errors] == ["DescribeNetworkInterfaces"]
+
+
+def test_fetch_network_interfaces_sends_other_batch_errors_to_guarded(monkeypatch):
+    requested = _fake_pages(monkeypatch, {("eni-1", "eni-2"): AwsError(403, "UnauthorizedOperation", "no")})
+    markers = _recording_guarded(monkeypatch)
+    errors = []
+    found = graph._fetch_network_interfaces(None, "eu-west-1", _addresses("eni-1", "eni-2"), errors)
+    assert len(requested) == 1  # no per-id retry
+    assert len(markers) == 1
+    assert found == {}
+    assert len(errors) == 1
