@@ -5,3 +5,6 @@ aeded5ea35be0e77e65a720b9db7e14c5041f7ee:tests/test_litellm_gateway.py:generic-a
 # False positive: the made-up password tests/test_gco_dev_checkpoint_db.py hands its fake openssl
 # ("0123456789abcdef" * 3), to check gco-dev/deploy/db.sh prints only the URL.
 c8251b5a0d624707c8a87edb18c7f5b62d21004c:tests/test_gco_dev_checkpoint_db.py:generic-api-key:14
+# False positive: the made-up, deliberately invalid certificate ARN tests/test_aws_assist_frontend_1.py hands
+# aws-assist-ui/deploy/up.sh ("sentinel-invalid-arn-12345"), to check the script rejects it without echoing it.
+8253a22ab914a86c74dfec3ade65c0a8ecfb567a:tests/test_aws_assist_frontend_1.py:generic-api-key:136
