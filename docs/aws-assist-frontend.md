@@ -74,7 +74,15 @@ Read from the code on 2026-12-16.
 
 ## Done
 
-Nothing yet.
+- **Piece 1** (PR #474, feature 058): `up.sh` reads `AWS_ASSIST_UI_CERT_ARN` (validated before any kubectl call, exit 2,
+  never echoed); dev + token + ARN applies `public.yaml` through `sed __CERT_ARN__ | kubectl apply -f -` (port `https`
+  443 → 8080, the three TLS annotations) and prints `AWS assist UI: https://<host>/`; otherwise it deletes the Service,
+  prints the port-forward line and, for dev + token, `::warning title=AWS assist UI is not public::`. The Deployment
+  env `ASSIST_UI_SECURE_COOKIE` is `__SECURE_COOKIE__` (from `secure_cookie` in `up.sh`); `Settings.secure_cookie` adds
+  `; Secure` to the login cookie and the logout clear. `deploy.yaml` passes the variable; `docs/settings.md` row;
+  READMEs describe HTTPS. Tests: `tests/test_aws_assist_frontend_1.py` (its `test_cookie_` tests log in with the master
+  key), `tests/test_aws_assist_frontend_1_docs.py`; `.gitleaksignore` lists that file's made-up invalid ARN.
+  Whole suite: 1343.
 
 ## Piece 1: HTTPS or nothing
 
@@ -109,16 +117,29 @@ Each admin logs in with their own name and token, and the page knows who they ar
 
 - `schema.sql` (idempotent): `ALTER TABLE learners ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'learner'
   CHECK (role IN ('learner','admin'))`; `DELETE FROM sessions WHERE learner_id IS NULL` (old master-key sessions).
-  `Learner.role: str = "learner"`; `create_learner(name, role="learner")` in both stores.
-- `_check_credentials`: an account's name + token; `admin` is `role == "admin"`. The machine token stays valid for
-  Basic requests but `POST /api/login` refuses it (401 `{"error": "invalid credentials"}`). Admin sessions store the
-  account id; `session()` re-reads the account every time (disabled, deleted or demoted ends it).
-- `POST /api/admin/learners` takes optional `"role"` (`learner` default; else 400 `{"error": "invalid role"}`);
-  `GET /api/admin/learners` rows add `"role"`. An admin cannot disable or reset their own account: 409
+  `Learner.role: str = "learner"`; `create_learner(name, role="learner")` in `Store`, both stores (else `ValueError`);
+  Postgres selects and returns `role` wherever it returns a learner.
+- `_check_credentials`: an account's name + token, `admin` = `role == "admin"`, `Auth(account, admin, True)`; the
+  machine token stays first and valid for Basic. `POST /api/login` refuses it (`auth.learner is None`: 401
+  `{"error": "invalid credentials"}`) and always calls `create_session(account.id, admin)`. `session()` re-reads the
+  account each time and ends the session when it is gone, disabled, or its role no longer matches; it returns
+  `(account, admin)`.
+- `POST /api/admin/learners` takes optional `"role"` (default `learner`; else 400 `{"error": "invalid role"}`);
+  `GET /api/admin/learners` rows add `"role"`. Disable or new token on the caller's own account: 409
   `{"error": "cannot change your own account"}`. MCP `create_learner(name, role="learner")`. README: create the first
-  admin with the machine credential through port-forward or the MCP tool.
-- Page: `canExplain(me)` drops `me.role`; the session bar shows the admin's name.
-- Tests: login, `/api/me`, sessions ending on disable/reset, 409 on self, machine token refused at login.
+  admin with the machine credential (port-forward + curl, or the MCP tool).
+- Review follow-up from piece 1: `up.sh` sets `secure_cookie=1` only when it applies the public Service (dev + token +
+  ARN), not for any ARN.
+- `canExplain` stays as it is (a test pins its `me.role` branch; piece 6 redoes identity).
+- A prototype of exactly this breaks these tests, which the piece updates (no others): in
+  `tests/test_aws_assist_accounts_3.py`, `test_memory_store_create_session_for_admin_returns_admin`,
+  `test_login_admin_returns_submitted_name_admin_true_and_cookie`, `test_api_me_admin_session_returns_null_name`;
+  `tests/test_aws_assist_frontend_1.py::test_cookie_login_secure_only_when_setting_is_1` (its `_login` helper, also used
+  by the logout test, which still passes, logs in as an account created in the store); `tests/test_aws_assist_ui_learners.py::test_admin_can_create_list_disable_learner` and
+  `test_admin_can_add_learner_and_token_is_returned` (rows have `role`); `tests/test_aws_assist_ui_store.py::`
+  `test_models_expose_expected_fields`; and the stub stores in `tests/test_aws_assist_ui_errors.py` take `role`.
+- Tests (`tests/test_aws_assist_frontend_2.py`): login and `/api/me` per role, sessions ending on disable/reset/
+  demotion, 409 on self, the machine token refused at login, the schema lines, the `up.sh` cookie rule.
 
 ## Piece 3: The tutor and its store hold up
 

@@ -4,7 +4,7 @@ Design: [`docs/aws-assist-frontend.md`](../../docs/aws-assist-frontend.md) · Ba
 
 | Piece | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- |
-| 1: HTTPS or nothing | | | | planned |
+| 1: HTTPS or nothing | 058-aws-assist-frontend-piece-1-https | #466, #471, #473 | #474 | merged |
 | 2: Admins are accounts | | | | planned |
 | 3: The tutor and its store hold up | | | | planned |
 | 4: The page builds from TypeScript | | | | planned |
@@ -30,8 +30,14 @@ Status is one of: `planned`, `building` (the run has started), `in review` (the 
 
 ## Next
 
-Start piece 1 (design merged #463, epic branch created, `base:` line #464, piece 1 prototyped).
+Start piece 2 (prototyped; its section names the tests it updates).
 
 ## Deviations and follow-ups
 
-None yet.
+- Piece 1 (feature 058): prototyped before planning (6 tests + 1 README pin, all named), planned once, built in three
+  phases (#467, #468, #469). Deviations: the manifest placeholder rides the existing `sed`, repository-root paths kept,
+  the deploy tests reuse the existing fake kubectl, the README test reads `aws-assist-ui/README.md`. Gitleaks flagged
+  the made-up invalid ARN in the tests, then the build log that quoted it: both fingerprints in `.gitleaksignore`
+  (#470, #472), verified again (#471, #473). Review concern taken into piece 2: the cookie is `Secure` for any ARN, even
+  when no public Service is applied. Not covered by checks: a real NLB with an ACM certificate (needs a certificate and
+  DNS). Whole Python suite: 1343.
