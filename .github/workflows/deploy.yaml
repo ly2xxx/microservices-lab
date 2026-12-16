@@ -256,6 +256,14 @@ jobs:
         working-directory: s3-storage
         run: npm test
 
+      - name: Install test dependencies (aws-assist-ui web)
+        working-directory: aws-assist-ui/web
+        run: npm ci
+
+      - name: Test aws-assist-ui web
+        working-directory: aws-assist-ui/web
+        run: npm test
+
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:

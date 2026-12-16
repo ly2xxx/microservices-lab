@@ -64,3 +64,17 @@ Deviations:
   vm context. The test reads it with `vm.runInContext("COLUMN_ORDER", ctx)` (load.ts stays exactly as planned).
 - The tests assert exact values (`"boom (request req-1)"`, `"Could not load learners: no"`, `whoLabel` `"admin"`, the
   full token message) besides the plan's weaker checks, which they keep. Stricter, nothing removed.
+
+## Phase 4: Run the web tests in CI
+
+Status: done. Files: `.github/workflows/deploy.yaml`, `tests/test_aws_assist_frontend_5.py`.
+
+The deploy workflow installs and runs `aws-assist-ui/web`'s tests (`npm ci`, `npm test`) right after the s3-storage
+test step, so the strict build and the 18 page tests run in CI. The Python test pins both steps and their order.
+
+Commands:
+- `python3 ../.github/actions/sdlc-stage/sdlc_stage.py verify --test-command "$TEST" --feature 062-aws-assist-frontend-piece-5-strict --phase 4 --full`: **Result: PASSED** (whole suite, Phases 1 to 4 all passed).
+- `python -m pytest -q tests/`: 1433 passed, 11 skipped (1423 before, minus piece 4's removed scope test, plus 11 new).
+- `npm --prefix aws-assist-ui/web ci` and `npm --prefix aws-assist-ui/web test`: exit 0, 18 page tests pass, the page matches the build.
+
+Deviations: none. (The workflow test also checks that no other step sits between `Test s3-storage` and the new steps.)
