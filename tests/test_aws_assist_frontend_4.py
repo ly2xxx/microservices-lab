@@ -90,3 +90,40 @@ def test_build_mjs_order_and_replacer():
     assert 'const ORDER = ["errors", "layout", "tutor", "accounts", "drawers", "main"];' in text
     assert 'replace("/*@app*/", () =>' in text
     assert not re.search(r"^\s*export\b", text, re.M)  # a CLI: it exports nothing
+
+
+# ---------------------------------------------------------------- phase 2: all six sources
+
+DECLARATIONS = {
+    "errors": ["learnerListError", "errorText"],
+    "layout": ["COLUMN_ORDER", "COLUMN_TITLES", "NODE_WIDTH", "NODE_HEIGHT", "COLUMN_GAP", "ROW_GAP", "MARGIN", "HEADER",
+               "SVG_NS", "layout", "neighbours", "graphForRegion", "subtitle", "shorten",
+               "nodeAnchorText", "regionOfNode"],
+    "tutor": ["chatVisible", "showChat", "ANSWER_SECTIONS", "progressRows", "ANSWER_SECTION_KEYS", "toolCitations",
+              "hasContent", "answerSections", "practiceVisibility", "conversationMode", "canExplain", "checkResultText",
+              "explainQuestion"],
+    "accounts": ["loginView", "whoLabel", "viewAsQuery", "viewAsOptions", "viewAsVisibility", "viewAsBannerText",
+                 "applyViewAs", "populateViewAs", "selectedLearnerName", "learnerQuery", "tokenMessage",
+                 "tokenConfirm", "tokenPath", "newTokenButtonLabel", "applyTokenReset", "requestNewToken"],
+    "drawers": ["setDrawerOpen", "closeAdminDrawer", "closeHistoryDrawer", "openAdminDrawer", "openHistoryDrawer"],
+}
+TOP_LEVEL = re.compile(r"^(?:async function|function|const) (\w+)", re.M)
+
+
+def test_all_sources_are_global_scripts_in_approved_order():
+    assert list(DECLARATIONS) + ["main"] == ORDER
+    for name in ORDER:
+        assert (WEB / "src" / f"{name}.ts").is_file(), name
+        text = _source(name)
+        _assert_global_script(text)
+        if name in DECLARATIONS:
+            # every approved declaration is here, top level, in today's order
+            found = [n for n in TOP_LEVEL.findall(text)]
+            assert found == DECLARATIONS[name], (name, found)
+    accounts = _source("accounts")
+    declare = "declare function api(path: string, options?: any): Promise<any>;"
+    assert declare in accounts
+    assert accounts.index(declare) < accounts.index("async function requestNewToken(")
+    main = _source("main")
+    assert 'if (typeof document !== "undefined") {' in main
+    assert TOP_LEVEL.findall(main) == []  # only the one guarded block at top level
