@@ -108,6 +108,35 @@ function applyTokenReset(learner: LearnerRow, token: string): { message: string;
   return { message: tokenMessage(learner.name, token), learner: { name: learner.name, disabled: false } };
 }
 
+// The header's identity chip: who is logged in, their role, and, while an admin views as a learner, that read-only
+// view (the name stays the account's own; the nameless machine credential is "admin"). Nobody logged in: null.
+function identityChip(
+    me: Me | null | undefined,
+    viewAs: string | null | undefined
+): { name: string; role: string; readOnly: boolean } | null {
+    if (!me || whoLabel(me) === "") return null;
+    const name = me.name || whoLabel(me);
+    if (me.admin && viewAs) return { name, role: viewAsBannerText(viewAs), readOnly: true };
+    return { name, role: me.admin ? "Admin" : "Learner", readOnly: false };
+}
+
+const SESSION_ENDED = "Your session ended. Log in again.";
+
+// What the login card says when a request answers 401: nothing on a first visit, SESSION_ENDED once someone was in.
+function loginMessage(me: Me | null | undefined, status: number): string {
+    return status === 401 && whoLabel(me) !== "" ? SESSION_ENDED : "";
+}
+
+// An account's role as the admin's list shows it.
+function roleLabel(role: string | null | undefined): string {
+    return role === "admin" ? "Admin" : "Learner";
+}
+
+// The admin's own row: no Disable or New token (the server answers 409 to both).
+function isOwnRow(me: Me | null | undefined, learner: LearnerRow): boolean {
+    return !!me && !!me.admin && typeof me.name === "string" && me.name === learner.name;
+}
+
 // The page passes its api(); the default names the one main.ts defines (types only: nothing is emitted for this).
 declare function api(path: string, options?: any): Promise<any>;
 async function requestNewToken(name: string, confirmFn: (message: string) => boolean = confirm, apiFn = api) {

@@ -480,6 +480,29 @@ function newTokenButtonLabel(learner) {
 function applyTokenReset(learner, token) {
     return { message: tokenMessage(learner.name, token), learner: { name: learner.name, disabled: false } };
 }
+// The header's identity chip: who is logged in, their role, and, while an admin views as a learner, that read-only
+// view (the name stays the account's own; the nameless machine credential is "admin"). Nobody logged in: null.
+function identityChip(me, viewAs) {
+    if (!me || whoLabel(me) === "")
+        return null;
+    const name = me.name || whoLabel(me);
+    if (me.admin && viewAs)
+        return { name, role: viewAsBannerText(viewAs), readOnly: true };
+    return { name, role: me.admin ? "Admin" : "Learner", readOnly: false };
+}
+const SESSION_ENDED = "Your session ended. Log in again.";
+// What the login card says when a request answers 401: nothing on a first visit, SESSION_ENDED once someone was in.
+function loginMessage(me, status) {
+    return status === 401 && whoLabel(me) !== "" ? SESSION_ENDED : "";
+}
+// An account's role as the admin's list shows it.
+function roleLabel(role) {
+    return role === "admin" ? "Admin" : "Learner";
+}
+// The admin's own row: no Disable or New token (the server answers 409 to both).
+function isOwnRow(me, learner) {
+    return !!me && !!me.admin && typeof me.name === "string" && me.name === learner.name;
+}
 async function requestNewToken(name, confirmFn = confirm, apiFn = api) {
     if (!confirmFn(tokenConfirm(name)))
         return null;
