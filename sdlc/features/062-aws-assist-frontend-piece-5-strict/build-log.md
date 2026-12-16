@@ -1,0 +1,26 @@
+# Build log: 062-aws-assist-frontend-piece-5-strict
+
+## Phase 1: Add global types and strict-ready annotations
+
+Status: done. Files: `aws-assist-ui/web/src/types.ts` (new), `src/errors.ts`, `src/layout.ts`, `src/tutor.ts`,
+`src/accounts.ts`, `src/drawers.ts`, `src/main.ts`, `tests/test_aws_assist_frontend_5.py` (new),
+`tests/test_aws_assist_frontend_4.py`, `tests/test_aws_assist_companion_2.py`, `tests/test_aws_assist_workspace_1.py`,
+`tests/test_aws_assist_workspace_3.py`.
+
+`types.ts` declares the routes' JSON (and the `Document.getElementById` overload) as a global, types-only script, and
+every function in the six sources now has typed parameters, with `!` and `as` casts where strict mode will need them;
+`tsc` still emits the same JavaScript, so `aws-assist-ui/index.html` is unchanged. The piece-4 scope test and its
+`NAMED` set are gone, and the three named source-text tests expect the typed `anchorNode` or read `api` from the built
+page.
+
+Commands:
+- `python3 ../.github/actions/sdlc-stage/sdlc_stage.py verify --test-command "$TEST" --feature 062-aws-assist-frontend-piece-5-strict --phase 1`: **Result: PASSED** (Verify block: 20 passed; `npm --prefix aws-assist-ui/web test` exit 0, "aws-assist-ui/index.html matches the build").
+- `npm --prefix aws-assist-ui/web run build` then `git status`: `aws-assist-ui/index.html` unchanged.
+
+Deviations:
+- The plan lists `regionOfNode`'s new iteration `(data && data.graphs as Graph[]) || []` under `accounts.ts`;
+  `regionOfNode` is in `layout.ts` (a phase target), so it changed there.
+- `test_types_ts_is_global_script_with_required_interfaces` also checks `Message.quiz_choice` is `string | null` and
+  `ApiError extends Error`; `test_accounts_ts_has_no_generic_query_selector` also checks the call text the existing
+  tests match and the `declare function api` line; `test_build_order_does_not_include_types` also checks the six names.
+  Stricter than the plan, nothing removed.

@@ -87,7 +87,7 @@ def test_anchor_node_shows_the_docked_chat_without_switching_views():
       return {chat: chat.hidden, scrolled: chat.scrolled, focused: question.focused, diagram: diagramView.hidden};
     })()""")
     assert out == {"chat": False, "scrolled": True, "focused": True, "diagram": False}
-    anchor = _web_source()[_web_source().index("async function anchorNode(node)"):]
+    anchor = _web_source()[_web_source().index("async function anchorNode(node: GraphNode)"):]
     anchor = anchor[:anchor.index("\n  }\n")]
     assert 'newConversation("learn", node.label, node.id)' in anchor and "showChat(document)" in anchor
     assert "showView" not in anchor
