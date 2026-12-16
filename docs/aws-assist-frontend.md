@@ -1,0 +1,169 @@
+# AWS assist front-end: safe logins, named admins, a TypeScript page that says who you are
+
+A quality run on `main` (991aaf3) scored the repository 47/100. The AWS assist UI is open over plain HTTP with the
+LiteLLM master key as its admin password, admin sessions outlive a key rotation, seven bugs sit in the tutor and its
+store, and the page is 970 lines of untyped script that can only say "admin", never who. This epic fixes the exposure
+and the admin model first, then the bugs, then moves the page to TypeScript and gives it one bar that always shows who
+is logged in, in a new look. Seven pieces, in order.
+
+## Rules for every piece
+
+- **Who may do what**: an *account* is a row in `learners` with a `role`, `learner` or `admin` (piece 2). A learner
+  uses the tutor; an admin manages accounts and views a learner's history read-only, never the tutor. `ASSIST_UI_TOKEN`
+  stays a machine credential only (Basic `admin:<token>` from aws-assist-tools and aws-assist-mcp); from piece 2 it
+  never starts a page session. `/api/me` stays `{"name", "admin"}`: a named admin is `{"name": "victor", "admin":
+  true}`, the machine credential `{"name": null, "admin": true}`. No `role` field on `/api/me`.
+- **Exposure**: a public load balancer only with TLS (piece 1). No certificate, no public load balancer, in any profile.
+- **The page** (pieces 4-7): TypeScript sources in `aws-assist-ui/web/src/*.ts` are global scripts (no `import`/
+  `export`); `aws-assist-ui/web/build.mjs` inlines the compiled JS into the template `aws-assist-ui/web/index.html` and
+  writes `aws-assist-ui/index.html`, which stays committed and served as today (one self-contained page, no
+  `<script src>`, no `<link href>`, no CDN, no web font). Never edit `aws-assist-ui/index.html` by hand. Element ids
+  stay unless a piece renames them.
+- **Tests**: pytest under `tests/`, offline, no database or network; each piece adds
+  `tests/test_aws_assist_frontend_<n>.py`. From piece 5, page tests in TypeScript under `aws-assist-ui/web/test/`.
+  An existing test changes only where it pins behaviour the piece changes, and the piece names it. Before handing
+  back, a piece runs `python -m pytest -q` (and from piece 4 `npm --prefix aws-assist-ui/web ci` and
+  `npm --prefix aws-assist-ui/web test`) and logs the results: the pipeline's whole-suite command runs only npm tests.
+- **Look and feel** ("survey sheet", piece 7; earlier pieces keep today's styles): the diagram sits on dot-grid paper
+  (1px dots every 16px in `--rule`), the one bold element; everything else is quiet, split by 1px rules, not cards.
+  Tokens, light / dark: `--paper` #f3f5f4 / #121a1e, `--panel` #ffffff / #18232a, `--ink` #18242b / #e4ece9,
+  `--graphite` #5e6b72 / #93a3a8, `--rule` #d5dcd9 / #2a3940, `--signal` #1f6f8b / #5fb4cf, `--alert` #b4232c /
+  #ff7a80. Type: `Seravek, "Gill Sans Nova", Ubuntu, Calibri, "DejaVu Sans", sans-serif`, 15px base, scale 12/13/15/
+  19/24, sentence case (no uppercase labels), monospace only for a shown token. Spacing on 4px; radius 4px controls,
+  10px the login card, drawers flush; one shadow, drawers and the login card only; focus 2px `--signal` outline offset
+  2px; motion only the drawer's 160ms slide, none under `prefers-reduced-motion`. The per-kind diagram colours
+  (`--internet` ... `--eks_cluster`) and the SVG geometry never change.
+- **Never in scope**: the pod inspector's and LiteLLM console's exposure, multi-replica deploys, a bundler or
+  framework, web fonts, new Python dependencies.
+
+## Facts the plan must not guess
+
+Read from the code on 2026-12-16.
+
+- `aws-assist-ui/app.py`: `_check_credentials(settings, store, name, password) -> Auth(learner, admin, valid)` treats
+  any name + `settings.token` as admin; `_login()` answers `{"name": <submitted>, "admin": true}` for it and calls
+  `store.create_session(None, True)`; cookie `aws_assist_session=<t>; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200`
+  (same flags on the logout clear). `/api/me` without credentials: `{"name": null, "admin": false}`.
+- `aws-assist-ui/store.py`: `Store.session(token)` returns `(None, True)` for any unexpired admin row;
+  `create_learner(name) -> (Learner, token)`, `reset_token`, `disable_learner`, `list_learners`, `questions_today`,
+  `record_quiz(learner_id, domain, service, quiz_correct, quiz_total)` (absolute values). `models.Learner`: `id, name,
+  disabled, created_at`. `schema.sql`: `sessions.learner_id` nullable, `CHECK (admin OR learner_id IS NOT NULL)`.
+- Tests pinning the admin's master-key session (piece 2 updates them): `tests/test_aws_assist_accounts_3.py::`
+  `test_memory_store_create_session_for_admin_returns_admin`, `test_login_admin_returns_submitted_name_admin_true_and_cookie`,
+  `test_api_me_admin_session_returns_null_name`.
+- `aws-assist-ui/deploy/up.sh`: dev + token applies `deploy/public.yaml` (internet-facing NLB, port 80, plain HTTP) and
+  prints `http://<host>/`; production or no token deletes Service `aws-assist-ui-public`. `aws-assist-ui.yaml`:
+  `replicas: 1`, memory 48Mi request / 128Mi limit. `deploy.yaml` passes `AWS_ASSIST_UI_TOKEN` = `LITELLM_MASTER_KEY`.
+- NLB TLS (aws-load-balancer-controller v3.7.1, chart 3.7.1 in `platform/aws-load-balancer-controller-up.sh`; its
+  `docs/guide/service/annotations.md`): `service.beta.kubernetes.io/aws-load-balancer-ssl-cert: <ACM ARN>`,
+  `aws-load-balancer-ssl-ports: "443"`, `aws-load-balancer-ssl-negotiation-policy: ELBSecurityPolicy-TLS13-1-2-2021-06`.
+- The page today: one `<script>` in `aws-assist-ui/index.html`; tests run it with `node -e` through `_node` helpers
+  that take `re.search(r"<script>(.*?)</script>", ...)` (`tests/test_aws_assist_ui_app.py`, `_companion_2`,
+  `_accounts_4`, `_workspace_1/3/4`). `canExplain(me)` reads `me.role`, which the server never sends.
+- TypeScript (prototype, installed `node_modules/typescript`): `typescript` 7.0.2 and `@types/node` 22.20.8 pinned
+  exactly; `"type": "module"`; `tsc -p .` with `target ES2022`, `lib ["ES2022","DOM"]`, `rootDir src`, `outDir dist`
+  compiles global scripts and re-prints them (4-space indent, `"use strict"` first). With `strict: false` today's script
+  has 76 errors (36 TS2339 element types, 36 TS2554 optional arguments). The compiled page passes every test except 5
+  that match source text: `test_aws_assist_accounts_2.py::test_view_as_page_wires_api_paths_and_change_listener`,
+  `test_aws_assist_companion_2.py::test_anchor_node_focuses_question_and_sets_status`,
+  `test_aws_assist_workspace_1.py::test_api_copies_x_request_id_header_on_error`,
+  `test_aws_assist_workspace_3.py::test_anchor_node_shows_the_docked_chat_without_switching_views`,
+  `test_aws_assist_workspace_4.py::test_drawer_wiring_in_source`. Page tests: `tsconfig.test.json` (`module`/
+  `moduleResolution` `nodenext`, `types ["node"]`), a loader doing `vm.runInThisContext` of the compiled page script,
+  run with `node --test 'dist/test/**/*.test.js'` (node 22 rejects a directory argument).
+
+## Done
+
+Nothing yet.
+
+## Piece 1: HTTPS or nothing
+
+The page is public only over HTTPS; without a certificate it is reached with port-forward.
+
+- `up.sh`: new env `AWS_ASSIST_UI_CERT_ARN`, validated `^arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/[A-Za-z0-9-]+$`
+  (else exit 2). dev + token + ARN: apply `public.yaml` with port 443 → 8080 and the three TLS annotations (ARN
+  substituted from `__CERT_ARN__`), print `https://<host>/`. Otherwise delete `aws-assist-ui-public` and print the
+  port-forward line; dev + token without ARN also emits a `::warning::` that no certificate means no public URL.
+- The session cookie gets `; Secure` (set and clear) when `ASSIST_UI_SECURE_COOKIE=1`: a `Settings.secure_cookie`
+  bool; the manifest sets it from `__SECURE_COOKIE__` (`1` with an ARN, else `0`).
+- `deploy.yaml` passes `AWS_ASSIST_UI_CERT_ARN: ${{ vars.AWS_ASSIST_UI_CERT_ARN }}`. README: replace the plain-HTTP
+  caveat with the HTTPS setup (ACM certificate, DNS CNAME to the NLB) and the port-forward fallback.
+- Tests: up.sh with fake kubectl (ARN / no ARN / bad ARN, dev / production), the manifest values, the cookie flags.
+
+## Piece 2: Admins are accounts
+
+Each admin logs in with their own name and token, and the page knows who they are.
+
+- `schema.sql` (idempotent): `ALTER TABLE learners ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'learner'
+  CHECK (role IN ('learner','admin'))`; `DELETE FROM sessions WHERE learner_id IS NULL` (old master-key sessions).
+  `Learner.role: str = "learner"`; `create_learner(name, role="learner")` in both stores.
+- `_check_credentials`: an account's name + token; `admin` is `role == "admin"`. The machine token stays valid for
+  Basic requests but `POST /api/login` refuses it (401 `{"error": "invalid credentials"}`). Admin sessions store the
+  account id; `session()` re-reads the account every time (disabled, deleted or demoted ends it).
+- `POST /api/admin/learners` takes optional `"role"` (`learner` default; else 400 `{"error": "invalid role"}`);
+  `GET /api/admin/learners` rows add `"role"`. An admin cannot disable or reset their own account: 409
+  `{"error": "cannot change your own account"}`. MCP `create_learner(name, role="learner")`. README: create the first
+  admin with the machine credential through port-forward or the MCP tool.
+- Page: `canExplain(me)` drops `me.role`; the session bar shows the admin's name.
+- Tests: login, `/api/me`, sessions ending on disable/reset, 409 on self, machine token refused at login.
+
+## Piece 3: The tutor and its store hold up
+
+Seven failures found by the quality run stop happening.
+
+- `tutor._parse_tool_plan`: non-JSON content or non-list `calls` → empty `ToolPlan()`. `mcptools.call_tool` raises
+  `ToolUnavailable` only when the server can't be reached; a tool error or non-JSON result returns
+  `{"error": "<first 200 chars>"}` for that call, and `_execute_tool_plan` keeps the other results.
+- `app._ask`: one `threading.Lock` per learner id held from the daily-limit check to the stored message (one
+  replica), so parallel asks can't pass the limit. `Store.add_quiz_result(learner_id, domain, service, correct)`
+  increments in SQL (`ON CONFLICT ... quiz_total = progress.quiz_total + 1`); `_quiz` uses it.
+- `get_graph`: a failed collect is remembered for 30 s (`GRAPH_RETRY_SECONDS`) and the last good graph is returned
+  meanwhile; collect runs outside the lock, one at a time.
+- `graph._fetch_network_interfaces`: on `InvalidNetworkInterfaceID.NotFound` retry one id at a time, skipping missing.
+- Memory limit 256Mi, request 96Mi.
+- Tests: one per failure in `tests/test_aws_assist_frontend_3.py`.
+
+## Piece 4: The page builds from TypeScript
+
+The same page, now compiled from type-checked TypeScript.
+
+- `aws-assist-ui/web/`: `package.json` (`"type": "module"`, devDependencies exactly `typescript` 7.0.2,
+  `@types/node` 22.20.8; scripts `build` = `tsc -p . && node build.mjs`, `test` = `tsc -p . && node build.mjs --check`),
+  `package-lock.json`, `tsconfig.json` (as the Facts, `strict: false`), `index.html` (today's markup with the script
+  replaced by `/*@app*/`), `build.mjs` (concatenates `dist/*.js` in a fixed listed order into `/*@app*/`; `--check`
+  exits 1 when `../index.html` differs), `.gitignore` for `node_modules` and `dist`.
+- `src/`: today's script split by area (`errors.ts`, `layout.ts`, `tutor.ts`, `accounts.ts`, `drawers.ts`, `main.ts`
+  for the DOM wiring), behaviour unchanged; fix the 76 errors with element casts and optional parameters only.
+- Update the 5 source-text tests in the Facts to read the `.ts` sources; Dockerfile and `.dockerignore` unchanged.
+- Tests: `tests/test_aws_assist_frontend_4.py`: the committed page equals a fresh build (skip without node_modules
+  unless `CI`), no `<script src>`, the package pins.
+
+## Piece 5: Strict types and page tests
+
+The page's data has types, and its logic has tests in TypeScript.
+
+- `tsconfig.json` `strict: true`. `src/types.ts`: `Me`, `Graph`, `GraphNode`, `Edge`, `Conversation`, `Message`,
+  `Answer`, `LearnerRow` matching the routes' JSON; `api<T>(path, options): Promise<T>`.
+- `test/load.ts` and `test/*.test.ts` for the pure functions (layout, neighbours, chatVisible, errorText, whoLabel,
+  tokenMessage, learnerListError); `npm test` also runs them. `deploy.yaml` runs `npm ci` and `npm test` in
+  `aws-assist-ui/web` beside the other npm tests.
+
+## Piece 6: Who is logged in
+
+One bar always says who you are, and login and logout behave predictably.
+
+- Merge `#session-bar` into the one header. `#whoami` becomes `#identity`, a chip: learner `alice` + `Learner`;
+  admin `victor` + `Admin`; while viewing as, `Viewing as bob (read-only)` with a `#view-as-stop` button. Pure
+  `identityChip(me, viewAs) -> {name, role, readOnly}`.
+- Login: a centred `#login` card, heading `Log in to AWS Assist`, fields Name and Token; any 401 after login returns
+  to it with `Your session ended. Log in again.`; logout clears every view.
+- Admin drawer: `Add` takes a role (`#learner-role`); each row shows the role; own row has no Disable/New token.
+- Tests: `identityChip`, the markup, the 401 flow.
+
+## Piece 7: Survey-sheet look
+
+The whole page in the look and feel above, light and dark.
+
+- Replace the `<style>` tokens and rules with the rule's tokens; dot-grid `#diagram-wrap`; rules between panels;
+  login card, drawers, chat answers (left `--signal` bar), `.answer h3` in sentence case.
+- Tests: tokens present in both schemes, no uppercase transform, reduced-motion rule, per-kind colours unchanged.
