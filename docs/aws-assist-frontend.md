@@ -83,6 +83,15 @@ Read from the code on 2026-12-16.
   READMEs describe HTTPS. Tests: `tests/test_aws_assist_frontend_1.py` (its `test_cookie_` tests log in with the master
   key), `tests/test_aws_assist_frontend_1_docs.py`; `.gitleaksignore` lists that file's made-up invalid ARN.
   Whole suite: 1343.
+- **Piece 2** (PR #481, feature 059): `learners.role` (`learner` default, or `admin`; schema `ALTER ... CHECK`) and
+  `Learner.role`; `create_learner(name, role="learner")` in both stores (`_check_role`, `ValueError`). An account's name
+  + token authenticates it with `admin = role == "admin"`; `POST /api/login` answers 401 to the machine credential, which
+  stays Basic-only (`/api/me` `{"name": null, "admin": true}`). `session()` re-reads the account every call and ends the
+  session when it is gone, disabled or its role differs from the session's flag; `schema.sql` deletes account-less
+  sessions. `POST /api/admin/learners` takes optional `role` (400 `invalid role`), list rows carry `role`, and a named
+  admin gets 409 `cannot change your own account` on their own disable/token. MCP `create_learner(name, role)`; the
+  README's "The first admin" section; `up.sh` sets `ASSIST_UI_SECURE_COOKIE=1` only when it applies the public Service.
+  Tests: `tests/test_aws_assist_frontend_2.py`. Whole suite: 1373.
 
 ## Piece 1: HTTPS or nothing
 
@@ -143,19 +152,32 @@ Each admin logs in with their own name and token, and the page knows who they ar
 
 ## Piece 3: The tutor and its store hold up
 
-Seven failures found by the quality run stop happening.
+Seven failures found by the quality run stop happening. A prototype of exactly this breaks no existing test.
 
-- `tutor._parse_tool_plan`: non-JSON content or non-list `calls` → empty `ToolPlan()`. `mcptools.call_tool` raises
-  `ToolUnavailable` only when the server can't be reached; a tool error or non-JSON result returns
-  `{"error": "<first 200 chars>"}` for that call, and `_execute_tool_plan` keeps the other results.
-- `app._ask`: one `threading.Lock` per learner id held from the daily-limit check to the stored message (one
-  replica), so parallel asks can't pass the limit. `Store.add_quiz_result(learner_id, domain, service, correct)`
-  increments in SQL (`ON CONFLICT ... quiz_total = progress.quiz_total + 1`); `_quiz` uses it.
-- `get_graph`: a failed collect is remembered for 30 s (`GRAPH_RETRY_SECONDS`) and the last good graph is returned
-  meanwhile; collect runs outside the lock, one at a time.
-- `graph._fetch_network_interfaces`: on `InvalidNetworkInterfaceID.NotFound` retry one id at a time, skipping missing.
-- Memory limit 256Mi, request 96Mi.
-- Tests: one per failure in `tests/test_aws_assist_frontend_3.py`.
+- `tutor._parse_tool_plan`: content that is not JSON, or `calls` that is not a list → empty `ToolPlan()` (today a
+  `json.JSONDecodeError` or `TypeError` escapes).
+- `mcptools.call_tool` raises `ToolUnavailable` only when the server can't be reached or times out. A result with
+  `isError`, no content or non-JSON text returns `{"error": <first 200 characters>}` (`ERROR_CHARS = 200`, a helper
+  `_result_dict(result)`), so `_execute_tool_plan` keeps the other calls' evidence. Update the module docstring.
+- `app._ask`: one `threading.Lock` per learner id (a dict of locks inside `make_handler`, guarded by its own lock)
+  held from the `questions_today` check to the stored message (one replica), so parallel asks can't pass the limit;
+  the body after the lock moves into `_ask_locked(learner, conversation, question)`.
+- `Store.add_quiz_result(learner_id, domain, service, correct: bool)`: Postgres `INSERT ... VALUES (..., <1 or 0>, 1,
+  now()) ON CONFLICT (learner_id, domain, service) DO UPDATE SET quiz_correct = progress.quiz_correct +
+  EXCLUDED.quiz_correct, quiz_total = progress.quiz_total + 1, last_seen = now()`; `MemoryStore` the same under a
+  `threading.Lock`. `_quiz` calls it instead of reading progress and calling `record_quiz`. `record_quiz` stays (tests
+  and the MCP tests seed progress with it).
+- `get_graph` (the tutor's graph, not the `/api/graph` route, which is unchanged): a fresh cached graph is returned
+  at once; after a failed collect it keeps returning the last good graph (`{"graphs": []}` if none) for
+  `GRAPH_RETRY_SECONDS = 30.0` before trying again (`cache["failed_at"]`); it takes the existing collect `lock` with
+  `acquire(blocking=False)`, so while any collect runs it answers with the last good graph instead of waiting.
+- `graph._fetch_network_interfaces`: when the batch `DescribeNetworkInterfaces` fails with `AwsError` code
+  `InvalidNetworkInterfaceID.NotFound`, ask one id at a time and skip the ids that fail with that code; any other error
+  still goes to `_guarded`.
+- `deploy/aws-assist-ui.yaml`: memory request 96Mi, limit 256Mi (cpu unchanged).
+- Review follow-up from piece 2: tests that `PostgresStore.verify_token`, `disable_learner`, `reset_token` and
+  `session` return the row's `role` (a fake `_tx` cursor returning dict rows, as `dict_row` does).
+- Tests: one or more per failure in `tests/test_aws_assist_frontend_3.py`.
 
 ## Piece 4: The page builds from TypeScript
 

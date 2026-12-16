@@ -5,7 +5,7 @@ Design: [`docs/aws-assist-frontend.md`](../../docs/aws-assist-frontend.md) · Ba
 | Piece | Feature | Issue | Pull request | Status |
 | :-- | :-- | :-- | :-- | :-- |
 | 1: HTTPS or nothing | 058-aws-assist-frontend-piece-1-https | #466, #471, #473 | #474 | merged |
-| 2: Admins are accounts | | | | planned |
+| 2: Admins are accounts | 059-aws-assist-frontend-piece-2-admins | #476 | #481 | merged |
 | 3: The tutor and its store hold up | | | | planned |
 | 4: The page builds from TypeScript | | | | planned |
 | 5: Strict types and page tests | | | | planned |
@@ -30,7 +30,7 @@ Status is one of: `planned`, `building` (the run has started), `in review` (the 
 
 ## Next
 
-Start piece 2 (prototyped; its section names the tests it updates).
+Start piece 3 (prototyped: it breaks no existing test).
 
 ## Deviations and follow-ups
 
@@ -41,3 +41,10 @@ Start piece 2 (prototyped; its section names the tests it updates).
   (#470, #472), verified again (#471, #473). Review concern taken into piece 2: the cookie is `Secure` for any ARN, even
   when no public Service is applied. Not covered by checks: a real NLB with an ACM certificate (needs a certificate and
   DNS). Whole Python suite: 1343.
+- Piece 2 (feature 059): prototyped (the 10 tests it updates named in the design), planned once, built in four phases
+  (#477 to #480), verified and scanned clean on the first run. Deviations: Postgres rows are `dict_row` dicts, so
+  `Learner(**row)` rather than the plan's `row[4]` (the test's fake cursor returns dicts); the curl example's JSON has
+  spaces to match the plan's own README test; the README's login paragraphs and routes table were corrected to match.
+  Review: concerns 1 (`verify_token` dropping `role`) and 2 (Secure condition broader than dev) checked and not real
+  (`verify_token` keeps every column but the hash; `up.sh` accepts only dev or production); concern 3 (Postgres role
+  paths untested) taken into piece 3. Whole Python suite: 1373.
