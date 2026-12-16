@@ -53,6 +53,11 @@ def _check_name(name: str) -> None:
         raise ValueError("invalid learner name")
 
 
+def _check_role(role: str) -> None:
+    if role not in ("learner", "admin"):
+        raise ValueError("invalid role")
+
+
 def _check_mode(mode: str) -> None:
     if mode not in MODES:
         raise ValueError(f"invalid mode: {mode}")
@@ -61,7 +66,7 @@ def _check_mode(mode: str) -> None:
 class Store:
     """The history store's interface; every method is implemented by MemoryStore and PostgresStore."""
 
-    def create_learner(self, name: str) -> tuple[Learner, str]:
+    def create_learner(self, name: str, role: str = "learner") -> tuple[Learner, str]:
         raise NotImplementedError
 
     def list_learners(self) -> list[Learner]:
@@ -140,12 +145,14 @@ class MemoryStore(Store):
         self._message_ids = itertools.count(1)
         self._sessions: dict[str, tuple[int | None, bool, float]] = {}  # token hash -> (learner id, admin, expires)
 
-    def create_learner(self, name: str) -> tuple[Learner, str]:
+    def create_learner(self, name: str, role: str = "learner") -> tuple[Learner, str]:
         _check_name(name)
+        _check_role(role)
         if self.learner_by_name(name) is not None:
             raise DuplicateLearner(name)
         token = secrets.token_urlsafe(24)
-        learner = Learner(id=next(self._ids), name=name, disabled=False, created_at=datetime.now(timezone.utc))
+        learner = Learner(id=next(self._ids), name=name, disabled=False, created_at=datetime.now(timezone.utc),
+                          role=role)
         self._learners[learner.id] = learner
         self._token_hashes[learner.id] = _hash(token)
         return learner, token
@@ -296,13 +303,14 @@ class PostgresStore(Store):
             cur.execute("SELECT set_config('app.admin', %s, true)", ("on" if admin else "off",))
             yield cur
 
-    def create_learner(self, name: str) -> tuple[Learner, str]:
+    def create_learner(self, name: str, role: str = "learner") -> tuple[Learner, str]:
         _check_name(name)
+        _check_role(role)
         token = secrets.token_urlsafe(24)
         try:
             with self._tx(None, True) as cur:
-                cur.execute("INSERT INTO learners (name, token_sha256) VALUES (%s, %s) "
-                            "RETURNING id, name, disabled, created_at", (name, _hash(token)))
+                cur.execute("INSERT INTO learners (name, token_sha256, role) VALUES (%s, %s, %s) "
+                            "RETURNING id, name, disabled, created_at, role", (name, _hash(token), role))
                 row = cur.fetchone()
         except psycopg.errors.UniqueViolation as exc:
             raise DuplicateLearner(name) from exc
@@ -310,18 +318,18 @@ class PostgresStore(Store):
 
     def list_learners(self) -> list[Learner]:
         with self._tx(None, True) as cur:
-            cur.execute("SELECT id, name, disabled, created_at FROM learners ORDER BY name")
+            cur.execute("SELECT id, name, disabled, created_at, role FROM learners ORDER BY name")
             return [Learner(**row) for row in cur.fetchall()]
 
     def learner_by_name(self, name: str) -> Learner | None:
         with self._tx(None, True) as cur:
-            cur.execute("SELECT id, name, disabled, created_at FROM learners WHERE name = %s", (name,))
+            cur.execute("SELECT id, name, disabled, created_at, role FROM learners WHERE name = %s", (name,))
             row = cur.fetchone()
         return Learner(**row) if row else None
 
     def verify_token(self, name: str, token: str) -> Learner | None:
         with self._tx(None, True) as cur:
-            cur.execute("SELECT id, name, disabled, created_at, token_sha256 FROM learners WHERE name = %s", (name,))
+            cur.execute("SELECT id, name, disabled, created_at, role, token_sha256 FROM learners WHERE name = %s", (name,))
             row = cur.fetchone()
         if row is None or row["disabled"] or not hmac.compare_digest(row["token_sha256"], _hash(token)):
             return None
@@ -331,9 +339,9 @@ class PostgresStore(Store):
         with self._tx(None, True) as cur:
             # One statement: disabling also ends the learner's sessions.
             cur.execute("WITH updated AS (UPDATE learners SET disabled = true WHERE name = %s "
-                        "RETURNING id, name, disabled, created_at), "
+                        "RETURNING id, name, disabled, created_at, role), "
                         "ended AS (DELETE FROM sessions WHERE learner_id IN (SELECT id FROM updated)) "
-                        "SELECT id, name, disabled, created_at FROM updated", (name,))
+                        "SELECT id, name, disabled, created_at, role FROM updated", (name,))
             row = cur.fetchone()
         return Learner(**row) if row else None
 
@@ -342,9 +350,9 @@ class PostgresStore(Store):
         with self._tx(None, True) as cur:
             # One statement: a new token also ends the learner's sessions.
             cur.execute("WITH updated AS (UPDATE learners SET token_sha256 = %s, disabled = false WHERE name = %s "
-                        "RETURNING id, name, disabled, created_at), "
+                        "RETURNING id, name, disabled, created_at, role), "
                         "ended AS (DELETE FROM sessions WHERE learner_id IN (SELECT id FROM updated)) "
-                        "SELECT id, name, disabled, created_at FROM updated", (_hash(token), name))
+                        "SELECT id, name, disabled, created_at, role FROM updated", (_hash(token), name))
             row = cur.fetchone()
         return (Learner(**row), token) if row else None
 

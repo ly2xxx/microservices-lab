@@ -7,6 +7,7 @@ import hashlib
 import re
 import sys
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -44,7 +45,8 @@ def test_schema_sql_has_tables_constraints_and_learner_rows_policies():
 
 
 def test_models_expose_expected_fields():
-    assert set(models.Learner.model_fields) == {"id", "name", "disabled", "created_at"}
+    assert set(models.Learner.model_fields) == {"id", "name", "disabled", "created_at", "role"}
+    assert models.Learner(id=1, name="alice", disabled=False, created_at=datetime.now(timezone.utc)).role == "learner"
     assert set(models.Conversation.model_fields) == {"id", "learner_id", "mode", "title", "node_id", "created_at"}
     assert set(models.Message.model_fields) == {
         "id", "conversation_id", "learner_id", "question", "answer", "schema_version", "model", "prompt_tokens",

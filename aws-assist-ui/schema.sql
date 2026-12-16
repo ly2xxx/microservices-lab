@@ -78,3 +78,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at timestamptz NOT NULL,
     CHECK (admin OR learner_id IS NOT NULL)
 );
+
+ALTER TABLE learners ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'learner' CHECK (role IN ('learner','admin'));
+-- Sessions started with the machine credential (no account) end: only accounts start page sessions.
+DELETE FROM sessions WHERE learner_id IS NULL;
