@@ -71,6 +71,13 @@ def test_system_prompt_has_conditional_exam_fields_rule():
 INDEX = ROOT / "aws-assist-ui" / "index.html"
 
 
+def _web_source() -> str:
+    """The page's TypeScript sources joined in the build's order (the built page is tsc's re-print of them)."""
+    src = Path(__file__).resolve().parents[1] / "aws-assist-ui" / "web" / "src"
+    return "\n".join((src / f"{name}.ts").read_text(encoding="utf-8")
+                     for name in ("errors", "layout", "tutor", "accounts", "drawers", "main"))
+
+
 def _node(extra: str):
     if shutil.which("node") is None:
         if os.environ.get("CI"):
@@ -153,7 +160,7 @@ def test_index_html_has_anchor_node_and_no_explain_node():
 
 
 def test_anchor_node_focuses_question_and_sets_status():
-    html = INDEX.read_text(encoding="utf-8")
+    html = _web_source()
     assert 'document.getElementById("question").focus()' in html
     assert 'document.getElementById("ask-status").textContent = nodeAnchorText(node)' in html
     anchor = html[html.index("async function anchorNode(node)"):]

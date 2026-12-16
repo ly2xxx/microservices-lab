@@ -127,3 +127,22 @@ def test_all_sources_are_global_scripts_in_approved_order():
     main = _source("main")
     assert 'if (typeof document !== "undefined") {' in main
     assert TOP_LEVEL.findall(main) == []  # only the one guarded block at top level
+
+
+# ---------------------------------------------------------------- phase 3: the built page
+
+def test_built_page_has_single_inline_script_without_src_or_link():
+    page = PAGE.read_text(encoding="utf-8")
+    assert page.count("<script") == 1
+    assert page.count("</script>") == 1
+    assert "<script src" not in page
+    assert "<link" not in page
+    body = re.search(r"<script>(.*?)</script>", page, re.S).group(1)
+    assert body.startswith('\n"use strict";\n')
+    assert body.endswith("\n")
+    dist = WEB / "dist"
+    if not all((dist / f"{name}.js").is_file() for name in ORDER):
+        pytest.skip("no aws-assist-ui/web/dist: run npm --prefix aws-assist-ui/web run build")
+    stripped = [re.sub(r'^"use strict";\r?\n', "", (dist / f"{name}.js").read_text(encoding="utf-8"), count=1)
+                for name in ORDER]
+    assert body[1:-1] == '"use strict";\n' + "\n".join(stripped)

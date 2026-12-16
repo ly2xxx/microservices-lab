@@ -206,6 +206,13 @@ from test_aws_assist_ui_app import _node  # noqa: E402
 INDEX = ROOT / "aws-assist-ui" / "index.html"
 
 
+def _web_source() -> str:
+    """The page's TypeScript sources joined in the build's order (the built page is tsc's re-print of them)."""
+    src = Path(__file__).resolve().parents[1] / "aws-assist-ui" / "web" / "src"
+    return "\n".join((src / f"{name}.ts").read_text(encoding="utf-8")
+                     for name in ("errors", "layout", "tutor", "accounts", "drawers", "main"))
+
+
 def test_error_text_appends_request_id():
     out = _node('console.log(JSON.stringify([errorText({message: "boom", request_id: "abc12345"}), '
                 'errorText({message: "boom"}), errorText({message: "boom", request_id: ""}), errorText(new Error("plain"))]))')
@@ -213,9 +220,10 @@ def test_error_text_appends_request_id():
 
 
 def test_api_copies_x_request_id_header_on_error():
-    script = re.search(r"<script>(.*?)</script>", INDEX.read_text(encoding="utf-8"), re.S).group(1)
-    api_source = script[script.index("  async function api(path, options = {}) {"):]
+    script = _web_source()
+    api_source = script[script.index("  async function api(path, options: any = {}) {"):]
     api_source = api_source[:api_source.index("\n  }\n") + 4]
+    api_source = api_source.replace(": any", "")  # node runs it as JavaScript: drop the two type annotations
     probe = r"""
 const document = {getElementById: () => null, body: {classList: {add() {}}}};
 function showLogin() {}

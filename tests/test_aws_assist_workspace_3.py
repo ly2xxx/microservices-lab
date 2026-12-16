@@ -17,6 +17,13 @@ def _script() -> str:
     return re.search(r"<script>(.*?)</script>", _html(), re.S).group(1)
 
 
+def _web_source() -> str:
+    """The page's TypeScript sources joined in the build's order (the built page is tsc's re-print of them)."""
+    src = Path(__file__).resolve().parents[1] / "aws-assist-ui" / "web" / "src"
+    return "\n".join((src / f"{name}.ts").read_text(encoding="utf-8")
+                     for name in ("errors", "layout", "tutor", "accounts", "drawers", "main"))
+
+
 def _js(expr: str):
     result = subprocess.run(["node", "-e", _script() + f";console.log(JSON.stringify(({expr})));"],
                             capture_output=True, text=True, timeout=30)
@@ -80,7 +87,7 @@ def test_anchor_node_shows_the_docked_chat_without_switching_views():
       return {chat: chat.hidden, scrolled: chat.scrolled, focused: question.focused, diagram: diagramView.hidden};
     })()""")
     assert out == {"chat": False, "scrolled": True, "focused": True, "diagram": False}
-    anchor = _script()[_script().index("async function anchorNode(node)"):]
+    anchor = _web_source()[_web_source().index("async function anchorNode(node)"):]
     anchor = anchor[:anchor.index("\n  }\n")]
     assert 'newConversation("learn", node.label, node.id)' in anchor and "showChat(document)" in anchor
     assert "showView" not in anchor

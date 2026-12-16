@@ -42,3 +42,29 @@ non-blank line was lost or added; `main.ts` is the `if (typeof document !== "und
   "contains its approved declaration names"), and that `main.ts` has no other top-level declaration.
 - Two comment lines that sit just above `chatVisible` in the approved page (the first of them describes `errorText`)
   moved with `chatVisible` into `tutor.ts`, as "with the comments above it" says.
+
+## Phase 3: Build the committed page and move the five source-text tests
+
+**Status:** done. **Files:** `aws-assist-ui/index.html` (the output of `npm --prefix aws-assist-ui/web run build`),
+`tests/test_aws_assist_accounts_2.py`, `test_aws_assist_companion_2.py`, `test_aws_assist_workspace_1.py`,
+`test_aws_assist_workspace_3.py`, `test_aws_assist_workspace_4.py`, `tests/test_aws_assist_frontend_4.py`.
+
+The served page is now the build: one inline script, `"use strict";` then the six compiled files in `ORDER`. Each of
+the five tests that matched source text gets a `_web_source()` helper (the six `src/*.ts` joined in `ORDER`) and
+reads it in place of the page; their assertions are unchanged, and every test that runs the page with node still
+reads `aws-assist-ui/index.html`.
+
+- `sdlc_stage.py verify --feature 061-aws-assist-frontend-piece-4-the --phase 3`: PASSED (`npm ci`, `npm run build`,
+  78 passed; scope inside targets, no frozen file touched, contract matches the tag).
+- `python -m pytest -q tests/`: 1418 passed, 11 skipped.
+
+**Deviations:**
+- `test_api_copies_x_request_id_header_on_error` cuts `api()` out of the source and runs it with node, so with
+  `_web_source()` its locating string becomes `async function api(path, options: any = {}) {` (the source's
+  signature) and it removes the two `: any` annotations before running the cut-out code (node 22's `-e` runs
+  JavaScript). Its assertions are unchanged.
+- `test_anchor_node_shows_the_docked_chat_without_switching_views` still runs `showChat` on the built page (`_js`);
+  only its `anchorNode` slice reads `_web_source()`.
+- `test_built_page_has_single_inline_script_without_src_or_link` skips its last comparison, with the build
+  instruction, when `aws-assist-ui/web/dist` is missing (a checkout that has not built); the page-shape assertions
+  always run, and phase 4's freshness test builds and compares in every case.
