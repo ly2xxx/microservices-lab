@@ -2,10 +2,13 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
-import pytest  # noqa: F401
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "aws-assist-ui" / "web"
@@ -146,3 +149,76 @@ def test_built_page_has_single_inline_script_without_src_or_link():
     stripped = [re.sub(r'^"use strict";\r?\n', "", (dist / f"{name}.js").read_text(encoding="utf-8"), count=1)
                 for name in ORDER]
     assert body[1:-1] == '"use strict";\n' + "\n".join(stripped)
+
+
+# ---------------------------------------------------------------- phase 4: fresh, stale, "$", scope
+
+TAG = "sdlc/061-aws-assist-frontend-piece-4-the/approved"
+NAMED = {"tests/test_aws_assist_accounts_2.py", "tests/test_aws_assist_companion_2.py",
+         "tests/test_aws_assist_workspace_1.py", "tests/test_aws_assist_workspace_3.py",
+         "tests/test_aws_assist_workspace_4.py"}
+
+
+def test_committed_page_is_fresh():
+    npm = shutil.which("npm")
+    if npm is None and not os.environ.get("CI"):
+        pytest.skip("npm not on PATH")
+    if npm is None:
+        pytest.fail("npm must be on PATH when CI is set")
+    if not (WEB / "node_modules").exists():
+        subprocess.run(["npm", "--prefix", "aws-assist-ui/web", "ci"], cwd=ROOT, check=True)
+    before = PAGE.read_bytes()
+    result = subprocess.run(["npm", "--prefix", "aws-assist-ui/web", "test"], cwd=ROOT, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert PAGE.read_bytes() == before
+
+
+def _scratch_web(tmp_path, main_js=None):
+    """A copy of build.mjs with a one-script template and six tiny compiled files, in tmp_path/web."""
+    if shutil.which("node") is None:
+        pytest.skip("node not on PATH")
+    web = tmp_path / "web"
+    (web / "dist").mkdir(parents=True)
+    shutil.copy(WEB / "build.mjs", web / "build.mjs")
+    (web / "index.html").write_text("<script>\n/*@app*/</script>", encoding="utf-8")
+    for name in ORDER:
+        (web / "dist" / f"{name}.js").write_text(f'"use strict";\nconst {name}Value = 1;\n', encoding="utf-8")
+    if main_js is not None:
+        (web / "dist" / "main.js").write_text(main_js, encoding="utf-8")
+    return web
+
+
+def test_build_check_reports_stale_page(tmp_path):
+    web = _scratch_web(tmp_path)
+    (tmp_path / "index.html").write_text("stale", encoding="utf-8")
+    result = subprocess.run([shutil.which("node"), "build.mjs", "--check"], cwd=web, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "npm --prefix aws-assist-ui/web run build" in result.stderr
+    assert (tmp_path / "index.html").read_text(encoding="utf-8") == "stale"
+
+
+def test_build_replaces_placeholder_with_dollar_literal(tmp_path):
+    web = _scratch_web(tmp_path, main_js='"use strict";\nconst amount = "$1$&$\'";\n')
+    result = subprocess.run([shutil.which("node"), "build.mjs"], cwd=web, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    page = (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert 'const amount = "$1$&$\'";' in page
+    assert "/*@app*/" not in page
+
+
+def _git(*args):
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def test_only_named_existing_tests_changed():
+    result = _git("diff", "--name-only", TAG, "--", "tests")
+    assert result.returncode == 0, result.stderr
+    changed = {line for line in result.stdout.splitlines() if line.strip()}
+    allowed = NAMED | {"tests/test_aws_assist_frontend_4.py"}
+    assert changed <= allowed, changed - allowed
+    assert NAMED <= changed, NAMED - changed
+
+
+def test_dockerfile_and_dockerignore_unchanged_from_approved_tag():
+    result = _git("diff", "--exit-code", TAG, "--", "aws-assist-ui/Dockerfile", ".dockerignore")
+    assert result.returncode == 0, result.stdout + result.stderr
