@@ -81,14 +81,27 @@ Nothing yet.
 The page is public only over HTTPS; without a certificate it is reached with port-forward.
 
 - `up.sh`: new env `AWS_ASSIST_UI_CERT_ARN`, validated `^arn:aws:acm:[a-z0-9-]+:[0-9]{12}:certificate/[A-Za-z0-9-]+$`
-  (else exit 2). dev + token + ARN: apply `public.yaml` with port 443 → 8080 and the three TLS annotations (ARN
-  substituted from `__CERT_ARN__`), print `https://<host>/`. Otherwise delete `aws-assist-ui-public` and print the
-  port-forward line; dev + token without ARN also emits a `::warning::` that no certificate means no public URL.
-- The session cookie gets `; Secure` (set and clear) when `ASSIST_UI_SECURE_COOKIE=1`: a `Settings.secure_cookie`
-  bool; the manifest sets it from `__SECURE_COOKIE__` (`1` with an ARN, else `0`).
-- `deploy.yaml` passes `AWS_ASSIST_UI_CERT_ARN: ${{ vars.AWS_ASSIST_UI_CERT_ARN }}`. README: replace the plain-HTTP
-  caveat with the HTTPS setup (ACM certificate, DNS CNAME to the NLB) and the port-forward fallback.
-- Tests: up.sh with fake kubectl (ARN / no ARN / bad ARN, dev / production), the manifest values, the cookie flags.
+  (else exit 2, without echoing it). dev + token + ARN: `sed` `__CERT_ARN__` into `public.yaml` and
+  `kubectl apply -f -`; port `https` 443 → 8080 with the three TLS annotations; print `AWS assist UI: https://<host>/`.
+  Otherwise delete `aws-assist-ui-public` and print the port-forward line; dev + token without ARN also prints
+  `::warning title=AWS assist UI is not public::` saying there is no public URL without HTTPS. The old plain-HTTP
+  warning goes.
+- The session cookie gets `; Secure` (set and clear) when `ASSIST_UI_SECURE_COOKIE=1`: `Settings.secure_cookie: bool =
+  False`; the manifest env `ASSIST_UI_SECURE_COOKIE` is `__SECURE_COOKIE__`, which `up.sh` sets to `1` with an ARN, else `0`.
+- `deploy.yaml`'s Deploy AWS assist UI step passes `AWS_ASSIST_UI_CERT_ARN: ${{ vars.AWS_ASSIST_UI_CERT_ARN }}`;
+  `docs/settings.md` gets its row (`tests/test_settings_doc.py` requires one). README.md's AWS assist paragraph and
+  `aws-assist-ui/README.md`'s "Plain HTTP" note describe HTTPS (ACM certificate, a DNS CNAME to the NLB) and the
+  port-forward fallback.
+- A prototype of exactly this breaks these tests, which the piece updates (no others): in
+  `tests/test_aws_assist_ui_deploy.py`, `test_aws_assist_ui_public_service` (annotations were equal to the pod
+  inspector's: now theirs plus the three TLS ones; `port: 443`), `test_aws_assist_ui_up_public_prints_url`,
+  `test_aws_assist_ui_up_public_timeout` and `test_aws_assist_ui_up_public_poll_reads_sixty_times_without_a_last_sleep`
+  (set an ARN; expect `apply -f -` and `https://`); `tests/test_aws_assist_ui_up_image.py::`
+  `test_dev_profile_with_token_applies_public_and_prints_url` (the same); and
+  `tests/test_aws_assist_accounts_4.py::test_readme_documents_login_logout_basic_auth_and_plain_http_caveat` (pins
+  "as exposed as Basic credentials": check the HTTPS note instead).
+- Tests (`tests/test_aws_assist_frontend_1.py`): fake kubectl runs of `up.sh` (ARN, no ARN, bad ARN, production),
+  the rendered Service and manifest values, the cookie flags with and without the setting.
 
 ## Piece 2: Admins are accounts
 
