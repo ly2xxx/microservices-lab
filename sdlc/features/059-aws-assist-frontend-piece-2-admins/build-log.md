@@ -41,3 +41,23 @@ matches the session's admin flag, which also ends old sessions that had no accou
   `MemoryStore`'s session table is empty, the plan's wording ("cannot be created because no session was created")
   read as that.
 - `/api/me` already returned `{"name", "admin"}` without `role`; no change was needed there.
+
+## Phase 3: Admin role API and self-account protection
+
+**Status:** done. **Files:** `aws-assist-ui/app.py`, `tests/test_aws_assist_frontend_2.py`,
+`tests/test_aws_assist_ui_learners.py`, `tests/test_aws_assist_ui_errors.py`.
+
+`POST /api/admin/learners` takes an optional `role` (absent means `learner`; anything but `learner` or `admin`, `null`
+included, is 400 `{"error": "invalid role"}` before the store is called), and the list rows carry `role`. A named
+admin who tries to disable their own account or give it a new token gets 409 `{"error": "cannot change your own
+account"}` before the store is called; the machine credential has no account, so it is never refused this way.
+
+- `sdlc_stage.py verify --feature 059-aws-assist-frontend-piece-2-admins --phase 3`: PASSED (62 passed; scope inside
+  targets, no frozen file touched, contract matches the tag).
+- `python -m pytest -q tests/`: 1366 passed, 11 skipped.
+
+**Deviations:**
+- The stub stores in `tests/test_aws_assist_ui_errors.py` raise from `create_learner` (that is what those tests
+  exercise), so they gain the `role: str = "learner"` parameter but still raise rather than return a `Learner`.
+- `test_admin_can_create_list_disable_learner` and `test_admin_can_add_learner_and_token_is_returned` already
+  matched on whole rows; their expected rows gain `"role": "learner"` (both create learners).
