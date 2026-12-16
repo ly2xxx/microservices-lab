@@ -75,3 +75,22 @@ skipping the missing ids; any other error goes to `_guarded`.
 - `_guarded`'s step stays `DescribeNetworkInterfaces` (the existing name, which the error list already shows), not
   "network interfaces".
 - The `_guarded` tests wrap the real `_guarded` to count calls; they also check the error lands in `errors`.
+
+## Phase 4: Raise deployment memory and return Postgres roles
+
+**Status:** done. **Files:** `aws-assist-ui/deploy/aws-assist-ui.yaml`, `tests/test_aws_assist_frontend_3.py`.
+
+The UI container now requests 96Mi and is limited to 256Mi (cpu request 25m, no cpu limit, unchanged). New tests prove
+that `PostgresStore.verify_token`, `disable_learner`, `reset_token` and `session` return the account's stored `role`,
+and `None` when there is no row.
+
+- `sdlc_stage.py verify --feature 060-aws-assist-frontend-piece-3-the --phase 4 --full`: PASSED (whole suite and the
+  Verify blocks of phases 1 to 4; scope inside targets, no frozen file touched, contract matches the tag).
+- `python -m pytest -q tests/`: 1409 passed, 11 skipped.
+
+**Deviations:**
+- `aws-assist-ui/store.py` is unchanged: since piece 2 (feature 059) every one of those four methods already selects
+  `role` and builds the account with `Learner(**row)` (dict rows; `verify_token` drops only `token_sha256`), so
+  `role=row["role"]` is already what they do. The new tests pin it, which is what the piece 2 review asked for.
+- The fake cursor answers `fetchone()` from a queue: `session` reads the session row, then the account row.
+  `verify_token`'s fake row carries `token_sha256` (the hash of the token passed), which that method checks.
