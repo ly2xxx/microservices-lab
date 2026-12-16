@@ -1,0 +1,13 @@
+{
+  "name": "aws-assist-ui-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p . && node build.mjs",
+    "test": "tsc -p . && node build.mjs --check"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.0.2"
+  }
+}

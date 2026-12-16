@@ -22,6 +22,13 @@ def _script() -> str:
     return html[start:html.index("</script>", start)]
 
 
+def _web_source() -> str:
+    """The page's TypeScript sources joined in the build's order (the built page is tsc's re-print of them)."""
+    src = Path(__file__).resolve().parents[1] / "aws-assist-ui" / "web" / "src"
+    return "\n".join((src / f"{name}.ts").read_text(encoding="utf-8")
+                     for name in ("errors", "layout", "tutor", "accounts", "drawers", "main"))
+
+
 def _function_source(name: str) -> str:
     script = _script()
     match = re.search(rf"(?:async\s+)?function\s+{name}\s*\(", script)
@@ -78,7 +85,7 @@ def test_set_drawer_open_updates_hidden_and_aria_expanded():
 
 
 def test_drawer_wiring_in_source():
-    script = _script()
+    script = _web_source()
     assert "closeHistoryDrawer()" in _function_source("openAdminDrawer")
     assert "closeAdminDrawer()" in _function_source("openHistoryDrawer")
     assert 'getElementById("admin-toggle").addEventListener("click"' in script
