@@ -370,3 +370,78 @@ def test_fetch_network_interfaces_sends_other_batch_errors_to_guarded(monkeypatc
     assert len(markers) == 1
     assert found == {}
     assert len(errors) == 1
+
+
+# ---------------------------------------------------------------- phase 4: memory and the Postgres account role
+
+import re  # noqa: E402
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+
+def test_deploy_memory_requests_and_limits():
+    text = (ROOT / "aws-assist-ui" / "deploy" / "aws-assist-ui.yaml").read_text(encoding="utf-8")
+    match = re.search(r"resources:\n(\s+)requests:\n((?:\1  .*\n)+)\1limits:\n((?:\1  .*\n)+)", text)
+    assert match, "resources block"
+    requests, limits = match.group(2), match.group(3)
+    assert "memory: 96Mi" in requests and "cpu: 25m" in requests
+    assert "memory: 256Mi" in limits
+    assert "cpu:" not in limits
+
+
+CREATED = datetime(2024, 1, 1, tzinfo=timezone.utc)
+
+
+def _pg(rows):
+    """A PostgresStore whose cursor's fetchone() answers `rows` in order (dict rows, as dict_row gives)."""
+    queue = list(rows)
+
+    class FakeCursor:
+        def execute(self, sql, params=None):
+            pass
+
+        def fetchone(self):
+            return queue.pop(0) if queue else None
+
+    @contextmanager
+    def fake_tx():
+        yield FakeCursor()
+
+    pg = object.__new__(store.PostgresStore)
+    pg._tx = lambda learner_id, admin: fake_tx()
+    return pg
+
+
+def _account(role):
+    return {"id": 1, "name": "alice", "disabled": False, "created_at": CREATED, "role": role}
+
+
+@pytest.mark.parametrize("role", ["admin", "learner"])
+def test_postgres_verify_token_returns_role(role):
+    pg = _pg([{**_account(role), "token_sha256": store._hash("token")}])
+    assert pg.verify_token("alice", "token").role == role
+
+
+@pytest.mark.parametrize("role", ["admin", "learner"])
+def test_postgres_disable_learner_returns_role(role):
+    assert _pg([{**_account(role), "disabled": True}]).disable_learner("alice").role == role
+
+
+@pytest.mark.parametrize("role", ["admin", "learner"])
+def test_postgres_reset_token_returns_role(role):
+    learner, token = _pg([_account(role)]).reset_token("alice")
+    assert learner.role == role and token
+
+
+@pytest.mark.parametrize("role, admin", [("admin", True), ("learner", False)])
+def test_postgres_session_returns_role(role, admin):
+    session_row = {"learner_id": 1, "admin": admin, "expires_at": datetime.now(timezone.utc) + timedelta(hours=1)}
+    learner, is_admin = _pg([session_row, _account(role)]).session("token")
+    assert learner.role == role
+    assert is_admin is admin
+
+
+@pytest.mark.parametrize("call", [lambda pg: pg.verify_token("alice", "token"), lambda pg: pg.disable_learner("alice"),
+                                  lambda pg: pg.reset_token("alice"), lambda pg: pg.session("token")],
+                         ids=["verify_token", "disable_learner", "reset_token", "session"])
+def test_postgres_role_methods_return_none_without_row(call):
+    assert call(_pg([])) is None
