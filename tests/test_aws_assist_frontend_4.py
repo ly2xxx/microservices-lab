@@ -29,7 +29,7 @@ def test_package_json_pins_and_scripts():
     assert package["private"] is True
     assert package["type"] == "module"
     assert package["devDependencies"] == {"typescript": "7.0.2", "@types/node": "22.20.8"}
-    assert package["scripts"] == {"build": "tsc -p . && node build.mjs", "test": "tsc -p . && node build.mjs --check"}
+    assert package["scripts"] == {"build": "tsc -p . && node build.mjs", "test": "tsc -p . && tsc -p tsconfig.test.json && node --test dist/test/*.test.js && node build.mjs --check"}
     assert "dependencies" not in package
 
 

@@ -93,3 +93,55 @@ def test_index_diff_from_approved_tag_is_only_the_moved_comment():
     assert comment not in _read(SRC / "tutor.ts")
     errors = _read(SRC / "errors.ts")
     assert errors.index(comment) < errors.index("function errorText(")
+
+
+# ---------------------------------------------------------------- phase 3: the page tests and npm test
+
+TEST_DIR = WEB / "test"
+PAGE_TESTS = {"errors": ["errorText", "learnerListError"], "layout": ["layout", "COLUMN_ORDER", "neighbours"],
+              "tutor": ["chatVisible"], "accounts": ["whoLabel", "tokenMessage"]}
+TEST_SCRIPT = "tsc -p . && tsc -p tsconfig.test.json && node --test dist/test/*.test.js && node build.mjs --check"
+
+
+def test_page_test_tsconfig_options():
+    config = json.loads(_read(WEB / "tsconfig.test.json"))
+    assert config["compilerOptions"] == {
+        "target": "ES2022", "module": "nodenext", "moduleResolution": "nodenext", "lib": ["ES2022"],
+        "rootDir": "test", "outDir": "dist/test", "strict": True, "skipLibCheck": True, "types": ["node"],
+    }
+    assert config["include"] == ["test"]
+
+
+def test_page_tests_and_loader_use_node_vm():
+    loader = _read(TEST_DIR / "load.ts")
+    for part in ('import * as vm from "node:vm"', "vm.createContext({})", "new URL(`../${name}.js`, import.meta.url)",
+                 "export function load(...names: string[]): any", "export function plain<T>(value: T): T"):
+        assert part in loader, part
+    for name, functions in PAGE_TESTS.items():
+        source = _read(TEST_DIR / f"{name}.test.ts")
+        assert 'from "node:test"' in source, name
+        assert 'from "node:assert/strict"' in source, name
+        assert f'load("{name}")' in source, name
+        for function in functions:
+            assert function in source, (name, function)
+
+
+def test_package_json_test_script_runs_strict_and_page_tests():
+    package = json.loads(_read(WEB / "package.json"))
+    assert package["scripts"]["test"] == TEST_SCRIPT
+    assert package["scripts"]["build"] == "tsc -p . && node build.mjs"
+
+
+def test_page_tests_cover_named_behaviours():
+    errors = _read(TEST_DIR / "errors.test.ts")
+    assert "request_id" in errors and "errorText(null)" in errors and 'errorText("boom")' in errors
+    assert "learnerListError(" in errors
+    layout = _read(TEST_DIR / "layout.test.ts")
+    assert "COLUMN_ORDER" in layout and "{ nodes: [], edges: [] }" in layout
+    assert 'neighbours(twice, "a")' in layout and 'neighbours(twice, "b")' in layout
+    tutor = _read(TEST_DIR / "tutor.test.ts")
+    assert 'admin: true }, "learner")' in tutor and "admin: true }, null)" in tutor and "chatVisible(null" in tutor
+    assert "admin: false }, null)" in tutor
+    accounts = _read(TEST_DIR / "accounts.test.ts")
+    assert "whoLabel(null)" in accounts and 'whoLabel({ name: "", admin: false })' in accounts
+    assert "admin: true })" in accounts and "tokenMessage(" in accounts
