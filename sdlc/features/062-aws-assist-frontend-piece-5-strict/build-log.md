@@ -41,3 +41,26 @@ Commands:
 
 Deviations: none. (`test_index_diff_from_approved_tag_is_only_the_moved_comment` also checks the comment sits directly
 above `function errorText(` in the page and in `errors.ts`.)
+
+## Phase 3: Add TypeScript page tests and the full npm test script
+
+Status: done. Files: `aws-assist-ui/web/tsconfig.test.json`, `aws-assist-ui/web/test/load.ts`, `test/errors.test.ts`,
+`test/layout.test.ts`, `test/tutor.test.ts`, `test/accounts.test.ts`, `aws-assist-ui/web/package.json`,
+`tests/test_aws_assist_frontend_4.py`, `tests/test_aws_assist_frontend_5.py`.
+
+`npm test` now compiles `test/` to `dist/test/` and runs 18 `node:test` cases against the compiled page scripts, each
+loaded in its own `vm` context by `load.ts` (exactly the plan's), before the freshness check. The Python tests pin the
+test tsconfig, the loader, the script and the cases.
+
+Commands:
+- `npm --prefix aws-assist-ui/web test`: exit 0; `# tests 18`, `# pass 18`, `# fail 0`, "aws-assist-ui/index.html matches the build".
+- `python3 ../.github/actions/sdlc-stage/sdlc_stage.py verify --test-command "$TEST" --feature 062-aws-assist-frontend-piece-5-strict --phase 3`: **Result: PASSED** (Verify block: 23 passed; npm test exit 0).
+
+Deviations:
+- `tutor.test.ts`: the plan says an admin *with* a view-as name gets `false`; `chatVisible` returns `true` there (the
+  admin reads that learner's chat, read-only: the design's rule and piece 4's code). The test asserts `true`; spec
+  behaviour 11 only names the case. Asserting `false` would fail against unchanged code.
+- `layout.test.ts`: `ctx.COLUMN_ORDER` is undefined, because a top-level `const` in a script is not a property of the
+  vm context. The test reads it with `vm.runInContext("COLUMN_ORDER", ctx)` (load.ts stays exactly as planned).
+- The tests assert exact values (`"boom (request req-1)"`, `"Could not load learners: no"`, `whoLabel` `"admin"`, the
+  full token message) besides the plan's weaker checks, which they keep. Stricter, nothing removed.
