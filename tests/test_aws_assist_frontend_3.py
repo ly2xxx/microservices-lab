@@ -82,3 +82,110 @@ def test_mcptools_docstring_documents_error_handling():
     doc = mcptools.__doc__ or ""
     for word in ("ToolUnavailable", "unreachable", "timeout", "error"):
         assert word in doc, word
+
+
+# ---------------------------------------------------------------- phase 2: the ask lock and atomic quiz results
+
+import threading  # noqa: E402
+import time  # noqa: E402
+import types  # noqa: E402
+from contextlib import contextmanager  # noqa: E402
+
+
+def _quiz_row(s, learner_id, domain="ec2", service="instances"):
+    return s._progress[(learner_id, domain, service)]
+
+
+def test_memory_add_quiz_result_new_and_existing_rows():
+    s = store.MemoryStore()
+    alice, _ = s.create_learner("alice")
+    s.add_quiz_result(alice.id, "ec2", "instances", False)
+    assert len(s.progress(alice.id)) == 1
+    row = _quiz_row(s, alice.id)
+    assert (row["quiz_total"], row["quiz_correct"]) == (1, 0)
+    assert row["last_seen"] is not None
+    s.add_quiz_result(alice.id, "ec2", "instances", True)
+    s.add_quiz_result(alice.id, "ec2", "instances", True)
+    row = _quiz_row(s, alice.id)
+    assert (row["quiz_total"], row["quiz_correct"]) == (3, 2)
+    bob, _ = s.create_learner("bob")
+    s.add_quiz_result(bob.id, "ec2", "instances", True)
+    row = _quiz_row(s, bob.id)
+    assert (row["quiz_total"], row["quiz_correct"]) == (1, 1)
+
+
+def test_memory_add_quiz_result_concurrent():
+    s = store.MemoryStore()
+    alice, _ = s.create_learner("alice")
+    barrier = threading.Barrier(20)
+
+    def answer(correct):
+        barrier.wait()
+        s.add_quiz_result(alice.id, "ec2", "instances", correct)
+
+    threads = [threading.Thread(target=answer, args=(n < 10,)) for n in range(20)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    row = _quiz_row(s, alice.id)
+    assert (row["quiz_total"], row["quiz_correct"]) == (20, 10)
+
+
+def test_postgres_add_quiz_result_uses_atomic_upsert():
+    calls = []
+
+    class FakeCursor:
+        def execute(self, sql, params=None):
+            calls.append((sql, params))
+
+    @contextmanager
+    def fake_tx():
+        yield FakeCursor()
+
+    pg = object.__new__(store.PostgresStore)
+    pg._tx = lambda learner_id, admin: fake_tx()
+    pg.add_quiz_result(1, "d", "s", True)
+    pg.add_quiz_result(1, "d", "s", False)
+    assert [params for _, params in calls] == [(1, "d", "s", 1), (1, "d", "s", 0)]
+    for sql, _ in calls:
+        assert "ON CONFLICT (learner_id, domain, service)" in sql
+        assert "quiz_total = progress.quiz_total + 1" in sql
+        assert "quiz_correct = progress.quiz_correct + EXCLUDED.quiz_correct" in sql
+        assert "last_seen = now()" in sql
+
+
+def test_quiz_path_uses_add_quiz_result_only():
+    text = (ROOT / "aws-assist-ui" / "app.py").read_text(encoding="utf-8")
+    assert "add_quiz_result" in text
+    assert "record_quiz" not in text
+
+
+def test_ask_lock_is_per_learner_and_serializes():
+    Handler = app.make_handler(types.SimpleNamespace(token="t"), "<html>", collect=lambda: {"graphs": []}, store=None)
+    assert Handler._learner_lock(1) is Handler._learner_lock(1)
+    assert Handler._learner_lock(1) is not Handler._learner_lock(2)
+    state = {"count": 0, "inside": 0, "overlap": False}
+
+    def work():
+        with Handler._learner_lock(1):
+            state["inside"] += 1
+            state["overlap"] = state["overlap"] or state["inside"] > 1
+            time.sleep(0.02)
+            state["count"] += 1
+            state["inside"] -= 1
+
+    threads = [threading.Thread(target=work) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert state["count"] == 2
+    assert state["overlap"] is False
+
+
+def test_ask_delegates_to_ask_locked_under_lock():
+    text = (ROOT / "aws-assist-ui" / "app.py").read_text(encoding="utf-8")
+    assert "_ask_locked(learner, conversation, question)" in text
+    assert "with lock:" in text
+    assert "_learner_lock(learner.id)" in text
