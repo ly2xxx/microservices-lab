@@ -1,4 +1,3 @@
-// An error as the page shows it: the message, then the request id to find it in the pod log (X-Request-Id).
 // The chat under the diagram: a learner's own; the admin's only while viewing as a learner (read-only).
 function chatVisible(me: Partial<Me> | null | undefined, viewAs: string | null | undefined): boolean {
   if (!me) return false;

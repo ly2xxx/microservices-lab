@@ -24,3 +24,20 @@ Deviations:
   `ApiError extends Error`; `test_accounts_ts_has_no_generic_query_selector` also checks the call text the existing
   tests match and the `declare function api` line; `test_build_order_does_not_include_types` also checks the six names.
   Stricter than the plan, nothing removed.
+
+## Phase 2: Turn on strict and move the comment
+
+Status: done. Files: `aws-assist-ui/web/tsconfig.json`, `aws-assist-ui/web/src/errors.ts`, `aws-assist-ui/web/src/tutor.ts`,
+`aws-assist-ui/index.html` (rebuilt with `npm --prefix aws-assist-ui/web run build`), `tests/test_aws_assist_frontend_4.py`,
+`tests/test_aws_assist_frontend_5.py`.
+
+`strict` is on and the sources compile with no errors: phase 1's annotations left none to fix. The request-id comment
+moved from above `chatVisible` to above `errorText`, so the rebuilt page differs from the approved tag's by that one line
+moving.
+
+Commands:
+- `python3 ../.github/actions/sdlc-stage/sdlc_stage.py verify --test-command "$TEST" --feature 062-aws-assist-frontend-piece-5-strict --phase 2`: **Result: PASSED** (Verify block: 19 passed; `npm --prefix aws-assist-ui/web test` exit 0 under strict).
+- `git diff aws-assist-ui/index.html`: one line removed above `chatVisible`, the same line added above `errorText`.
+
+Deviations: none. (`test_index_diff_from_approved_tag_is_only_the_moved_comment` also checks the comment sits directly
+above `function errorText(` in the page and in `errors.ts`.)

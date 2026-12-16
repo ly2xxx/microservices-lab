@@ -47,7 +47,7 @@ def test_tsconfig_options():
     assert options["lib"] == ["ES2022", "DOM"]
     assert options["rootDir"] == "src"
     assert options["outDir"] == "dist"
-    assert options["strict"] is False
+    assert options["strict"] is True
     assert options["skipLibCheck"] is True
     assert options["types"] == []
     assert config["include"] == ["src"]

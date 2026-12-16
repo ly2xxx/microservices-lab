@@ -203,6 +203,7 @@ body.login-only > :not(#login):not(#session-bar) { display: none !important; }
 function learnerListError(error) {
     return "Could not load learners: " + errorText(error);
 }
+// An error as the page shows it: the message, then the request id to find it in the pod log (X-Request-Id).
 function errorText(error) {
     const message = String((error && error.message) || error || "");
     const id = error && error.request_id ? String(error.request_id) : "";
@@ -294,7 +295,6 @@ function regionOfNode(data, id) {
     return null;
 }
 
-// An error as the page shows it: the message, then the request id to find it in the pod log (X-Request-Id).
 // The chat under the diagram: a learner's own; the admin's only while viewing as a learner (read-only).
 function chatVisible(me, viewAs) {
     if (!me)
