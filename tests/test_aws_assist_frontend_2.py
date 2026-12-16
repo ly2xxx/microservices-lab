@@ -257,3 +257,67 @@ def test_admin_cannot_reset_own_token_returns_409(server):
     status, _, body = _request(f"{base}/api/admin/learners/victor/token", "POST", headers=headers)
     assert (status, body) == (409, {"error": "cannot change your own account"})
     assert _login(base, "victor", token)[0] == 200
+
+
+# ---------------------------------------------------------------- phase 4: MCP role, first-admin docs, Secure rule
+
+import importlib.util  # noqa: E402
+
+from test_aws_assist_frontend_1 import CERT_ARN, _deploy, _manifest  # noqa: E402
+
+
+def _mcp(monkeypatch):
+    spec = importlib.util.spec_from_file_location("aws_assist_mcp_server_frontend_2", ROOT / "aws-assist-mcp" / "server.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    calls = []
+    answer = {"name": "x", "token": "t"}
+
+    def fake_api(method, path, body=None):
+        calls.append((method, path, body))
+        return answer
+
+    monkeypatch.setattr(module, "_api", fake_api)
+    return module, calls, answer
+
+
+def test_mcp_create_learner_defaults_to_learner_role(monkeypatch):
+    module, calls, answer = _mcp(monkeypatch)
+    assert module.create_learner("alice") is answer
+    assert calls == [("POST", "/api/admin/learners", {"name": "alice", "role": "learner"})]
+
+
+def test_mcp_create_learner_accepts_admin_role(monkeypatch):
+    module, calls, _ = _mcp(monkeypatch)
+    module.create_learner("victor", "admin")
+    assert calls == [("POST", "/api/admin/learners", {"name": "victor", "role": "admin"})]
+
+
+def test_readme_documents_first_admin_with_machine_credential():
+    text = (ROOT / "aws-assist-ui" / "README.md").read_text(encoding="utf-8")
+    for part in ("AWS_ASSIST_UI_TOKEN", "port-forward", "curl", "/api/admin/learners", '"role": "admin"', "create_learner"):
+        assert part in text, part
+
+
+def _secure_value(calls):
+    manifest = _manifest(calls)
+    assert "__SECURE_COOKIE__" not in manifest
+    for value in ("0", "1"):
+        if f'name: ASSIST_UI_SECURE_COOKIE\n              value: "{value}"' in manifest:
+            return value
+    raise AssertionError(manifest)
+
+
+def test_up_secure_cookie_is_1_only_when_public_service_applies(tmp_path):
+    proc, calls = _deploy(tmp_path, DEPLOY_PROFILE="dev", AWS_ASSIST_UI_TOKEN="tok", AWS_ASSIST_UI_CERT_ARN=CERT_ARN)
+    assert proc.returncode == 0, proc.stderr
+    assert _secure_value(calls) == "1"
+
+
+@pytest.mark.parametrize("profile, token, cert", [("production", "tok", CERT_ARN), ("dev", None, CERT_ARN),
+                                                  ("dev", "tok", None)])
+def test_up_secure_cookie_is_0_without_full_public_service_condition(tmp_path, profile, token, cert):
+    proc, calls = _deploy(tmp_path, DEPLOY_PROFILE=profile, AWS_ASSIST_UI_TOKEN=token, AWS_ASSIST_UI_CERT_ARN=cert)
+    assert proc.returncode == 0, proc.stderr
+    assert _secure_value(calls) == "0"
