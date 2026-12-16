@@ -8,7 +8,7 @@ Design: [`docs/aws-assist-frontend.md`](../../docs/aws-assist-frontend.md) · Ba
 | 2: Admins are accounts | 059-aws-assist-frontend-piece-2-admins | #476 | #481 | merged |
 | 3: The tutor and its store hold up | 060-aws-assist-frontend-piece-3-the | #483 | #488 | merged |
 | 4: The page builds from TypeScript | 061-aws-assist-frontend-piece-4-the | #490 | #495 | merged |
-| 5: Strict types and page tests | | | | planned |
+| 5: Strict types and page tests | 062-aws-assist-frontend-piece-5-strict | #497 | #502 | merged |
 | 6: Who is logged in | | | | planned |
 | 7: Survey-sheet look | | | | planned |
 
@@ -30,7 +30,7 @@ Status is one of: `planned`, `building` (the run has started), `in review` (the 
 
 ## Next
 
-Start piece 5 (prototyped: strict compiles clean, 13 page tests, whole suite 1423 after the 6 named test changes).
+Start piece 6 (prototyped: 7 named test changes, whole suite 1432, 23 page tests; checked in Chromium with a mocked API).
 
 ## Deviations and follow-ups
 
@@ -65,3 +65,9 @@ Start piece 5 (prototyped: strict compiles clean, 13 page tests, whole suite 142
   concerns" on a truncated diff; the one concrete concern, the request-id comment above `chatVisible` instead of
   `errorText`, is moved in piece 5. Two tests diff against piece 4's approved tag; piece 5 removes the one that pins
   the changed test files. Whole Python suite: 1423.
+- Piece 5 (feature 062): prototyped (the 6 test changes named), planned once, four phases (#498 to #501), verified and
+  scanned clean first time. Deviations: the plan put `regionOfNode` in `accounts.ts` (it is in `layout.ts`); its
+  tutor test wanted `false` for an admin viewing as a learner, where `chatVisible` returns `true` (the test asserts the
+  code); `ctx.COLUMN_ORDER` is not a context property, read with `vm.runInContext`. The phase-4 pull request first
+  failed its check because the workflow file was left uncommitted; added on the same branch. Review: "meets the spec
+  with concerns" (diff truncated); the unused `ApiOptions` interface goes in piece 6. Whole Python suite: 1433.

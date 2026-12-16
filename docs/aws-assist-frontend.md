@@ -113,6 +113,19 @@ Read from the code on 2026-12-16.
   `: any` annotations before running `api` in node. Tests: `tests/test_aws_assist_frontend_4.py` (its
   `test_committed_page_is_fresh` runs `npm --prefix aws-assist-ui/web test`; two tests diff against piece 4's approved
   tag). Whole suite: 1423.
+- **Piece 5** (PR #502, feature 062): `tsconfig.json` `strict` true; `src/types.ts` (types only, not in `ORDER`) declares
+  `Me`, `GraphNode`, `Edge`, `GraphError`, `Graph`, `GraphData`, `Citation`, `ClusterEvidence`, `CheckQuestion`,
+  `Answer`, `Conversation`, `Message` (`quiz_choice: string | null`), `QuizOutcome`, `DomainProgress`, `Progress`,
+  `LearnerRow` (`role?`), `ApiError`, an unused `ApiOptions`, and the `Document.getElementById(...): HTMLElement`
+  overload; `main.ts`'s `api<T = any>(path: string, options: any = {}): Promise<T>`, `anchorNode(node: GraphNode)`.
+  The request-id comment sits above `errorText`. Page tests: `tsconfig.test.json` compiles `test/` to `dist/test/`;
+  `test/load.ts` (`load(...names)` runs `dist/<name>.js` in one `vm` context; `plain` JSON-copies); `errors`, `layout`,
+  `tutor`, `accounts` `.test.ts` (18 cases); `npm test` = `tsc -p . && tsc -p tsconfig.test.json && node --test
+  dist/test/*.test.js && node build.mjs --check`; `deploy.yaml` runs `npm ci` and `npm test` in `aws-assist-ui/web`
+  after the s3-storage test. Tests: `tests/test_aws_assist_frontend_5.py` (its
+  `test_index_diff_from_approved_tag_is_only_the_moved_comment` pins the page against piece 5's tag; piece 4's scope
+  test is gone). `test_aws_assist_workspace_1.py::test_api_copies_x_request_id_header_on_error` runs `api` from the
+  built page. Whole suite: 1433.
 
 ## Piece 1: HTTPS or nothing
 
@@ -323,15 +336,77 @@ test changes named below, and `npm --prefix aws-assist-ui/web test` (13 page tes
 
 ## Piece 6: Who is logged in
 
-One bar always says who you are, and login and logout behave predictably.
+One bar always says who you are, and login and logout behave predictably. A prototype of exactly this passes the whole
+suite (1432) after the 7 test changes named below, and 23 page tests; in Chromium with a mocked API it shows the
+login card, `alice` `Learner`, `victor` `Viewing as bob (read-only)` `Stop viewing`, and after a 401 the card with
+"Your session ended. Log in again." and every view emptied.
 
-- Merge `#session-bar` into the one header. `#whoami` becomes `#identity`, a chip: learner `alice` + `Learner`;
-  admin `victor` + `Admin`; while viewing as, `Viewing as bob (read-only)` with a `#view-as-stop` button. Pure
-  `identityChip(me, viewAs) -> {name, role, readOnly}`.
-- Login: a centred `#login` card, heading `Log in to AWS Assist`, fields Name and Token; any 401 after login returns
-  to it with `Your session ended. Log in again.`; logout clears every view.
-- Admin drawer: `Add` takes a role (`#learner-role`); each row shows the role; own row has no Disable/New token.
-- Tests: `identityChip`, the markup, the 401 flow.
+- `src/accounts.ts`, after `applyTokenReset` and before the `declare function api` comment, in this order:
+  - `identityChip(me: Me | null | undefined, viewAs: string | null | undefined): { name: string; role: string;
+    readOnly: boolean } | null`: `null` when `!me` or `whoLabel(me) === ""`; `name` = `me.name || whoLabel(me)`
+    (the account's own name, `"admin"` for the nameless machine credential); an admin with a `viewAs` name gets
+    `role` = `viewAsBannerText(viewAs)` and `readOnly` true, otherwise `role` `"Admin"`; a learner `"Learner"`, false.
+  - `const SESSION_ENDED = "Your session ended. Log in again.";`
+  - `loginMessage(me, status: number): string`: `SESSION_ENDED` when `status === 401 && whoLabel(me) !== ""`, else `""`.
+  - `roleLabel(role: string | null | undefined): string`: `"Admin"` for `"admin"`, else `"Learner"`.
+  - `isOwnRow(me, learner: LearnerRow): boolean`: `me` is an admin with a string `name` equal to `learner.name`.
+- `web/index.html`:
+  - the login-state rule becomes `body.login-only > :not(#login) { display: none !important; }`;
+  - `<form id="login" hidden>` stays first in `<body>`; it gains `<h2>Log in to AWS Assist</h2>` before the Name label,
+    and the `login-password` label reads `Token` (ids, `type="password"` and autocomplete unchanged);
+  - `<header id="session-bar">` and `#whoami` go; the one `<header>` is `<h1>AWS Assist</h1>`, then
+    `<span id="identity" hidden>` holding `<strong id="identity-name">`, `<span id="identity-role">` and
+    `<button id="view-as-stop" type="button" hidden>Stop viewing</button>`, then `<button id="logout" type="button"
+    hidden>Log out</button>`, then today's history/admin toggles, region, refresh and generated;
+  - after `#learner-name`: `<select id="learner-role" aria-label="Role">` with `<option value="learner"
+    selected>Learner</option>` and `<option value="admin">Admin</option>`;
+  - styles (piece 7 restyles them): `#login` a flex column, gap 8px, `width: min(360px, calc(100vw - 32px))`,
+    `margin: 12vh auto 0`, padding 24px, `var(--panel)`, 1px `var(--line)` border, radius 10px; `#login h2` margin 0 0
+    8px; `#identity` inline-flex, gap 6px; `#identity-role` a 999px pill in `var(--muted)`.
+- `src/types.ts`: drop the unused `ApiOptions` (piece 5's review).
+- `src/main.ts`:
+  - `showLogin(message: string = "")` sets `#login-error`'s text when `message` is not empty (a failed login's own
+    error stays), no longer touches `#session-bar`, and ends with `clearViews()`;
+  - `clearViews()`: `currentMe = null`, `openConversationId = null`; hides `identity`, `logout`, `chat`,
+    `history-toggle`, `admin-toggle`; empties the text of `identity-name`, `identity-role`, `learner-token`,
+    `ask-status`; `replaceChildren()` on `messages`, `conversation-list`, `progress-rows`, `learner-list`; sets
+    `#view-as` to `""`; `closeAdminDrawer(); closeHistoryDrawer();` (each element null-checked);
+  - `renderIdentity()`: `const chip = identityChip(currentMe, selectedLearnerName(document));`
+    `$("identity").hidden = chip === null;` `$("identity-name").textContent = chip ? chip.name : "";`
+    `$("identity-role").textContent = chip ? chip.role : "";` `$("view-as-stop").hidden = !(chip && chip.readOnly);`
+    `$("logout").hidden = chip === null;`
+  - `api()` and `load()` call `showLogin(loginMessage(currentMe, response.status))` on a 401 (logout keeps
+    `showLogin()`); `loadMe()` ends with `renderIdentity();` instead of the whoami/session-bar lines; `loadLearners()`
+    calls `renderIdentity()` after `populateViewAs`; the `#view-as` change handler calls it after `applyViewAs`;
+    `#view-as-stop`'s click sets `#view-as` to `""` and dispatches `new Event("change")`;
+  - `learnerRow` appends `element("span", roleLabel(learner.role), "role")` after the name and returns before the
+    Disable and New token buttons when `isOwnRow(currentMe, learner)`; a token reset redraws with
+    `learnerRow({ ...learner, ...applied.learner })` (keeps the role);
+  - `addLearner(name: string, role: string)` posts `{ body: { name, role } }`, and after success resets
+    `#learner-role` to `learner`; the form passes `$("learner-role").value`;
+  - a failed logout writes its message to `#identity-role` (was `#whoami`).
+- `test/accounts.test.ts` (imports `plain` too): `identityChip` for a learner, an admin, an admin viewing as `bob`
+  (`{ name: "victor", role: "Viewing as bob (read-only)", readOnly: true }`), nobody and a nameless non-admin;
+  `loginMessage` (401 with someone, 401 with nobody, 200); `roleLabel`; `isOwnRow` (own, other, nameless admin).
+- Existing tests this changes (named; nothing else):
+  - `test_aws_assist_accounts_4.py`: `::test_index_html_has_login_form_and_session_controls` expects `id="identity"`
+    for `id="whoami"`; `::test_index_html_login_state_css_hides_app_shell` the new rule and `'</form>\n<header>'`;
+    `::test_api_401_shows_login_and_hides_views` slices from `"function showLogin("`;
+    `::test_load_me_labels_whoami_and_shows_session_bar` expects the `renderIdentity` lines above and
+    `renderIdentity();` inside `loadMe`.
+  - `test_aws_assist_ui_app.py::test_admin_view_wires_learner_routes`: `{ body: { name, role } }`.
+  - `test_aws_assist_frontend_4.py::test_all_sources_are_global_scripts_in_approved_order`: `accounts` gains
+    `identityChip`, `SESSION_ENDED`, `loginMessage`, `roleLabel`, `isOwnRow` between `applyTokenReset` and
+    `requestNewToken`.
+  - `test_aws_assist_frontend_5.py::test_index_diff_from_approved_tag_is_only_the_moved_comment` and its
+    `COMMENT_START` are removed: they pinned piece 5's own page against piece 5's tag, and every later piece changes
+    the page (the moved comment stays pinned by `errors.ts`, which piece 6 does not touch).
+- Tests (`tests/test_aws_assist_frontend_6.py`): the markup above (the chip's ids, no `session-bar` or `whoami`, the
+  heading, the `Token` label, `#learner-role`'s two options, the login-state rule); the wiring above as source text in
+  the built page; and the 401 flow in node, as `test_aws_assist_workspace_1.py` does: the built page's `loginView`,
+  `whoLabel`, `SESSION_ENDED` line, `loginMessage` and `api`, with a stub `showLogin(message)` recording its argument
+  and a `fetch` answering 401: `""` while `currentMe` is null, `"Your session ended. Log in again."` once it is
+  `{name: "alice", admin: false}`.
 
 ## Piece 7: Survey-sheet look
 
