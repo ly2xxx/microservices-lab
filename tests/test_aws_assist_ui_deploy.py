@@ -151,8 +151,13 @@ def test_aws_assist_ui_public_service():
     public = _doc("aws-assist-ui/deploy/public.yaml", "Service", "aws-assist-ui-public")
     pod_inspector = _doc("pod-inspector/deploy/public.yaml", "Service", "pod-inspector-public")
     annotations = lambda d: re.search(r"annotations:\n((?:    .+\n)+)", d).group(1)  # noqa: E731
-    assert annotations(public) == annotations(pod_inspector)
-    for part in ("namespace: aws-assist", "type: LoadBalancer", "app: aws-assist-ui", "port: 80", "targetPort: 8080"):
+    # The pod inspector's annotations, then the TLS listener's (docs/aws-assist-frontend.md#piece-1).
+    assert annotations(public) == annotations(pod_inspector) + (
+        "    service.beta.kubernetes.io/aws-load-balancer-ssl-cert: __CERT_ARN__\n"
+        '    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"\n'
+        "    service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy: ELBSecurityPolicy-TLS13-1-2-2021-06\n")
+    for part in ("namespace: aws-assist", "type: LoadBalancer", "app: aws-assist-ui", "name: https", "port: 443",
+                 "targetPort: 8080"):
         assert part in public, part
 
 
@@ -208,6 +213,7 @@ def _stdin_docs(record: Path) -> list:
 
 
 IMAGE = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/aws-assist-ui:abc123"
+CERT_ARN = "arn:aws:acm:eu-west-1:123456789012:certificate/abc-123"
 
 
 def _up(tmp_path, env, hostname=""):
@@ -261,13 +267,13 @@ def test_aws_assist_ui_up_rejects_bad_settings_before_kubectl(tmp_path, env):
 def test_aws_assist_ui_up_public_prints_url(tmp_path):
     summary = tmp_path / "summary.md"
     summary.write_text("")
-    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok", "GITHUB_STEP_SUMMARY": str(summary)},
-                       hostname="abc.elb.amazonaws.com")
+    proc, record = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok", "AWS_ASSIST_UI_CERT_ARN": CERT_ARN,
+                                  "GITHUB_STEP_SUMMARY": str(summary)}, hostname="abc.elb.amazonaws.com")
     assert proc.returncode == 0, proc.stderr
-    assert ["apply", "-f", "aws-assist-ui/deploy/public.yaml"] in [c["args"] for c in _calls(record)]
-    assert "AWS assist UI: http://abc.elb.amazonaws.com/" in proc.stdout
-    assert "AWS assist UI: http://abc.elb.amazonaws.com/" in summary.read_text()
-    assert "::warning title=AWS assist UI is public::" in proc.stdout
+    assert [c for c in _calls(record) if c["args"] == ["apply", "-f", "-"] and "aws-assist-ui-public" in c["stdin"]]
+    assert "AWS assist UI: https://abc.elb.amazonaws.com/" in proc.stdout
+    assert "AWS assist UI: https://abc.elb.amazonaws.com/" in summary.read_text()
+    assert "::warning" not in proc.stdout
 
 
 @pytest.mark.parametrize("profile,token", [("production", "token"), ("dev", "")])
@@ -281,7 +287,8 @@ def test_aws_assist_ui_up_non_public_deletes_public_and_prints_port_forward(tmp_
 
 
 def test_aws_assist_ui_up_public_timeout(tmp_path):
-    proc, _ = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"}, hostname="")
+    proc, _ = _up(tmp_path, {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok", "AWS_ASSIST_UI_CERT_ARN": CERT_ARN},
+                  hostname="")
     assert proc.returncode == 1 and "timed out" in proc.stderr and "AWS assist UI: http" not in proc.stdout
 
 
@@ -390,7 +397,8 @@ def test_aws_assist_ui_up_public_poll_reads_sixty_times_without_a_last_sleep(tmp
     bin_dir, record, _ = _fake_kubectl(tmp_path, "")
     (bin_dir / "sleep").write_text('#!/usr/bin/env bash\necho x >> "$RECORD/sleeps"\n')
     proc = _run_script("aws-assist-ui/deploy/up.sh", {"DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok",
-                                                       "AWS_ASSIST_UI_IMAGE": IMAGE}, bin_dir, record)
+                                                       "AWS_ASSIST_UI_IMAGE": IMAGE, "AWS_ASSIST_UI_CERT_ARN": CERT_ARN},
+                       bin_dir, record)
     reads = [c for c in _calls(record) if c["args"][:3] == ["get", "service", "aws-assist-ui-public"]]
     assert proc.returncode == 1 and len(reads) == 60
     assert len((record / "sleeps").read_text().split()) == 59

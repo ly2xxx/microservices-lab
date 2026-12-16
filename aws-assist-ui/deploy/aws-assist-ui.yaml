@@ -55,6 +55,8 @@ spec:
                 secretKeyRef:
                   name: aws-assist-ui
                   key: token
+            - name: ASSIST_UI_SECURE_COOKIE
+              value: "__SECURE_COOKIE__"
             - name: REGIONS
               value: "__REGIONS__"
             - name: DATABASE_URL
