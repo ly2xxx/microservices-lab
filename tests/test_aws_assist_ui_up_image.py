@@ -109,7 +109,9 @@ def test_production_profile_prints_port_forward(run_up):
 
 
 def test_dev_profile_with_token_applies_public_and_prints_url(run_up):
-    proc, lines, _ = run_up({"AWS_ASSIST_UI_IMAGE": IMAGE, "DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok"})
+    proc, lines, docs = run_up({"AWS_ASSIST_UI_IMAGE": IMAGE, "DEPLOY_PROFILE": "dev", "AWS_ASSIST_UI_TOKEN": "tok",
+                             "AWS_ASSIST_UI_CERT_ARN": "arn:aws:acm:eu-west-1:123456789012:certificate/abc-123"})
     assert proc.returncode == 0, proc.stderr
-    assert "apply -f aws-assist-ui/deploy/public.yaml" in lines
-    assert "AWS assist UI: http://lb.example.com/" in proc.stdout
+    assert "apply -f aws-assist-ui/deploy/public.yaml" not in lines and "apply -f -" in lines
+    assert "AWS assist UI: https://lb.example.com/" in proc.stdout
+    assert [d for d in docs if "aws-assist-ui-public" in d and "port: 443" in d]

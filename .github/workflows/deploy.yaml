@@ -354,6 +354,7 @@ jobs:
       - name: Deploy AWS assist UI
         env:
           AWS_ASSIST_UI_TOKEN: ${{ secrets.LITELLM_MASTER_KEY }}
+          AWS_ASSIST_UI_CERT_ARN: ${{ vars.AWS_ASSIST_UI_CERT_ARN }}
           DEPLOY_PROFILE: ${{ vars.DEPLOY_PROFILE }}
           REGIONS: ${{ env.AWS_REGION }},${{ env.S3_AWS_REGION }}
           AWS_ASSIST_UI_IMAGE: ${{ env.AWS_ASSIST_UI_IMAGE }}

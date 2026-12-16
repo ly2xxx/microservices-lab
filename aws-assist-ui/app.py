@@ -72,6 +72,7 @@ class Settings:
     tutor_model: str = "summary"
     tutor_daily_limit: int = 50
     assist_tools_url: str | None = None
+    secure_cookie: bool = False  # ASSIST_UI_SECURE_COOKIE=1: behind the HTTPS load balancer
 
 
 def _parse_regions(value) -> list:
@@ -90,7 +91,8 @@ def load_settings(env) -> Settings:
                     database_url=env.get("DATABASE_URL", ""), litellm_url=env.get("LITELLM_URL", ""),
                     litellm_api_key=env.get("LITELLM_API_KEY", ""), tutor_model=env.get("TUTOR_MODEL", "") or "summary",
                     tutor_daily_limit=int(env.get("TUTOR_DAILY_LIMIT", "") or "50"),
-                    assist_tools_url=(env.get("ASSIST_TOOLS_URL") or "").strip() or None)
+                    assist_tools_url=(env.get("ASSIST_TOOLS_URL") or "").strip() or None,
+                    secure_cookie=env.get("ASSIST_UI_SECURE_COOKIE") == "1")
 
 
 SESSION_COOKIE = "aws_assist_session"
@@ -573,14 +575,18 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             else:
                 token, payload = store.create_session(auth.learner.id, False), {"name": auth.learner.name, "admin": False}
             cookie = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
+            if settings.secure_cookie:
+                cookie += "; Secure"
             return self._send(200, payload, extra_headers={"Set-Cookie": cookie})
 
         def _logout(self):
             token = _session_token_from_cookie(self.headers.get("Cookie"))
             if token is not None and store is not None:
                 store.delete_session(token)
-            return self._send(200, {"ok": True},
-                              extra_headers={"Set-Cookie": f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"})
+            cleared = f"{SESSION_COOKIE}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"
+            if settings.secure_cookie:
+                cleared += "; Secure"
+            return self._send(200, {"ok": True}, extra_headers={"Set-Cookie": cleared})
 
         def _authorized(self) -> bool:
             """The page and the graph: the admin or an enabled learner (authenticate checks both)."""

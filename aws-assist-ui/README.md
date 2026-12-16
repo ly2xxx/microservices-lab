@@ -89,8 +89,16 @@ still remembers Basic credentials from before keeps sending them until it is clo
 Basic auth still works for scripts: send `Authorization: Basic ...` with the same name and password (the
 `aws-assist-mcp` server does). The page's login form is only a convenience for people.
 
-**Plain HTTP:** without TLS the session cookie is as exposed as Basic credentials. TLS needs a domain and an ACM
-certificate, which is out of scope for this piece.
+### HTTPS (ACM certificate)
+
+The page is public only over HTTPS. Request an ACM certificate for a name you own, in the cluster's region, and set the
+repository variable `AWS_ASSIST_UI_CERT_ARN` to its ARN. The next deploy (`DEPLOY_PROFILE` `dev`, with a token) gives
+the UI an internet-facing NLB that terminates TLS on port 443 with that certificate, prints
+`AWS assist UI: https://<host>/`, and marks the session cookie `Secure` (`ASSIST_UI_SECURE_COOKIE=1`). Add a DNS CNAME
+from the certificate's name to that host. Without a certificate there is no public load balancer: use
+`kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80` and open `http://127.0.0.1:8080/`, which stays on your
+machine.
+
 ## AWS calls (the IAM actions it needs)
 
 All read-only and free: EC2 `DescribeAddresses`, `DescribeNetworkInterfaces`, `DescribeInstances`,
