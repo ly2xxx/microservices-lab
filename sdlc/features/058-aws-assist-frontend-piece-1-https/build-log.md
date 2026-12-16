@@ -37,3 +37,22 @@ Deviations:
 - The new deploy tests reuse the fake kubectl and helpers of `tests/test_aws_assist_ui_deploy.py` (it records args
   and stdin per call) instead of a second fake that logs JSON.
 - The updated `test_aws_assist_ui_up_public_prints_url` also asserts no `::warning` is printed with a certificate.
+
+## Phase 3: Workflow, settings, and README documentation
+
+**Status:** done. **Files:** `.github/workflows/deploy.yaml`, `docs/settings.md`, `README.md`, `aws-assist-ui/README.md`,
+`tests/test_aws_assist_frontend_1_docs.py`, `tests/test_aws_assist_accounts_4.py`.
+
+The Deploy AWS assist UI step passes `AWS_ASSIST_UI_CERT_ARN` from the repository variable, `docs/settings.md` has its
+row, and both READMEs describe the HTTPS-only exposure (ACM certificate, port 443, a DNS CNAME to the NLB) and the
+port-forward fallback; `aws-assist-ui/README.md`'s "Plain HTTP" note became "### HTTPS (ACM certificate)".
+
+- `python -m pytest tests/test_aws_assist_frontend_1_docs.py tests/test_aws_assist_accounts_4.py tests/test_settings_doc.py -v`:
+  29 passed (exit 0).
+- `sdlc_stage.py verify --phase 3 --full` (the whole-suite command `npm --prefix video-streaming ci && npm --prefix
+  video-streaming test`, and phases 1-3's Verify blocks): passed.
+- `python -m pytest -q` (the whole Python suite, per the design's rules): 1343 passed, 11 skipped (main had 1323).
+
+Deviations: `tests/test_aws_assist_accounts_4.py` reads `aws-assist-ui/README.md` (its `README`), not the root README as
+the plan says, so the updated test asserts `HTTPS`, `ACM certificate`, `CNAME` and `port-forward` there; the new
+`test_readmes_document_https_acm_cname_and_port_forward` covers both READMEs.
