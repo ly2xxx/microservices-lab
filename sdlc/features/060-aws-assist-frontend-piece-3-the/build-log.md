@@ -50,3 +50,28 @@ memory store under a lock), and `_quiz` calls it instead of reading progress and
   rather than the free functions of the plan's snippet.
 - The memory-store test reads `last_seen` from the store's progress table: `progress()` rows don't carry it.
 - `test_ask_lock_is_per_learner_and_serializes` also checks the two threads never held the lock at once.
+
+## Phase 3: Cache and bound graph collection; tolerate missing network interfaces
+
+**Status:** done. **Files:** `aws-assist-ui/app.py`, `aws-assist-ui/graph.py`, `tests/test_aws_assist_frontend_3.py`.
+
+The tutor's `get_graph` returns a fresh cached graph at once; after a failed collect it returns the last good graph
+(or `{"graphs": []}`) for `GRAPH_RETRY_SECONDS = 30.0` without retrying, and it takes the collect lock with
+`acquire(blocking=False)`, so a question never waits behind a running collect (`/api/graph` is unchanged).
+`_fetch_network_interfaces` retries one id at a time when the batch fails with `InvalidNetworkInterfaceID.NotFound`,
+skipping the missing ids; any other error goes to `_guarded`.
+
+- `sdlc_stage.py verify --feature 060-aws-assist-frontend-piece-3-the --phase 3`: PASSED (23 passed; scope inside
+  targets, no frozen file touched, contract matches the tag).
+- `python -m pytest -q tests/`: 1396 passed, 11 skipped.
+
+**Deviations:**
+- The cache's graph key is the existing `cache["value"]`, not `cache["graph"]`: the plan also says to keep the existing
+  keys unchanged.
+- The repository's AWS client raises its own `AwsError(status, code, message)` (`pod-inspector/aws.py`, imported by
+  `graph.py`), not botocore's `ClientError`; the code checks `exc.code` and the tests raise `AwsError`. The fake
+  `_query_ec2_pages` returns parsed EC2 XML roots and the addresses use `network_interface_id`, the shapes the function
+  already consumes (as the plan's Risks allow).
+- `_guarded`'s step stays `DescribeNetworkInterfaces` (the existing name, which the error list already shows), not
+  "network interfaces".
+- The `_guarded` tests wrap the real `_guarded` to count calls; they also check the error lands in `errors`.
