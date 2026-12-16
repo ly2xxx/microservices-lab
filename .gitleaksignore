@@ -8,3 +8,5 @@ c8251b5a0d624707c8a87edb18c7f5b62d21004c:tests/test_gco_dev_checkpoint_db.py:gen
 # False positive: the made-up, deliberately invalid certificate ARN tests/test_aws_assist_frontend_1.py hands
 # aws-assist-ui/deploy/up.sh ("sentinel-invalid-arn-12345"), to check the script rejects it without echoing it.
 8253a22ab914a86c74dfec3ade65c0a8ecfb567a:tests/test_aws_assist_frontend_1.py:generic-api-key:136
+# The same made-up value, quoted in that feature's build log when the first false positive was explained.
+d1eff8d672a6ae80c96e1f74f02d1d0e4fc4761f:sdlc/features/058-aws-assist-frontend-piece-1-https/build-log.md:generic-api-key:63
