@@ -163,7 +163,7 @@ def test_anchor_node_focuses_question_and_sets_status():
     html = _web_source()
     assert 'document.getElementById("question").focus()' in html
     assert 'document.getElementById("ask-status").textContent = nodeAnchorText(node)' in html
-    anchor = html[html.index("async function anchorNode(node)"):]
+    anchor = html[html.index("async function anchorNode(node: GraphNode)"):]
     anchor = anchor[:anchor.index("\n  }\n")]
     assert '"learn"' in anchor
     assert "node.label" in anchor
