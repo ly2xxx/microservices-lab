@@ -127,6 +127,13 @@ def _js(expr):
     return test_aws_assist_ui_app._node(f"console.log(JSON.stringify({expr}));")
 
 
+def _web_source() -> str:
+    """The page's TypeScript sources joined in the build's order (the built page is tsc's re-print of them)."""
+    src = Path(__file__).resolve().parents[1] / "aws-assist-ui" / "web" / "src"
+    return "\n".join((src / f"{name}.ts").read_text(encoding="utf-8")
+                     for name in ("errors", "layout", "tutor", "accounts", "drawers", "main"))
+
+
 def test_view_as_query_admin_encodes_and_learner_or_empty_returns_empty():
     assert _js('[viewAsQuery({name: "any", admin: true}, "a b&c"), viewAsQuery({name: "any", admin: true}, ""), '
                'viewAsQuery({name: "alice", admin: false}, "bob")]') == ["?learner=a%20b%26c", "", ""]
@@ -221,7 +228,7 @@ def test_view_as_page_learner_query_uses_current_me_and_select():
 
 
 def test_view_as_page_wires_api_paths_and_change_listener():
-    text = (ROOT / "aws-assist-ui" / "index.html").read_text(encoding="utf-8")
+    text = _web_source()
     for part in ('"/api/progress" + learnerQuery(currentMe, document)',
                  '"/api/conversations" + learnerQuery(currentMe, document)',
                  '"/api/conversations/" + conversationId + learnerQuery(currentMe, document)',
