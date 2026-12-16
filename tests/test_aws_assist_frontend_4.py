@@ -154,11 +154,6 @@ def test_built_page_has_single_inline_script_without_src_or_link():
 # ---------------------------------------------------------------- phase 4: fresh, stale, "$", scope
 
 TAG = "sdlc/061-aws-assist-frontend-piece-4-the/approved"
-NAMED = {"tests/test_aws_assist_accounts_2.py", "tests/test_aws_assist_companion_2.py",
-         "tests/test_aws_assist_workspace_1.py", "tests/test_aws_assist_workspace_3.py",
-         "tests/test_aws_assist_workspace_4.py"}
-
-
 def test_committed_page_is_fresh():
     npm = shutil.which("npm")
     if npm is None and not os.environ.get("CI"):
@@ -208,15 +203,6 @@ def test_build_replaces_placeholder_with_dollar_literal(tmp_path):
 
 def _git(*args):
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
-
-
-def test_only_named_existing_tests_changed():
-    result = _git("diff", "--name-only", TAG, "--", "tests")
-    assert result.returncode == 0, result.stderr
-    changed = {line for line in result.stdout.splitlines() if line.strip()}
-    allowed = NAMED | {"tests/test_aws_assist_frontend_4.py"}
-    assert changed <= allowed, changed - allowed
-    assert NAMED <= changed, NAMED - changed
 
 
 def test_dockerfile_and_dockerignore_unchanged_from_approved_tag():

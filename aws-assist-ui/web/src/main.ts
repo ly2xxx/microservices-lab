@@ -1,10 +1,10 @@
 if (typeof document !== "undefined") {
   const $ = (id: string): any => document.getElementById(id);
-  let data = null;
-  let selectedRegion = null;
-  let current = null;
-  let currentMe = null;
-  let openConversationId = null;
+  let data: GraphData | null = null;
+  let selectedRegion: string | null = null;
+  let current: Graph | null = null;
+  let currentMe: Me | null = null;
+  let openConversationId: string | null = null;
   // A 401 from any read: the page's own login form (the server sends no Basic challenge to this page).
   function showLogin() {
     const form = document.getElementById("login");
@@ -17,7 +17,7 @@ if (typeof document !== "undefined") {
       if (view) view.hidden = true;
     }
   }
-  async function api(path, options: any = {}) {
+  async function api<T = any>(path: string, options: any = {}): Promise<T> {
     const headers = new Headers((options && options.headers) || {});
     headers.set("X-Requested-With", "aws-assist-ui");
     const init = Object.assign({ cache: "no-store" }, options || {});
@@ -41,18 +41,18 @@ if (typeof document !== "undefined") {
     }
     return body;
   }
-  const element = (name, text?, className?) => {
+  const element = <K extends keyof HTMLElementTagNameMap>(name: K, text?: string | null, className?: string) => {
     const node = document.createElement(name);
     if (text !== undefined && text !== null) node.textContent = text;
     if (className) node.className = className;
     return node;
   };
-  const svgElement = (name, attributes?) => {
+  const svgElement = (name: string, attributes?: Record<string, any>) => {
     const element = document.createElementNS(SVG_NS, name);
     for (const [key, value] of Object.entries(attributes || {})) element.setAttribute(key, value);
     return element;
   };
-  function renderRegionSelect(regions, selected) {
+  function renderRegionSelect(regions: string[], selected: string | null) {
     const select = $("region");
     select.replaceChildren();
     for (const region of regions) {
@@ -63,17 +63,17 @@ if (typeof document !== "undefined") {
     }
     select.value = selected;
   }
-  function renderErrors(graph, message?) {
+  function renderErrors(graph: Graph | null, message?: string) {
     const box = $("errors");
     box.replaceChildren();
-    const lines = message ? [message] : ((graph && graph.errors) || []).map((e) => e.step + ": " + e.error);
+    const lines = message ? [message] : ((graph && graph.errors) || []).map((e: GraphError) => e.step + ": " + e.error);
     for (const line of lines) {
       const div = document.createElement("div");
       div.textContent = line;
       box.appendChild(div);
     }
   }
-  function render(graph) {
+  function render(graph: Graph | null) {
     current = graph;
     const svg = $("diagram");
     svg.replaceChildren();
@@ -113,16 +113,16 @@ if (typeof document !== "undefined") {
       sub.textContent = shorten(subtitle(node), 27);
       group.append(name, sub);
       group.addEventListener("click", () => selectNode(node.id));
-      group.addEventListener("keydown", (event) => { if (event.key === "Enter") selectNode(node.id); });
+      group.addEventListener("keydown", (event: KeyboardEvent) => { if (event.key === "Enter") selectNode(node.id); });
       nodeLayer.appendChild(group);
     }
     svg.append(edgeLayer, nodeLayer, labelLayer);
     renderErrors(graph);
   }
-  function selectNode(id) {
-    const node = (current.nodes || []).find((n) => n.id === id);
+  function selectNode(id: string) {
+    const node = (current!.nodes || []).find((n) => n.id === id);
     if (!node) return;
-    const linked = new Set(neighbours(current, id));
+    const linked = new Set(neighbours(current!, id));
     for (const element of $("diagram").querySelectorAll("path.edge, text.edge-label")) {
       element.classList.toggle("highlight", element.dataset.from === id || element.dataset.to === id);
     }
@@ -136,7 +136,7 @@ if (typeof document !== "undefined") {
     const title = document.createElement("h2");
     title.textContent = node.label;
     const list = document.createElement("dl");
-    const add = (term, value, className?) => {
+    const add = (term: string, value: any, className?: string) => {
       const dt = document.createElement("dt");
       dt.textContent = term;
       const dd = document.createElement("dd");
@@ -152,9 +152,9 @@ if (typeof document !== "undefined") {
     heading.className = "muted";
     heading.textContent = linked.size ? "Connected to" : "Not connected to anything AWS records";
     const ul = document.createElement("ul");
-    for (const edge of current.edges || []) {
+    for (const edge of current!.edges || []) {
       if (edge.from !== id && edge.to !== id) continue;
-      const other = (current.nodes || []).find((n) => n.id === (edge.from === id ? edge.to : edge.from));
+      const other = (current!.nodes || []).find((n) => n.id === (edge.from === id ? edge.to : edge.from));
       const li = document.createElement("li");
       li.textContent = (edge.from === id ? "→ " : "← ") + (other ? other.label : "?") + (edge.label ? " (" + edge.label + ")" : "");
       ul.appendChild(li);
@@ -169,16 +169,16 @@ if (typeof document !== "undefined") {
     }
   }
   // ---------------------------------------------------------------- the Tutor tab
-  function jumpToNode(id) {
+  function jumpToNode(id: string) {
     const region = data ? regionOfNode(data, id) : null;
     if (region && region !== selectedRegion) {
       selectedRegion = region;
-      renderRegionSelect(data.regions || [], selectedRegion);
+      renderRegionSelect(data!.regions || [], selectedRegion);
       renderRegion();
     }
     selectNode(id);
   }
-  function renderProgress(progress) {
+  function renderProgress(progress: Progress) {
     const list = $("progress-rows");
     list.replaceChildren();
     for (const row of progressRows(progress)) {
@@ -189,10 +189,10 @@ if (typeof document !== "undefined") {
   async function loadProgress() {
     try { renderProgress(await api("/api/progress" + learnerQuery(currentMe, document))); } catch (e) { /* the strip stays as it was */ }
   }
-  function conversationLabel(conversation) {
+  function conversationLabel(conversation: Conversation) {
     return (conversation.title || conversation.mode) + " · " + String(conversation.created_at || "").slice(0, 16).replace("T", " ");
   }
-  function renderConversations(conversations) {
+  function renderConversations(conversations: Conversation[]) {
     const list = $("conversation-list");
     list.replaceChildren();
     for (const conversation of conversations) {
@@ -207,7 +207,7 @@ if (typeof document !== "undefined") {
   async function loadConversations() {
     renderConversations(await api("/api/conversations" + learnerQuery(currentMe, document)));
   }
-  function renderAnswer(message) {
+  function renderAnswer(message: Message) {
     const answer = message.answer || {};
     const card = element("div", null, "answer");
     for (const section of answerSections(answer)) {
@@ -260,7 +260,7 @@ if (typeof document !== "undefined") {
     return card;
   }
   // A tool-grounded answer's live evidence, as its own section. Text only: every node is built from textContent.
-  function renderToolEvidence(answer) {
+  function renderToolEvidence(answer: Answer) {
     const calls = toolCitations(answer);
     if (!calls.length) return null;
     const section = document.createElement("section");
@@ -271,7 +271,7 @@ if (typeof document !== "undefined") {
     for (const citation of calls) {
       const li = document.createElement("li");
       const tool = document.createElement("strong");
-      tool.textContent = citation.tool;
+      tool.textContent = citation.tool!;
       const source = document.createElement("span");
       source.textContent = citation.source || citation.chunk_id || "";
       li.append(tool, document.createTextNode(" "), source);
@@ -280,12 +280,12 @@ if (typeof document !== "undefined") {
     section.append(title, ul);
     return section;
   }
-  function renderCheck(message, check) {
+  function renderCheck(message: Message, check: CheckQuestion) {
     const form = element("form");
     const fieldset = element("fieldset");
     fieldset.appendChild(element("legend", check.question));
     const name = "check-" + message.id;
-    (check.options || []).slice(0, 4).forEach((option, index) => {
+    (check.options || []).slice(0, 4).forEach((option: string, index: number) => {
       const label = element("label");
       const radio = document.createElement("input");
       radio.type = "radio";
@@ -302,27 +302,27 @@ if (typeof document !== "undefined") {
     submit.setAttribute("data-check-answer", "");  // hidden in view-as (applyViewAs)
     submit.hidden = !!selectedLearnerName(document);
     form.append(fieldset, submit, result);
-    form.addEventListener("submit", async (event) => {
+    form.addEventListener("submit", async (event: SubmitEvent) => {
       event.preventDefault();
       const picked = form.querySelector("input[name='" + name + "']:checked");
       if (!picked) { result.textContent = "Pick an answer first."; return; }
       submit.disabled = true;
       try {
-        const outcome = await api("/api/messages/" + message.id + "/quiz", { body: { choice: Number(picked.value) } });
+        const outcome = await api("/api/messages/" + message.id + "/quiz", { body: { choice: Number((picked as HTMLInputElement).value) } });
         result.textContent = checkResultText(outcome, check.options);
         loadProgress();
-      } catch (error) {
+      } catch (error: any) {
         result.textContent = errorText(error);
       }
     });
     return form;
   }
-  function renderMessage(message) {
+  function renderMessage(message: Message) {
     const article = element("article");
     article.append(element("p", message.question, "question"), renderAnswer(message));
     return article;
   }
-  async function openConversation(id) {
+  async function openConversation(id: string) {
     openConversationId = id;
     const conversationId = id;
     const body = await api("/api/conversations/" + conversationId + learnerQuery(currentMe, document));
@@ -335,7 +335,7 @@ if (typeof document !== "undefined") {
     loadConversations();  // re-marks the open one
     return body;
   }
-  async function ask(question) {
+  async function ask(question: string) {
     $("send").disabled = true;
     $("ask-status").textContent = "Thinking… (this can take a minute)";
     try {
@@ -346,13 +346,13 @@ if (typeof document !== "undefined") {
       $("question").value = "";
       $("ask-status").textContent = "";
       loadProgress();
-    } catch (error) {
+    } catch (error: any) {
       $("ask-status").textContent = errorText(error);
     } finally {
       $("send").disabled = false;
     }
   }
-  async function newConversation(mode, title, nodeId?) {
+  async function newConversation(mode: string, title: string, nodeId?: string) {
     const chosen = mode || conversationMode($("practice").checked, $("mode").value);
     const body: any = { mode: chosen, title: title || "" };
     if (nodeId) body.node_id = nodeId;
@@ -360,20 +360,20 @@ if (typeof document !== "undefined") {
     await openConversation(conversation.id);
     return conversation;
   }
-  async function anchorNode(node) {
+  async function anchorNode(node: GraphNode) {
     try {
       await newConversation("learn", node.label, node.id);
       showChat(document);
       document.getElementById("question").focus();
       document.getElementById("ask-status").textContent = nodeAnchorText(node);
-    } catch (error) {
+    } catch (error: any) {
       $("ask-status").textContent = errorText(error);
     }
   }
   async function loadMe() {
     try {
       currentMe = await api("/api/me");
-    } catch (error) {
+    } catch (error: any) {
       currentMe = null;  // no history store (503): the diagram only
       return;
     }
@@ -382,13 +382,13 @@ if (typeof document !== "undefined") {
     const toggle = document.getElementById("history-toggle");
     if (toggle) {
       const namedLearner = currentMe && typeof currentMe.name === "string" && currentMe.name.length > 0;
-      toggle.hidden = !(namedLearner || currentMe.admin === true);
+      toggle.hidden = !(namedLearner || currentMe!.admin === true);
       toggle.setAttribute("aria-expanded", "false");
     }
     const drawer = document.getElementById("history-drawer");
     if (drawer) drawer.hidden = true;
-    document.getElementById("admin-toggle").hidden = !currentMe.admin;
-    const admin = !!currentMe.admin;
+    document.getElementById("admin-toggle").hidden = !currentMe!.admin;
+    const admin = !!currentMe!.admin;
     $("learners").hidden = !admin;
     for (const id of ["progress", "conversations", "tutor-main"]) $(id).hidden = admin;  // the admin cannot ask
     if (!admin) {  // only the admin views as someone else
@@ -408,7 +408,7 @@ if (typeof document !== "undefined") {
     if (bar) bar.hidden = label === "";
   }
   // ---------------------------------------------------------------- the admin's learners
-  function learnerRow(learner) {
+  function learnerRow(learner: LearnerRow) {
     const item = element("li");
     item.dataset.name = learner.name;
     const label = element("span", learner.name + (learner.disabled ? " (disabled: true)" : ""));
@@ -421,7 +421,7 @@ if (typeof document !== "undefined") {
           await api("/api/admin/learners/" + encodeURIComponent(learner.name) + "/disable", { method: "POST" });
           label.textContent = learner.name + " (disabled: true)";
           disable.remove();
-        } catch (error) {
+        } catch (error: any) {
           $("learner-token").textContent = errorText(error);
         }
       });
@@ -434,9 +434,9 @@ if (typeof document !== "undefined") {
         const body = await requestNewToken(learner.name, confirm, api);
         if (body === null) return;
         const applied = applyTokenReset(learner, body.token);
-        document.querySelector("#learner-token").textContent = applied.message;
+        document.querySelector("#learner-token")!.textContent = applied.message;
         item.replaceWith(learnerRow(applied.learner));  // redrawn enabled
-      } catch (error) {
+      } catch (error: any) {
         $("learner-token").textContent = errorText(error);
       }
     });
@@ -444,7 +444,7 @@ if (typeof document !== "undefined") {
     return item;
   }
   // A failed list says so, with a Retry (it used to stay silently empty).
-  function renderLearnerListError(error) {
+  function renderLearnerListError(error: unknown) {
     const list = document.getElementById("learner-list");
     list.replaceChildren();
     const item = document.createElement("li");
@@ -465,7 +465,7 @@ if (typeof document !== "undefined") {
     let learners;
     try {
       learners = await api("/api/admin/learners");
-    } catch (error) {
+    } catch (error: any) {
       renderLearnerListError(error);
       return;
     }
@@ -473,7 +473,7 @@ if (typeof document !== "undefined") {
     for (const learner of learners) list.appendChild(learnerRow(learner));
     populateViewAs(document, learners);  // every learner, disabled ones too
   }
-  async function addLearner(name) {
+  async function addLearner(name: string) {
     const output = $("learner-token");
     output.textContent = "";
     try {
@@ -482,14 +482,14 @@ if (typeof document !== "undefined") {
       output.textContent = "Token for " + body.name + " (shown once, give it to them now): " + body.token;
       loadLearners();  // the list and the view-as choices
       $("learner-name").value = "";
-    } catch (error) {
+    } catch (error: any) {
       output.textContent = error.status === 409 ? errorText({ message: "duplicate learner", request_id: error.request_id }) : errorText(error);
     }
   }
   function renderRegion() {
     render(data ? graphForRegion(data, selectedRegion) : null);
   }
-  async function load(refresh) {
+  async function load(refresh: boolean) {
     $("refresh").disabled = true;
     $("generated").textContent = "Collecting…";
     try {
@@ -508,13 +508,13 @@ if (typeof document !== "undefined") {
         if (requestId) error.request_id = requestId;
         throw error;
       }
-      data = await response.json();
+      data = await response.json() as GraphData;
       const regions = data.regions || [];
-      if (!regions.includes(selectedRegion)) selectedRegion = regions[0] || null;
+      if (!regions.includes(selectedRegion as string)) selectedRegion = regions[0] || null;
       renderRegionSelect(regions, selectedRegion);
       $("generated").textContent = data.generated ? "Generated " + data.generated.slice(0, 19).replace("T", " ") + " UTC" : "";
       renderRegion();
-    } catch (error) {
+    } catch (error: any) {
       $("generated").textContent = "";
       renderErrors(null, errorText(error));
     } finally {
@@ -549,12 +549,12 @@ if (typeof document !== "undefined") {
   $("new-conversation").addEventListener("click", () => newConversation($("mode").value, "").catch((e) => {
     $("ask-status").textContent = errorText(e);
   }));
-  $("ask").addEventListener("submit", (event) => {
+  $("ask").addEventListener("submit", (event: SubmitEvent) => {
     event.preventDefault();
     const question = $("question").value.trim();
     if (question && openConversationId) ask(question);
   });
-  $("view-as").addEventListener("change", (event) => {
+  $("view-as").addEventListener("change", (event: Event) => {
     applyViewAs(document, (event.target as HTMLSelectElement).value);
     if ((event.target as HTMLSelectElement).value) closeAdminDrawer();  // the learner's chat comes into sight
     openConversationId = null;
@@ -564,14 +564,14 @@ if (typeof document !== "undefined") {
       loadConversations();
     }
   });
-  $("add-learner-form").addEventListener("submit", (event) => {
+  $("add-learner-form").addEventListener("submit", (event: SubmitEvent) => {
     event.preventDefault();
     const name = $("learner-name").value.trim();
     if (name) addLearner(name);
   });
   applyPracticeVisibility();
   loadMe();
-  $("region").addEventListener("change", (event) => { selectedRegion = (event.target as HTMLSelectElement).value; renderRegion(); });
+  $("region").addEventListener("change", (event: Event) => { selectedRegion = (event.target as HTMLSelectElement).value; renderRegion(); });
   load(false);
   const loginForm = document.getElementById("login");
   if (loginForm) {
@@ -588,7 +588,7 @@ if (typeof document !== "undefined") {
             password: (document.getElementById("login-password") as HTMLInputElement).value,
           }),
         });
-      } catch (failure) {
+      } catch (failure: any) {
         if (error) error.textContent = errorText(failure.status === 401 ? { message: "invalid credentials", request_id: failure.request_id } : failure);
         showLogin();
         return;
@@ -603,7 +603,7 @@ if (typeof document !== "undefined") {
       event.preventDefault();
       try {
         await api("/api/logout", { method: "POST" });
-      } catch (failure) {  // the session may still be live: say so rather than look logged out
+      } catch (failure: any) {  // the session may still be live: say so rather than look logged out
         document.getElementById("whoami").textContent = "Log out failed: " + failure.message
           + (failure.request_id ? " (request " + failure.request_id + ")" : "");
         return;
