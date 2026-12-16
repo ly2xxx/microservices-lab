@@ -132,11 +132,16 @@ def _parse_basic(header: str | None) -> tuple[str, str] | None:
 
 
 def _check_credentials(settings: Settings, store: Store | None, name: str, password: str) -> Auth:
-    """The admin is any user name + ASSIST_UI_TOKEN (checked first); a learner is their name + their token."""
+    """An account is its name + its token (an admin when its role is admin); ASSIST_UI_TOKEN with any name is the
+    machine credential (admin, no account: aws-assist-tools and aws-assist-mcp), checked first."""
     if settings.token and hmac.compare_digest(password.encode("utf-8"), settings.token.encode("utf-8")):
         return Auth(None, True, True)
-    learner = store.verify_token(name, password) if store is not None else None
-    return Auth(learner, False, True) if learner is not None and not learner.disabled else Auth(None, False, False)
+    if store is None:
+        return Auth(None, False, False)
+    account = store.verify_token(name, password)
+    if account is None or account.disabled:
+        return Auth(None, False, False)
+    return Auth(account, account.role == "admin", True)
 
 
 def authenticate(settings: Settings, store: Store | None, authorization: str | None, cookie: str | None = None) -> Auth:
@@ -570,10 +575,10 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             auth = _check_credentials(settings, store, login.name, login.password)
             if not auth.valid:
                 return self._send(401, {"error": "invalid credentials"}, extra_headers=self._challenge_headers())
-            if auth.admin:
-                token, payload = store.create_session(None, True), {"name": login.name, "admin": True}
-            else:
-                token, payload = store.create_session(auth.learner.id, False), {"name": auth.learner.name, "admin": False}
+            if auth.learner is None:  # the machine credential never starts a page session
+                return self._send(401, {"error": "invalid credentials"}, extra_headers=self._challenge_headers())
+            token = store.create_session(auth.learner.id, auth.admin)
+            payload = {"name": auth.learner.name, "admin": auth.admin}
             cookie = f"{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_SECONDS}"
             if settings.secure_cookie:
                 cookie += "; Secure"

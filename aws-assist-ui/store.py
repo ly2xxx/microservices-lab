@@ -90,7 +90,8 @@ class Store:
         raise NotImplementedError
 
     def session(self, token: str) -> tuple[Learner | None, bool] | None:
-        """(learner, admin) for a live session; None when missing, expired, or the learner is disabled."""
+        """(account, admin) for a live session; None when missing, expired, or the account is gone, disabled or no
+        longer has the role the session was started with."""
         raise NotImplementedError
 
     def delete_session(self, token: str) -> None:
@@ -208,13 +209,12 @@ class MemoryStore(Store):
         if expires <= time.time():
             del self._sessions[key]
             return None
-        if admin:
-            return None, True
-        learner = self._learners.get(learner_id)
-        if learner is None or learner.disabled:
+        # Re-read the account each time: a session ends when its account is gone, disabled or changed role.
+        learner = self._learners.get(learner_id) if learner_id is not None else None
+        if learner is None or learner.disabled or (learner.role == "admin") != admin:
             del self._sessions[key]
             return None
-        return learner, False
+        return learner, admin
 
     def delete_session(self, token: str) -> None:
         self._sessions.pop(_hash(token), None)
@@ -374,14 +374,13 @@ class PostgresStore(Store):
             if row["expires_at"] <= datetime.now(timezone.utc):
                 cur.execute("DELETE FROM sessions WHERE token_sha256 = %s", (_hash(token),))
                 return None
-            if row["admin"]:
-                return None, True
-            cur.execute("SELECT id, name, disabled, created_at FROM learners WHERE id = %s", (row["learner_id"],))
+            # Re-read the account each time: a session ends when its account is gone, disabled or changed role.
+            cur.execute("SELECT id, name, disabled, created_at, role FROM learners WHERE id = %s", (row["learner_id"],))
             learner = cur.fetchone()
-            if learner is None or learner["disabled"]:
+            if learner is None or learner["disabled"] or (learner["role"] == "admin") != row["admin"]:
                 cur.execute("DELETE FROM sessions WHERE token_sha256 = %s", (_hash(token),))
                 return None
-        return Learner(**learner), False
+        return Learner(**learner), row["admin"]
 
     def delete_session(self, token: str) -> None:
         with self._tx(None, True) as cur:
