@@ -31,8 +31,9 @@ def test_memory_store_create_session_for_learner_returns_identity():
 
 def test_memory_store_create_session_for_admin_returns_admin():
     store = MemoryStore()
-    token = store.create_session(None, True)
-    assert store.session(token) == (None, True)
+    account, _ = store.create_learner("admin", "admin")
+    token = store.create_session(account.id, True)
+    assert store.session(token) == (account, True)
 
 
 def test_memory_store_session_unknown_returns_none():
@@ -164,10 +165,11 @@ def test_login_learner_returns_name_admin_false_and_cookie(server):
 
 def test_login_admin_returns_submitted_name_admin_true_and_cookie(server):
     store = MemoryStore()
+    account, token = store.create_learner("admin", "admin")
     base = server(_settings(token="admin-secret"), store=store)
-    status, body, session = _login(base, "admin-user", "admin-secret")
-    assert (status, body) == (200, {"name": "admin-user", "admin": True})
-    assert store.session(session) == (None, True)
+    status, body, session = _login(base, "admin", token)
+    assert (status, body) == (200, {"name": "admin", "admin": True})
+    assert store.session(session) == (account, True)
 
 
 @pytest.mark.parametrize("raw", [b"", b"{not json", b"{}", json.dumps({"name": "alice"}).encode(),
@@ -231,10 +233,13 @@ def test_api_me_uses_session_cookie_before_basic(server):
 
 
 def test_api_me_admin_session_returns_null_name(server):
-    base = server(_settings(token="admin-secret"), store=MemoryStore())
-    _, _, session = _login(base, "admin-name", "admin-secret")
+    store = MemoryStore()
+    _, token = store.create_learner("admin", "admin")
+    base = server(_settings(token="admin-secret"), store=store)
+    _, _, session = _login(base, "admin", token)
     status, _, text = _request(f"{base}/api/me", headers={"Cookie": f"aws_assist_session={session}"})
-    assert (status, json.loads(text)) == (200, {"name": None, "admin": True})
+    assert (status, json.loads(text)) == (200, {"name": "admin", "admin": True})
+    assert "role" not in json.loads(text)
 
 
 def test_api_me_basic_still_works(server):

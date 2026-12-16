@@ -22,9 +22,9 @@ filesystem.
 
 The tutor (docs/aws-assist-tutor.md) keeps learners and their conversations in Postgres: the database and role
 `aws_assist` in the LiteLLM Postgres (`aws-assist-ui/deploy/db.sh`). `schema.sql`, copied into the image, is applied
-at start; row-level security keeps every learner to their own rows. The admin (any user name + `ASSIST_UI_TOKEN`)
-creates learners; each gets a token, shown once and stored only as SHA-256, and logs in with their name and that
-token. Without `DATABASE_URL` the learner and history routes answer `503 {"error": "history store unavailable"}`;
+at start; row-level security keeps every learner to their own rows. Every account, learner or admin, has a role and a token,
+shown once and stored only as SHA-256, and logs in with its name and that token; an admin creates the other
+accounts. Without `DATABASE_URL` the learner and history routes answer `503 {"error": "history store unavailable"}`;
 `/` and `/api/graph` still work.
 
 ## Run it locally
@@ -71,23 +71,38 @@ Any other method or path combination gets `405` (an unknown `GET` path, `404`). 
 | `POST /api/login` | body `{"name", "password"}` (the same as a Basic login): `200 {"name", "admin"}` + cookie `aws_assist_session` (HttpOnly, SameSite=Strict, 12 hours); `401` invalid credentials, `400` bad body, `503` no history store |
 | `POST /api/logout` | ends the session in the cookie (if any) and clears the cookie: `200 {"ok": true}` |
 | `GET /api/me` | `{"name": <learner or null>, "admin": bool}`; no login: `{"name": null, "admin": false}`; a login that matches nobody: `401` |
-| `GET /api/admin/learners` | admin: `[{"name", "disabled"}]`; a learner: `403`; no login: `401` |
-| `POST /api/admin/learners` | admin, body `{"name"}` (`^[a-z][a-z0-9-]{1,31}$`): `201 {"name", "token"}`; `409` duplicate, `400` bad name or JSON, `413` over 64 KiB |
-| `POST /api/admin/learners/<name>/disable` | admin: `200 {"name", "disabled": true}`; `404` unknown learner; the learner's login then fails |
-| `POST /api/admin/learners/<name>/token` | admin: `200 {"name", "token", "disabled": false}`: a new token, shown once; the old one stops working and a disabled learner is enabled again; `404` unknown learner, `403` a learner, `401` no login, `503` no history store |
+| `GET /api/admin/learners` | admin: `[{"name", "disabled", "role"}]`; a learner: `403`; no login: `401` |
+| `POST /api/admin/learners` | admin, body `{"name", "role"?}` (`^[a-z][a-z0-9-]{1,31}$`; role `learner`, the default, or `admin`): `201 {"name", "token"}`; `409` duplicate, `400` bad name, role or JSON, `413` over 64 KiB |
+| `POST /api/admin/learners/<name>/disable` | admin: `200 {"name", "disabled": true}`; `404` unknown learner; `409` your own account; the learner's login and sessions then end |
+| `POST /api/admin/learners/<name>/token` | admin: `200 {"name", "token", "disabled": false}`: a new token, shown once; the old one stops working and a disabled learner is enabled again; `404` unknown learner, `409` your own account, `403` a learner, `401` no login, `503` no history store |
 
 
 ## Login and logout
 
-Open `/` in a browser and sign in with the same name and password Basic auth uses: the admin name and
-`ASSIST_UI_TOKEN`, or a learner's name and that learner's token. The form posts to `POST /api/login` and the
+Open `/` in a browser and sign in with your account's name and token (a learner or an admin). The machine
+credential (`ASSIST_UI_TOKEN`) never logs in to the page. The form posts to `POST /api/login` and the
 server sets the `aws_assist_session` cookie (12 hours). The page then reloads.
 
 Click **Log out** to send `POST /api/logout`, end the browser session and return to the login form. A browser that
 still remembers Basic credentials from before keeps sending them until it is closed.
 
-Basic auth still works for scripts: send `Authorization: Basic ...` with the same name and password (the
-`aws-assist-mcp` server does). The page's login form is only a convenience for people.
+Basic auth still works for scripts: send `Authorization: Basic ...` with an account's name and token, or
+`admin:<ASSIST_UI_TOKEN>` for the machine credential (the `aws-assist-mcp` server and aws-assist-tools do). The
+page's login form is only a convenience for people.
+
+### The first admin
+
+The machine credential is Basic-only: it is how tools, and you, create the first admin account. The deploy sets
+`ASSIST_UI_TOKEN` from `AWS_ASSIST_UI_TOKEN` (the LiteLLM master key). With a port-forward
+(`kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80`), create it with curl:
+
+```bash
+curl -u admin:"$AWS_ASSIST_UI_TOKEN" -H 'content-type: application/json' \
+  -d '{"name": "victor", "role": "admin"}' http://127.0.0.1:8080/api/admin/learners
+```
+
+or call the MCP tool `create_learner("victor", "admin")`. The answer holds the new account's token, shown only once;
+log in to the page with `victor` and that token. Leave `"role"` out (or send `"learner"`) to create a learner.
 
 ### HTTPS (ACM certificate)
 

@@ -18,6 +18,7 @@ class Learner(BaseModel):
     name: str
     disabled: bool
     created_at: datetime
+    role: str = "learner"
 
 
 class Conversation(BaseModel):

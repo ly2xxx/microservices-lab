@@ -23,12 +23,12 @@ def _post_learner(base, name="alice"):
     return _json(_call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": name}))
 
 class PsycopgCreateStore(store_module.MemoryStore):
-    def create_learner(self, name: str):
+    def create_learner(self, name: str, role: str = "learner"):
         raise psycopg.OperationalError("boom-secret")
 
 
 class RuntimeCreateStore(store_module.MemoryStore):
-    def create_learner(self, name: str):
+    def create_learner(self, name: str, role: str = "learner"):
         raise RuntimeError("secret detail")
 
 

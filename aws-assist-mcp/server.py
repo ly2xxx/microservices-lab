@@ -95,10 +95,10 @@ def list_learners() -> dict:
 
 
 @server.tool()
-def create_learner(name: str) -> dict:
-    """Create a learner (lower-case letters, digits and -). Returns their token, shown only this once: the learner
-    logs in to the AWS assist UI with their name and that token."""
-    return _api("POST", "/api/admin/learners", {"name": name})
+def create_learner(name: str, role: str = "learner") -> dict:
+    """Create an account (name: lower-case letters, digits and -; role: "learner" or "admin"). Returns its token,
+    shown only this once: the person logs in to the AWS assist UI with their name and that token."""
+    return _api("POST", "/api/admin/learners", {"name": name, "role": role})
 
 
 @server.tool()
