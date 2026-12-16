@@ -30,8 +30,7 @@ Status is one of: `planned`, `building` (the run has started), `in review` (the 
 
 ## Next
 
-Merge the design pull request, then create `epic/aws-assist-frontend` from `main`, add the `base:` line to
-`.github/workflows/sdlc.yml`, prototype piece 1 and start it.
+Start piece 1 (design merged #463, epic branch created, `base:` line #464, piece 1 prototyped).
 
 ## Deviations and follow-ups
 
