@@ -228,18 +228,41 @@ def _fetch_classic_tags(client, region: str, lbs: list, errors: list) -> dict:
 
 # ---------------------------------------------------------------- network interfaces and EKS
 
+ENI_NOT_FOUND = "InvalidNetworkInterfaceID.NotFound"
+
+
 def _fetch_network_interfaces(client, region: str, addresses: list, errors: list) -> dict:
     ids = [a["network_interface_id"] for a in addresses if a["network_interface_id"]]
     if not ids:
         return {}
 
-    def fetch():
-        extra = {f"NetworkInterfaceId.{n}": eni for n, eni in enumerate(ids, start=1)}
+    def fetch(wanted: list) -> dict:
+        extra = {f"NetworkInterfaceId.{n}": eni for n, eni in enumerate(wanted, start=1)}
         return {_text(i, "networkInterfaceId"): {"description": _text(i, "description"),
                                                  "attachment_instance_id": _text(i, "attachment/instanceId")}
                 for root in _query_ec2_pages(client, region, "DescribeNetworkInterfaces", extra)
                 for i in _items(root, "networkInterfaceSet")}
-    return _guarded(errors, "DescribeNetworkInterfaces", fetch) or {}
+
+    def failed(exc: AwsError):
+        def fail():
+            raise exc
+        return fail
+
+    try:
+        return fetch(ids)
+    except AwsError as exc:
+        if exc.code != ENI_NOT_FOUND:
+            return _guarded(errors, "DescribeNetworkInterfaces", failed(exc)) or {}
+    # An address's interface went away between the two calls, and one missing id fails the whole batch: ask one id at
+    # a time and skip the missing ones.
+    found = {}
+    for eni in ids:
+        try:
+            found.update(fetch([eni]))
+        except AwsError as exc:
+            if exc.code != ENI_NOT_FOUND:
+                _guarded(errors, "DescribeNetworkInterfaces", failed(exc))
+    return found
 
 
 def _fetch_eks_clusters(client, region: str, errors: list) -> list:
