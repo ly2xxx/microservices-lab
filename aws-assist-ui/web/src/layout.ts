@@ -1,6 +1,6 @@
 const COLUMN_ORDER = ["internet", "eip", "load_balancer", "nat_gateway", "k8s_service", "instance", "volume", "eks_cluster"];
 
-const COLUMN_TITLES = { internet: "Internet", eip: "Public IPs", load_balancer: "Load balancers", nat_gateway: "NAT gateways",
+const COLUMN_TITLES: Record<string, string> = { internet: "Internet", eip: "Public IPs", load_balancer: "Load balancers", nat_gateway: "NAT gateways",
   k8s_service: "Kubernetes Services", instance: "Nodes", volume: "Volumes", eks_cluster: "EKS" };
 
 const NODE_WIDTH = 180;
@@ -17,13 +17,48 @@ const HEADER = 24;  // room for the column titles
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+// What layout() returns: boxes and curves in SVG coordinates.
+interface PlacedNode {
+  id: string;
+  kind: string;
+  label: string;
+  x: number;
+  y: number;
+  flags: string[];
+  detail: Record<string, any>;
+}
+
+interface PlacedEdge {
+  from: string;
+  to: string;
+  label: string;
+  d: string;
+  labelX: number;
+  labelY: number;
+}
+
+interface ColumnTitle {
+  kind: string;
+  x: number;
+}
+
+interface Layout {
+  width: number;
+  height: number;
+  nodeWidth: number;
+  nodeHeight: number;
+  nodes: PlacedNode[];
+  edges: PlacedEdge[];
+  titles: ColumnTitle[];
+}
+
 // Positions for every node (one column per kind that has nodes, in COLUMN_ORDER, sorted by label) and a curve per edge.
-function layout(graph) {
+function layout(graph: Graph): Layout {
   const columns = COLUMN_ORDER.map((kind) => (graph.nodes || []).filter((n) => n.kind === kind)
     .sort((a, b) => String(a.label).localeCompare(String(b.label)) || String(a.id).localeCompare(String(b.id))))
     .filter((column) => column.length);
-  const nodes = [];
-  const titles = [];
+  const nodes: PlacedNode[] = [];
+  const titles: ColumnTitle[] = [];
   columns.forEach((column, columnIndex) => {
     const x = MARGIN + NODE_WIDTH / 2 + columnIndex * (NODE_WIDTH + COLUMN_GAP);
     titles.push({ kind: column[0].kind, x });
@@ -34,7 +69,7 @@ function layout(graph) {
     });
   });
   const byId = new Map(nodes.map((n) => [n.id, n]));
-  const edges = [];
+  const edges: PlacedEdge[] = [];
   for (const edge of graph.edges || []) {
     const a = byId.get(edge.from);
     const b = byId.get(edge.to);
@@ -51,8 +86,8 @@ function layout(graph) {
 }
 
 // Ids connected to a node, in either direction.
-function neighbours(graph, id) {
-  const ids = new Set();
+function neighbours(graph: Graph, id: string): string[] {
+  const ids = new Set<string>();
   for (const edge of graph.edges || []) {
     if (edge.from === id) ids.add(edge.to);
     if (edge.to === id) ids.add(edge.from);
@@ -60,36 +95,36 @@ function neighbours(graph, id) {
   return Array.from(ids);
 }
 
-function graphForRegion(data, region) {
+function graphForRegion(data: GraphData, region: string | null): Graph | null {
   if (Array.isArray(data.graphs)) {
-    return data.graphs.find((g) => g.region === region) || data.graphs[(data.regions || []).indexOf(region)] || null;
+    return data.graphs.find((g) => g.region === region) || data.graphs[(data.regions || []).indexOf(region as string)] || null;
   }
-  return (data.graphs && data.graphs[region]) || null;
+  return (data.graphs && (data.graphs as Record<string, Graph>)[region as string]) || null;
 }
 
 // The second line of a box: what kind of thing it is, and its flags.
-function subtitle(node) {
+function subtitle(node: { kind: string; flags?: string[]; detail?: Record<string, any> }): string {
   const d = node.detail || {};
-  const what = { internet: "", eip: "public IP", load_balancer: d.type ? d.type + " · " + (d.scheme || "") : "load balancer",
+  const what = ({ internet: "", eip: "public IP", load_balancer: d.type ? d.type + " · " + (d.scheme || "") : "load balancer",
     nat_gateway: "NAT gateway", k8s_service: "Service", instance: [d.type, d.state].filter(Boolean).join(" · "),
-    volume: [d.size_gib ? d.size_gib + " GiB" : "", d.type].filter(Boolean).join(" · "), eks_cluster: "EKS cluster" }[node.kind] || node.kind;
+    volume: [d.size_gib ? d.size_gib + " GiB" : "", d.type].filter(Boolean).join(" · "), eks_cluster: "EKS cluster" } as Record<string, string>)[node.kind] || node.kind;
   return node.flags && node.flags.length ? node.flags.join(", ") : what;
 }
 
-function shorten(text, max) {
+function shorten(text: any, max: number): string {
   text = String(text);
   return text.length > max ? text.slice(0, max - 1) + "…" : text;
 }
 
 // What the page says once a conversation is anchored to a diagram box.
-function nodeAnchorText(node) {
+function nodeAnchorText(node: { label: string }): string {
   return "Selected " + node.label;
 }
 
 // The region whose graph has the node, or null.
-function regionOfNode(data, id) {
-  for (const graph of (data && data.graphs) || []) {
-    if ((graph.nodes || []).some((n) => n.id === id)) return graph.region;
+function regionOfNode(data: GraphData | null, id: string): string | null {
+  for (const graph of (data && data.graphs as Graph[]) || []) {
+    if ((graph.nodes || []).some((n) => n.id === id)) return graph.region as string;
   }
   return null;
 }

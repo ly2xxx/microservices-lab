@@ -220,10 +220,9 @@ def test_error_text_appends_request_id():
 
 
 def test_api_copies_x_request_id_header_on_error():
-    script = _web_source()
-    api_source = script[script.index("  async function api(path, options: any = {}) {"):]
-    api_source = api_source[:api_source.index("\n  }\n") + 4]
-    api_source = api_source.replace(": any", "")  # node runs it as JavaScript: drop the two type annotations
+    script = INDEX.read_text(encoding="utf-8")  # the built page: the compiled JavaScript that node can run
+    api_source = script[script.index("    async function api(path, options = {}) {"):]
+    api_source = api_source[:api_source.index("\n    }\n") + 6]
     probe = r"""
 const document = {getElementById: () => null, body: {classList: {add() {}}}};
 function showLogin() {}

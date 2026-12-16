@@ -1,20 +1,20 @@
-function loginView(me, status) {
+function loginView(me: Me | null, status: number): "login" | "app" {
   return status === 401 ? "login" : "app";
 }
 
-function whoLabel(me) {
+function whoLabel(me: Me | null | undefined): string {
   if (!me) return "";
   if (me.admin === true) return "admin";
   return typeof me.name === "string" && me.name.length > 0 ? me.name : "";
 }
 
 // The admin's read-only view-as: the learner whose rows the Tutor tab shows (?learner=<name> on the reads).
-function viewAsQuery(me, name) {
+function viewAsQuery(me: Me | null | undefined, name: string | null | undefined): string {
   if (!me || me.admin !== true || !name) return "";
   return "?learner=" + encodeURIComponent(name);
 }
 
-function viewAsOptions(learners) {
+function viewAsOptions(learners: LearnerRow[] | null | undefined): { value: string; label: string }[] {
   const options = [{ value: "", label: "— pick a learner —" }];
   for (const learner of learners || []) {
     options.push({ value: learner.name, label: learner.name });
@@ -22,7 +22,7 @@ function viewAsOptions(learners) {
   return options;
 }
 
-function viewAsVisibility(name) {
+function viewAsVisibility(name: string | null | undefined) {
   const selected = Boolean(name);
   return {
     progress: selected,
@@ -36,12 +36,12 @@ function viewAsVisibility(name) {
   };
 }
 
-function viewAsBannerText(name) {
+function viewAsBannerText(name: string | null | undefined): string {
   return name ? `Viewing as ${name} (read-only)` : "";
 }
 
 // Applies a view-as choice to the page (doc is the document, or a stand-in in tests).
-function applyViewAs(doc, name) {
+function applyViewAs(doc: Document, name: string): void {
   const state = viewAsVisibility(name);
   doc.getElementById("progress").hidden = !state.progress;
   doc.getElementById("conversations").hidden = !state.conversations;
@@ -55,16 +55,16 @@ function applyViewAs(doc, name) {
   banner.hidden = !state.banner;
   banner.textContent = viewAsBannerText(name);
   doc.getElementById("new-conversation").hidden = !state.newConversation;
-  const modeLabel = doc.querySelector('label[for="mode"]');
+  const modeLabel = doc.querySelector('label[for="mode"]') as HTMLElement | null;
   if (modeLabel) modeLabel.hidden = !state.modeLabel;
   doc.getElementById("ask").hidden = !state.ask;
-  for (const button of doc.querySelectorAll("[data-check-answer]")) {
+  for (const button of doc.querySelectorAll("[data-check-answer]") as NodeListOf<HTMLElement>) {
     button.hidden = !state.checkButtons;
   }
 }
 
-function populateViewAs(doc, learners) {
-  const select = doc.getElementById("view-as");
+function populateViewAs(doc: Document, learners: LearnerRow[]): void {
+  const select = doc.getElementById("view-as") as HTMLSelectElement;
   const previous = select.value;
   const options = viewAsOptions(learners);
   select.replaceChildren();
@@ -78,39 +78,39 @@ function populateViewAs(doc, learners) {
   applyViewAs(doc, select.value);
 }
 
-function selectedLearnerName(doc) {
-  const select = doc.getElementById("view-as");
+function selectedLearnerName(doc: Document): string {
+  const select = doc.getElementById("view-as") as HTMLSelectElement | null;
   return select ? (select.value || "") : "";
 }
 
-function learnerQuery(me, doc) {
+function learnerQuery(me: Me | null, doc: Document): string {
   return viewAsQuery(me, selectedLearnerName(doc));
 }
 
 // The admin gives a learner a new token (POST /api/admin/learners/<name>/token): shown once.
-function tokenMessage(name, token) {
+function tokenMessage(name: string, token: string): string {
   return `New token for ${name} (shown once, give it to them now): ${token}`;
 }
 
-function tokenConfirm(name) {
+function tokenConfirm(name: string): string {
   return `Give ${name} a new token? The old one stops working.`;
 }
 
-function tokenPath(name) {
+function tokenPath(name: string): string {
   return `/api/admin/learners/${encodeURIComponent(name)}/token`;
 }
 
-function newTokenButtonLabel(learner) {
+function newTokenButtonLabel(learner: LearnerRow): string {
   return "New token";  // on every row: a reset also enables a disabled learner
 }
 
-function applyTokenReset(learner, token) {
+function applyTokenReset(learner: LearnerRow, token: string): { message: string; learner: LearnerRow } {
   return { message: tokenMessage(learner.name, token), learner: { name: learner.name, disabled: false } };
 }
 
 // The page passes its api(); the default names the one main.ts defines (types only: nothing is emitted for this).
 declare function api(path: string, options?: any): Promise<any>;
-async function requestNewToken(name, confirmFn = confirm, apiFn = api) {
+async function requestNewToken(name: string, confirmFn: (message: string) => boolean = confirm, apiFn = api) {
   if (!confirmFn(tokenConfirm(name))) return null;
   return apiFn(tokenPath(name), { method: "POST" });
 }
