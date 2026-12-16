@@ -118,9 +118,9 @@ def test_admin_can_create_list_disable_learner(server):
     status, body = _json(_call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "alice"}))
     assert status == 201 and body["name"] == "alice" and isinstance(body["token"], str) and set(body) == {"name", "token"}
     token = body["token"]
-    assert _json(_call(f"{base}/api/admin/learners", auth=ADMIN)) == (200, [{"name": "alice", "disabled": False}])
+    assert _json(_call(f"{base}/api/admin/learners", auth=ADMIN)) == (200, [{"name": "alice", "disabled": False, "role": "learner"}])
     assert _json(_call(f"{base}/api/admin/learners/alice/disable", "POST", ADMIN)) == (200, {"name": "alice", "disabled": True})
-    assert _json(_call(f"{base}/api/admin/learners", auth=ADMIN)) == (200, [{"name": "alice", "disabled": True}])
+    assert _json(_call(f"{base}/api/admin/learners", auth=ADMIN)) == (200, [{"name": "alice", "disabled": True, "role": "learner"}])
     assert _call(f"{base}/api/me", auth=("alice", token))[0] == 401
     assert _call(f"{base}/api/admin/learners/nobody/disable", "POST", ADMIN)[0] == 404
 
@@ -269,4 +269,4 @@ def test_admin_can_add_learner_and_token_is_returned(server):
     base = server(_settings(), store=MemoryStore())
     status, body = _json(_call(f"{base}/api/admin/learners", "POST", ADMIN, {"name": "new-learner"}))
     assert status == 201 and body["name"] == "new-learner" and isinstance(body["token"], str) and body["token"]
-    assert {"name": "new-learner", "disabled": False} in _json(_call(f"{base}/api/admin/learners", auth=ADMIN))[1]
+    assert {"name": "new-learner", "disabled": False, "role": "learner"} in _json(_call(f"{base}/api/admin/learners", auth=ADMIN))[1]

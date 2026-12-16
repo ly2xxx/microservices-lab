@@ -1,6 +1,7 @@
 """AWS assist front-end piece 1: HTTPS or nothing (docs/aws-assist-frontend.md#piece-1)."""
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import urllib.error
@@ -40,7 +41,13 @@ def _settings(secure):
 
 
 def _login(base):
-    status, headers, _ = _request(f"{base}/api/login", "POST", {"name": "admin", "password": "tok"})
+    """Create an account with the machine credential (Basic admin:tok), then log in as it: the machine credential
+    itself never starts a page session (piece 2)."""
+    basic = "Basic " + base64.b64encode(b"admin:tok").decode()
+    status, _, text = _request(f"{base}/api/admin/learners", "POST", {"name": "alice"}, {"Authorization": basic})
+    assert status == 201, text
+    token = json.loads(text)["token"]
+    status, headers, _ = _request(f"{base}/api/login", "POST", {"name": "alice", "password": token})
     return status, headers.get("Set-Cookie") or ""
 
 

@@ -80,9 +80,10 @@ EOF
 # The code used to ship in a ConfigMap; it is in the image now.
 kubectl delete configmap aws-assist-ui-app -n "$namespace" --ignore-not-found >/dev/null
 
-# The session cookie is Secure only behind the HTTPS load balancer.
+# The session cookie is Secure only when the public HTTPS load balancer is applied below (dev + token + certificate);
+# production, no token or no certificate means port-forward over plain HTTP, where a Secure cookie would be dropped.
 secure_cookie=0
-if [ -n "$cert_arn" ]; then
+if [[ "$profile" != "production" && -n "$token" && -n "$cert_arn" ]]; then
   secure_cookie=1
 fi
 sed -e "s|__IMAGE__|${image}|g" -e "s|__SECURE_COOKIE__|${secure_cookie}|g" -e "s|__REGIONS__|${regions}|g" -e "s|__SECRET_SHA256__|${secret_sha256}|g" \
