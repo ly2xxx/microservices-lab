@@ -191,6 +191,10 @@ body.login-only > :not(#login) { display: none !important; }
       <h2>Learners</h2>
       <form id="add-learner-form">
         <input id="learner-name" placeholder="name, e.g. alice" maxlength="32" autocomplete="off">
+        <select id="learner-role" aria-label="Role">
+          <option value="learner" selected>Learner</option>
+          <option value="admin">Admin</option>
+        </select>
         <button id="add-learner" type="submit">Add</button>
       </form>
       <output id="learner-token" class="muted"></output>

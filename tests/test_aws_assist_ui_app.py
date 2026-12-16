@@ -445,7 +445,7 @@ def test_index_html_has_admin_learner_controls():
 
 def test_admin_view_wires_learner_routes():
     text = INDEX.read_text(encoding="utf-8")
-    assert 'api("/api/admin/learners")' in text and 'api("/api/admin/learners", { body: { name } })' in text
+    assert 'api("/api/admin/learners")' in text and 'api("/api/admin/learners", { body: { name, role } })' in text
     assert '"/api/admin/learners/" + encodeURIComponent(learner.name) + "/disable"' in text
 
 

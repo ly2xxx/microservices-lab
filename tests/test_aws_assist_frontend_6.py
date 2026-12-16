@@ -134,3 +134,38 @@ globalThis.fetch = async () => ({{status: 401, ok: false, statusText: "Unauthori
 def test_api_401_shows_session_ended_only_with_an_identity():
     assert _probe_api_401("null") == [""]
     assert _probe_api_401('{name: "alice", admin: false}') == [SESSION_ENDED]
+
+
+# ---------------------------------------------------------------- phase 3: roles in the admin drawer
+
+def test_learner_role_select():
+    page = _page()
+    select = page[page.index('<select id="learner-role" aria-label="Role">'):]
+    select = select[:select.index("</select>")]
+    assert '<option value="learner" selected>Learner</option>' in select
+    assert '<option value="admin">Admin</option>' in select
+    form = page[page.index('<form id="add-learner-form">'):page.index("</form>", page.index('<form id="add-learner-form">'))]
+    assert form.index('id="learner-name"') < form.index('id="learner-role"') < form.index('id="add-learner"')
+
+
+def test_add_learner_posts_role_and_resets():
+    script = _script()
+    add = _block(script, "async function addLearner(name, role)")
+    assert 'api("/api/admin/learners", { body: { name, role } })' in add
+    assert add.index("loadLearners();") < add.index('$("learner-role").value = "learner";') < add.index("catch (error)")
+    assert 'addLearner(name, $("learner-role").value);' in script
+
+
+def test_learner_row_role_and_own_row():
+    row = _block(_script(), "function learnerRow(learner)")
+    assert 'element("span", roleLabel(learner.role), "role")' in row
+    own = row.index("if (isOwnRow(currentMe, learner))")
+    assert row.index('element("span", roleLabel(learner.role), "role")') < own
+    assert row.index("return item;", own) < row.index('element("button", "Disable")')
+    assert row.index("return item;", own) < row.index("newTokenButtonLabel(learner)")
+
+
+def test_token_reset_keeps_role():
+    row = _block(_script(), "function learnerRow(learner)")
+    assert "learnerRow({ ...learner, ...applied.learner })" in row
+    assert "learnerRow(applied.learner)" not in row

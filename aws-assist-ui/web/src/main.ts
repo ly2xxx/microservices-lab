@@ -440,6 +440,10 @@ if (typeof document !== "undefined") {
     item.dataset.name = learner.name;
     const label = element("span", learner.name + (learner.disabled ? " (disabled: true)" : ""));
     item.appendChild(label);
+    item.appendChild(element("span", roleLabel(learner.role), "role"));
+    if (isOwnRow(currentMe, learner)) {
+      return item;  // the server refuses Disable and New token on your own account (409)
+    }
     if (!learner.disabled) {
       const disable = element("button", "Disable");
       disable.type = "button";
@@ -462,7 +466,7 @@ if (typeof document !== "undefined") {
         if (body === null) return;
         const applied = applyTokenReset(learner, body.token);
         document.querySelector("#learner-token")!.textContent = applied.message;
-        item.replaceWith(learnerRow(applied.learner));  // redrawn enabled
+        item.replaceWith(learnerRow({ ...learner, ...applied.learner }));  // redrawn enabled, same role
       } catch (error: any) {
         $("learner-token").textContent = errorText(error);
       }
@@ -501,15 +505,16 @@ if (typeof document !== "undefined") {
     populateViewAs(document, learners);  // every learner, disabled ones too
     renderIdentity();  // the view-as choice may have gone with the reload
   }
-  async function addLearner(name: string) {
+  async function addLearner(name: string, role: string) {
     const output = $("learner-token");
     output.textContent = "";
     try {
-      const body = await api("/api/admin/learners", { body: { name } });
+      const body = await api("/api/admin/learners", { body: { name, role } });
       // Shown once: the server keeps only its SHA-256.
       output.textContent = "Token for " + body.name + " (shown once, give it to them now): " + body.token;
       loadLearners();  // the list and the view-as choices
       $("learner-name").value = "";
+      ($("learner-role") as HTMLSelectElement).value = "learner";
     } catch (error: any) {
       output.textContent = error.status === 409 ? errorText({ message: "duplicate learner", request_id: error.request_id }) : errorText(error);
     }
@@ -601,7 +606,7 @@ if (typeof document !== "undefined") {
   $("add-learner-form").addEventListener("submit", (event: SubmitEvent) => {
     event.preventDefault();
     const name = $("learner-name").value.trim();
-    if (name) addLearner(name);
+    if (name) addLearner(name, ($("learner-role") as HTMLSelectElement).value);
   });
   applyPracticeVisibility();
   loadMe();

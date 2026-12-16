@@ -36,3 +36,20 @@ Deviations:
   preceded by `clearViews`'s comment); `test_load_me_labels_whoami_and_shows_session_bar` is renamed
   `test_load_me_calls_render_identity`, as the plan allows.
 - The `#identity-role` style is the plan's (`background: var(--muted)`); piece 7 replaces every style.
+
+## Phase 3: Account roles and own-row actions
+
+Status: done. Files: `aws-assist-ui/web/index.html`, `aws-assist-ui/web/src/main.ts`, `aws-assist-ui/index.html`
+(rebuilt), `tests/test_aws_assist_ui_app.py`, `tests/test_aws_assist_frontend_6.py`.
+
+The admin's Add form takes a role (`#learner-role`, Learner or Admin) and posts it; each learner row shows its role, the
+admin's own row has no Disable or New token, and a token reset redraws the row with its role.
+
+Commands:
+- `python3 ../.github/actions/sdlc-stage/sdlc_stage.py verify --test-command "$TEST" --feature 063-aws-assist-frontend-piece-6-who --phase 3 --full`: **Result: PASSED** (whole suite, Phases 1 to 3 all passed).
+- `python -m pytest -q tests/`: 1443 passed, 11 skipped.
+
+Deviations:
+- The form handler keeps its trim and empty-name check: `if (name) addLearner(name, ($("learner-role") as
+  HTMLSelectElement).value);` (the plan's call passes the raw input value).
+- The own-row early return is `return item;` (the plan says `row`; the function's variable is `item`).
