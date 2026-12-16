@@ -68,3 +68,25 @@ reads `aws-assist-ui/index.html`.
 - `test_built_page_has_single_inline_script_without_src_or_link` skips its last comparison, with the build
   instruction, when `aws-assist-ui/web/dist` is missing (a checkout that has not built); the page-shape assertions
   always run, and phase 4's freshness test builds and compares in every case.
+
+## Phase 4: Freshness, stale-page failure, and scope checks
+
+**Status:** done. **Files:** `tests/test_aws_assist_frontend_4.py`.
+
+Tests that the committed page is the build (running `npm ci` first when `node_modules` is missing, then `npm test`),
+that `build.mjs --check` fails with the build instruction and writes nothing on a stale page, that `$` sequences in
+compiled code are copied literally, that only the five named existing tests changed, and that the Dockerfile and
+`.dockerignore` are as the approved tag has them.
+
+- `sdlc_stage.py verify --feature 061-aws-assist-frontend-piece-4-the --phase 4 --full`: PASSED (whole suite and the
+  Verify blocks of phases 1 to 4; scope inside targets, no frozen file touched, contract matches the tag).
+- `test_committed_page_is_fresh` with `aws-assist-ui/web/node_modules` removed: passed, and `npm ci` recreated it.
+- `npm --prefix aws-assist-ui/web ci` and `npm --prefix aws-assist-ui/web test`: run by that test; exit 0.
+- `python -m pytest -q tests/`: 1423 passed, 11 skipped.
+
+**Deviations:**
+- `_scratch_web` (the temporary `web` directory the stale and `$` tests share) skips when `node` is not on `PATH`.
+- Note for later pieces: `test_only_named_existing_tests_changed` and
+  `test_dockerfile_and_dockerignore_unchanged_from_approved_tag` compare with this piece's approved tag, so they need
+  the tag fetched, and a later piece that changes another test (piece 5 adds tests under `aws-assist-ui/web/test/` and
+  changes `deploy.yaml`, not `tests/`, but piece 6 will change page tests) must update the first of them, naming it.
