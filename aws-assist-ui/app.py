@@ -528,12 +528,17 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                     return self._send(401, {"error": "invalid credentials"})
                 return self._send(200, {"name": auth.learner.name if auth.learner else None, "admin": auth.admin})
             if self._require_admin():
-                return self._send(200, [{"name": learner.name, "disabled": learner.disabled} for learner in store.list_learners()])
+                return self._send(200, [{"name": learner.name, "disabled": learner.disabled, "role": learner.role}
+                                        for learner in store.list_learners()])
             return None
 
         def _learner_post(self, path):
             if self._history_unavailable() or not self._require_admin():
                 return None
+            caller = self._auth().learner  # None for the machine credential
+            target = _TOKEN_RE.fullmatch(path) or _DISABLE_RE.fullmatch(path)
+            if target and caller is not None and target.group(1) == caller.name:
+                return self._send(409, {"error": "cannot change your own account"})
             reset = _TOKEN_RE.fullmatch(path)
             if reset:  # a new token, shown once; the old one stops working and the learner is enabled again
                 result = store.reset_token(reset.group(1))
@@ -553,8 +558,11 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             name = body.get("name")
             if not isinstance(name, str) or not NAME_RE.fullmatch(name):
                 return self._send(400, {"error": "invalid name"})
+            role = body.get("role", "learner")  # optional; present means exactly "learner" or "admin"
+            if role not in ("learner", "admin"):
+                return self._send(400, {"error": "invalid role"})
             try:
-                learner, token = store.create_learner(name)
+                learner, token = store.create_learner(name, role)
             except DuplicateLearner:
                 return self._send(409, {"error": "learner exists"})
             except ValueError:

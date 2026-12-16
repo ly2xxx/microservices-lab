@@ -189,3 +189,71 @@ def test_session_ends_on_disable_reset_role_mismatch_and_missing_account():
     assert store.session(store.create_session(victor.id, False)) is None  # the session's flag disagrees with the role
     assert store.session(store.create_session(999, False)) is None  # no such account
     assert store.session(store.create_session(None, True)) is None  # an old machine-credential session
+
+
+# ---------------------------------------------------------------- phase 3: the admin API's role and self-protection
+
+UI = {"X-Requested-With": "aws-assist-ui"}
+
+
+def _admin_create(base, body):
+    return _request(f"{base}/api/admin/learners", "POST", body, _basic("admin", MACHINE))
+
+
+def _rows(base):
+    status, _, rows = _request(f"{base}/api/admin/learners", headers=_basic("admin", MACHINE))
+    assert status == 200
+    return {row["name"]: row for row in rows}
+
+
+def test_admin_create_learner_defaults_role_and_list_shows_learner(server):
+    base, _ = _app(server)
+    status, _, body = _admin_create(base, {"name": "alice"})
+    assert status == 201 and body["token"]
+    assert _rows(base)["alice"]["role"] == "learner"
+
+
+def test_admin_create_learner_admin_role_and_list_shows_admin(server):
+    base, _ = _app(server)
+    status, _, body = _admin_create(base, {"name": "victor", "role": "admin"})
+    assert status == 201 and body["token"]
+    assert _rows(base)["victor"]["role"] == "admin"
+
+
+@pytest.mark.parametrize("role", ["", "owner", None])
+def test_admin_create_learner_invalid_role_returns_400_and_no_account(server, role):
+    base, _ = _app(server)
+    status, _, body = _admin_create(base, {"name": "alice", "role": role})
+    assert (status, body) == (400, {"error": "invalid role"})
+    assert "alice" not in _rows(base)
+
+
+def test_admin_list_rows_each_have_role(server):
+    base, _ = _app(server)
+    _admin_create(base, {"name": "alice"})
+    _admin_create(base, {"name": "victor", "role": "admin"})
+    rows = _rows(base)
+    assert set(rows) == {"alice", "victor"}
+    assert all(row["role"] in ("learner", "admin") for row in rows.values())
+
+
+def _admin_session(base, store):
+    _, token = store.create_learner("victor", "admin")
+    _, _, cookie = _login(base, "victor", token)
+    return token, {"Cookie": cookie, **UI}
+
+
+def test_admin_cannot_disable_own_account_returns_409(server):
+    base, store = _app(server)
+    _, headers = _admin_session(base, store)
+    status, _, body = _request(f"{base}/api/admin/learners/victor/disable", "POST", headers=headers)
+    assert (status, body) == (409, {"error": "cannot change your own account"})
+    assert _rows(base)["victor"]["disabled"] is False
+
+
+def test_admin_cannot_reset_own_token_returns_409(server):
+    base, store = _app(server)
+    token, headers = _admin_session(base, store)
+    status, _, body = _request(f"{base}/api/admin/learners/victor/token", "POST", headers=headers)
+    assert (status, body) == (409, {"error": "cannot change your own account"})
+    assert _login(base, "victor", token)[0] == 200
