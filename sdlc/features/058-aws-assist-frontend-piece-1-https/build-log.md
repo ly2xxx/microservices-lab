@@ -14,3 +14,26 @@ it on); the login cookie and the logout clear add `; Secure` only then, with eve
 Deviations: the tests build `Settings` with `app.load_settings({"ASSIST_UI_TOKEN": "tok", ...})` and reuse the shared
 `server` fixture from `tests/test_aws_assist_ui_learners.py` (the fixture takes `Settings`, not an environment, and
 the app reads `ASSIST_UI_TOKEN`, not `AWS_ASSIST_UI_TOKEN`). The fixture tears its server down itself.
+
+## Phase 2: HTTPS-only public manifests and deploy script
+
+**Status:** done. **Files:** `aws-assist-ui/deploy/up.sh`, `aws-assist-ui/deploy/public.yaml`,
+`aws-assist-ui/deploy/aws-assist-ui.yaml`, `tests/test_aws_assist_frontend_1.py`, `tests/test_aws_assist_ui_deploy.py`,
+`tests/test_aws_assist_ui_up_image.py`.
+
+`up.sh` validates `AWS_ASSIST_UI_CERT_ARN` before any kubectl call (exit 2, never echoed), renders
+`ASSIST_UI_SECURE_COOKIE` (`1` with a certificate, else `0`) into the Deployment, and applies the public Service, now
+HTTPS on 443 with the three TLS annotations, only for dev + token + certificate; otherwise it deletes it, prints the
+port-forward line and, for dev + token, the "not public" warning. The old plain-HTTP warning is gone.
+
+- `python -m pytest tests/test_aws_assist_frontend_1.py tests/test_aws_assist_ui_deploy.py tests/test_aws_assist_ui_up_image.py -v -k "not test_cookie_"`:
+  60 passed, 9 deselected (exit 0), through `sdlc_stage.py verify --phase 2`.
+
+Deviations:
+- `__SECURE_COOKIE__` is one more `-e` on the existing `sed` that already fills `__IMAGE__`, `__REGIONS__` and
+  `__SECRET_SHA256__`, and the script keeps its repository-root paths (`aws-assist-ui/deploy/...`) and lower-case
+  variable names (`cert_arn`, `secure_cookie`, `host`) instead of the plan's `SCRIPT_DIR`/`CERT_ARN`/`HOST`: the script
+  documents "Run from the repository root", and replacing its `sed` would drop the other placeholders.
+- The new deploy tests reuse the fake kubectl and helpers of `tests/test_aws_assist_ui_deploy.py` (it records args
+  and stdin per call) instead of a second fake that logs JSON.
+- The updated `test_aws_assist_ui_up_public_prints_url` also asserts no `::warning` is printed with a certificate.

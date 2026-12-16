@@ -1,7 +1,7 @@
 #
 # The AWS assist UI on an internet-facing Network Load Balancer (made by the AWS Load Balancer Controller).
-# aws-assist-ui/deploy/up.sh applies it only with DEPLOY_PROFILE dev (the default) and a token
-# (LITELLM_MASTER_KEY), and deletes it otherwise. Plain HTTP; every page but /healthz needs the login.
+# aws-assist-ui/deploy/up.sh applies it only with DEPLOY_PROFILE dev (the default), a token (LITELLM_MASTER_KEY) and
+# an ACM certificate (AWS_ASSIST_UI_CERT_ARN, put in for __CERT_ARN__), and deletes it otherwise. HTTPS only.
 #
 apiVersion: v1
 kind: Service
@@ -11,11 +11,14 @@ metadata:
   annotations:
     service.beta.kubernetes.io/aws-load-balancer-type: nlb
     service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+    service.beta.kubernetes.io/aws-load-balancer-ssl-cert: __CERT_ARN__
+    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"
+    service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
 spec:
   type: LoadBalancer
   selector:
     app: aws-assist-ui
   ports:
-    - name: http
-      port: 80
+    - name: https
+      port: 443
       targetPort: 8080

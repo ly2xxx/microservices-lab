@@ -84,3 +84,93 @@ def test_cookie_logout_secure_only_when_setting_is_1(server, value, secure):
     # Without a session it still answers and clears the cookie the same way.
     status, headers, _ = _request(f"{base}/api/logout", "POST", {})
     assert status == 200 and ("Secure" in _flags(headers.get("Set-Cookie") or "")) is secure
+
+
+# ---------------------------------------------------------------- phase 2: HTTPS or port-forward (fake kubectl)
+
+from test_aws_assist_ui_deploy import IMAGE, _calls, _fake_kubectl, _run_script  # noqa: E402
+
+CERT_ARN = "arn:aws:acm:eu-west-1:123456789012:certificate/abc-123"
+HOST = "a1b2.elb.amazonaws.com"
+PORT_FORWARD = "AWS assist UI: kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80"
+DELETE_PUBLIC = ["delete", "service", "aws-assist-ui-public", "-n", "aws-assist", "--ignore-not-found"]
+
+
+def _deploy(tmp_path, **env):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    bin_dir, record, _ = _fake_kubectl(tmp_path, HOST)
+    env = {"AWS_ASSIST_UI_IMAGE": IMAGE, **{k: v for k, v in env.items() if v is not None}}
+    proc = _run_script("aws-assist-ui/deploy/up.sh", env, bin_dir, record, HOST)
+    return proc, _calls(record)
+
+
+def _public_applies(calls):
+    return [c for c in calls if c["args"] == ["apply", "-f", "-"] and "aws-assist-ui-public" in c["stdin"]]
+
+
+def _manifest(calls):
+    [deployment] = [c["stdin"] for c in calls if "ASSIST_UI_SECURE_COOKIE" in c["stdin"]]
+    return deployment
+
+
+def test_up_with_valid_cert_applies_public_https_and_prints_url(tmp_path):
+    proc, calls = _deploy(tmp_path, DEPLOY_PROFILE="dev", AWS_ASSIST_UI_TOKEN="tok", AWS_ASSIST_UI_CERT_ARN=CERT_ARN)
+    assert proc.returncode == 0, proc.stderr
+    [public] = _public_applies(calls)
+    assert CERT_ARN in public["stdin"] and "port: 443" in public["stdin"] and "__CERT_ARN__" not in public["stdin"]
+    assert f"AWS assist UI: https://{HOST}/" in proc.stdout
+    assert DELETE_PUBLIC not in [c["args"] for c in calls]
+
+
+def test_up_without_cert_deletes_public_prints_fallback_and_warns(tmp_path):
+    proc, calls = _deploy(tmp_path, DEPLOY_PROFILE="dev", AWS_ASSIST_UI_TOKEN="tok")
+    assert proc.returncode == 0, proc.stderr
+    assert not _public_applies(calls)
+    assert DELETE_PUBLIC in [c["args"] for c in calls]
+    assert "::warning title=AWS assist UI is not public::" in proc.stdout
+    assert "no public URL without HTTPS" in proc.stdout and PORT_FORWARD in proc.stdout
+    assert "plain http" not in proc.stdout.lower()
+
+
+def test_up_rejects_invalid_cert_without_echoing(tmp_path):
+    secret = "sentinel-invalid-arn-12345"
+    proc, calls = _deploy(tmp_path, DEPLOY_PROFILE="dev", AWS_ASSIST_UI_TOKEN="tok", AWS_ASSIST_UI_CERT_ARN=secret)
+    assert proc.returncode == 2
+    assert calls == []  # rejected before any kubectl call
+    assert secret not in proc.stdout + proc.stderr
+
+
+@pytest.mark.parametrize("cert", [CERT_ARN, ""])
+def test_up_production_never_applies_public(tmp_path, cert):
+    proc, calls = _deploy(tmp_path, DEPLOY_PROFILE="production", AWS_ASSIST_UI_TOKEN="tok", AWS_ASSIST_UI_CERT_ARN=cert)
+    assert proc.returncode == 0, proc.stderr
+    assert not _public_applies(calls)
+    assert DELETE_PUBLIC in [c["args"] for c in calls]
+    assert PORT_FORWARD in proc.stdout and "::warning" not in proc.stdout
+
+
+def test_up_no_token_never_applies_public(tmp_path):
+    proc, calls = _deploy(tmp_path, DEPLOY_PROFILE="dev", AWS_ASSIST_UI_TOKEN="", AWS_ASSIST_UI_CERT_ARN=CERT_ARN)
+    assert proc.returncode == 0, proc.stderr
+    assert not _public_applies(calls)
+    assert DELETE_PUBLIC in [c["args"] for c in calls]
+    assert PORT_FORWARD in proc.stdout
+
+
+def test_public_manifest_has_https_tls_annotations():
+    text = (ROOT / "aws-assist-ui" / "deploy" / "public.yaml").read_text(encoding="utf-8")
+    for part in ("name: aws-assist-ui-public", "name: https", "port: 443", "targetPort: 8080",
+                 "    service.beta.kubernetes.io/aws-load-balancer-ssl-cert: __CERT_ARN__\n",
+                 '    service.beta.kubernetes.io/aws-load-balancer-ssl-ports: "443"\n',
+                 "    service.beta.kubernetes.io/aws-load-balancer-ssl-negotiation-policy: ELBSecurityPolicy-TLS13-1-2-2021-06\n"):
+        assert part in text, part
+    assert "port: 80\n" not in text
+
+
+def test_up_renders_secure_cookie_1_with_cert_and_0_without(tmp_path):
+    _, with_cert = _deploy(tmp_path / "a", DEPLOY_PROFILE="dev", AWS_ASSIST_UI_TOKEN="tok", AWS_ASSIST_UI_CERT_ARN=CERT_ARN)
+    _, without = _deploy(tmp_path / "b", DEPLOY_PROFILE="dev", AWS_ASSIST_UI_TOKEN="tok")
+    for calls, value in ((with_cert, "1"), (without, "0")):
+        manifest = _manifest(calls)
+        assert f'name: ASSIST_UI_SECURE_COOKIE\n              value: "{value}"' in manifest
+        assert "__SECURE_COOKIE__" not in manifest
