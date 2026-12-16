@@ -145,3 +145,19 @@ def test_page_tests_cover_named_behaviours():
     accounts = _read(TEST_DIR / "accounts.test.ts")
     assert "whoLabel(null)" in accounts and 'whoLabel({ name: "", admin: false })' in accounts
     assert "admin: true })" in accounts and "tokenMessage(" in accounts
+
+
+# ---------------------------------------------------------------- phase 4: CI runs the page tests
+
+def test_deploy_workflow_runs_web_tests_after_s3_storage():
+    text = _read(ROOT / ".github" / "workflows" / "deploy.yaml")
+    assert re.search(r"- name: Install test dependencies \(aws-assist-ui web\)\n\s+working-directory: aws-assist-ui/web\n"
+                     r"\s+run: npm ci", text)
+    assert re.search(r"- name: Test aws-assist-ui web\n\s+working-directory: aws-assist-ui/web\n\s+run: npm test", text)
+    s3 = text.index("name: Test s3-storage")
+    install = text.index("Install test dependencies (aws-assist-ui web)")
+    run = text.index("Test aws-assist-ui web")
+    assert s3 < install < run
+    # nothing else between the s3-storage test and the two new steps
+    between = text[s3:install]
+    assert between.count("- name:") == 1, between
