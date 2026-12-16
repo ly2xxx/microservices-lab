@@ -7,7 +7,7 @@ Design: [`docs/aws-assist-frontend.md`](../../docs/aws-assist-frontend.md) · Ba
 | 1: HTTPS or nothing | 058-aws-assist-frontend-piece-1-https | #466, #471, #473 | #474 | merged |
 | 2: Admins are accounts | 059-aws-assist-frontend-piece-2-admins | #476 | #481 | merged |
 | 3: The tutor and its store hold up | 060-aws-assist-frontend-piece-3-the | #483 | #488 | merged |
-| 4: The page builds from TypeScript | | | | planned |
+| 4: The page builds from TypeScript | 061-aws-assist-frontend-piece-4-the | #490 | #495 | merged |
 | 5: Strict types and page tests | | | | planned |
 | 6: Who is logged in | | | | planned |
 | 7: Survey-sheet look | | | | planned |
@@ -30,7 +30,7 @@ Status is one of: `planned`, `building` (the run has started), `in review` (the 
 
 ## Next
 
-Start piece 4 (prototyped: the 5 source-text tests it updates are named; the prototype is in a scratch worktree).
+Start piece 5 (prototyped: strict compiles clean, 13 page tests, whole suite 1423 after the 6 named test changes).
 
 ## Deviations and follow-ups
 
@@ -57,3 +57,11 @@ Start piece 4 (prototyped: the 5 source-text tests it updates are named; the pro
   "narrower" safety net is not a regression (`_guarded` only ever caught `AwsError`); the `Exception` catch is
   deliberate. Follow-up (not in any piece): an end-to-end test that two parallel asks at the daily limit store one
   message and answer 429 to the other; tests for empty content and a missing `calls` key. Whole Python suite: 1409.
+- Piece 4 (feature 061): prototyped (the 5 source-text tests it updates named), planned once, four phases (#491 to
+  #494), verified and scanned clean first time. Deviations: `const $` moved with `main.ts`'s block (it is used only
+  there); `test_aws_assist_workspace_1.py::test_api_copies_x_request_id_header_on_error` strips the `: any` annotations
+  before running `api` in node; the built-page test skips `dist/`; the first phase-2 check failed on the test's own
+  declaration list (the constants between `COLUMN_ORDER` and `SVG_NS`), fixed in the test. Review: "meets the spec with
+  concerns" on a truncated diff; the one concrete concern, the request-id comment above `chatVisible` instead of
+  `errorText`, is moved in piece 5. Two tests diff against piece 4's approved tag; piece 5 removes the one that pins
+  the changed test files. Whole Python suite: 1423.

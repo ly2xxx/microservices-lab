@@ -68,9 +68,11 @@ Read from the code on 2026-12-16.
   `test_aws_assist_companion_2.py::test_anchor_node_focuses_question_and_sets_status`,
   `test_aws_assist_workspace_1.py::test_api_copies_x_request_id_header_on_error`,
   `test_aws_assist_workspace_3.py::test_anchor_node_shows_the_docked_chat_without_switching_views`,
-  `test_aws_assist_workspace_4.py::test_drawer_wiring_in_source`. Page tests: `tsconfig.test.json` (`module`/
-  `moduleResolution` `nodenext`, `types ["node"]`), a loader doing `vm.runInThisContext` of the compiled page script,
-  run with `node --test 'dist/test/**/*.test.js'` (node 22 rejects a directory argument).
+  `test_aws_assist_workspace_4.py::test_drawer_wiring_in_source`. Page tests (piece 5 prototype): a
+  `tsconfig.test.json` (`module`/`moduleResolution` `nodenext`, `types ["node"]`) compiling `test/` to `dist/test/`, a
+  loader running compiled `dist/<name>.js` files in one `node:vm` context (top-level functions become the context's
+  properties; its arrays fail `assert.deepStrictEqual` against ours unless copied), run with
+  `node --test dist/test/*.test.js` (node 22 rejects a directory argument).
 
 ## Done
 
@@ -101,6 +103,16 @@ Read from the code on 2026-12-16.
   after a failure for `GRAPH_RETRY_SECONDS` 30. `_fetch_network_interfaces` retries one id at a time on
   `InvalidNetworkInterfaceID.NotFound`. Memory 96Mi request / 256Mi limit. Tests: `tests/test_aws_assist_frontend_3.py`
   (also the Postgres role paths). Whole suite: 1409.
+- **Piece 4** (PR #495, feature 061): `aws-assist-ui/web/` holds `package.json` (`typescript` 7.0.2, `@types/node`
+  22.20.8; `build` = `tsc -p . && node build.mjs`, `test` = `tsc -p . && node build.mjs --check`), its lockfile,
+  `tsconfig.json` (`strict` false), `.gitignore`, the template `index.html` with `/*@app*/`, `build.mjs` (`ORDER`
+  errors, layout, tutor, accounts, drawers, main) and `src/<name>.ts` for each; `aws-assist-ui/index.html` is the build's
+  output. `const $` and `api` live inside `main.ts`'s `if (typeof document !== "undefined")` block; `accounts.ts` has
+  `declare function api(path: string, options?: any): Promise<any>;`. Five source-text tests read the sources through
+  a `_web_source()` helper; `test_aws_assist_workspace_1.py::test_api_copies_x_request_id_header_on_error` strips the
+  `: any` annotations before running `api` in node. Tests: `tests/test_aws_assist_frontend_4.py` (its
+  `test_committed_page_is_fresh` runs `npm --prefix aws-assist-ui/web test`; two tests diff against piece 4's approved
+  tag). Whole suite: 1423.
 
 ## Piece 1: HTTPS or nothing
 
@@ -239,13 +251,75 @@ source-text tests below.
 
 ## Piece 5: Strict types and page tests
 
-The page's data has types, and its logic has tests in TypeScript.
+The page's data has types, `strict` is on, and the pure functions have tests in TypeScript. Type-only: the built page
+differs from piece 4's by one moved comment. A prototype of exactly this passes the whole suite (1423) after the 6
+test changes named below, and `npm --prefix aws-assist-ui/web test` (13 page tests).
 
-- `tsconfig.json` `strict: true`. `src/types.ts`: `Me`, `Graph`, `GraphNode`, `Edge`, `Conversation`, `Message`,
-  `Answer`, `LearnerRow` matching the routes' JSON; `api<T>(path, options): Promise<T>`.
-- `test/load.ts` and `test/*.test.ts` for the pure functions (layout, neighbours, chatVisible, errorText, whoLabel,
-  tokenMessage, learnerListError); `npm test` also runs them. `deploy.yaml` runs `npm ci` and `npm test` in
-  `aws-assist-ui/web` beside the other npm tests.
+- `aws-assist-ui/web/tsconfig.json`: `strict` true; nothing else changes (strict mode finds 160 errors in piece 4's
+  sources).
+- `src/types.ts` (new; types only, not in `build.mjs`'s `ORDER`, compiles to an empty `dist/types.js` the build never
+  reads), the routes' JSON as `aws-assist-ui/app.py` sends it:
+  - `Me { name: string | null; admin: boolean }`.
+  - `GraphNode { id; kind; label: string; flags?: string[]; detail?: Record<string, any> }`, `Edge { from; to: string;
+    label?: string }`, `GraphError { step; error: string }`, `Graph { region?: string; nodes?: GraphNode[]; edges?:
+    Edge[]; errors?: GraphError[] }`, `GraphData { generated?: string; regions?: string[]; graphs: Graph[] |
+    Record<string, Graph> }`.
+  - `Citation { chunk_id; source: string; tool?: string | null }`, `ClusterEvidence { node_id; why: string }`,
+    `CheckQuestion { question: string; options: string[]; answer_index: number; explanation: string }`, `Answer` (every
+    `models.TutorAnswer` field optional, plus `[key: string]: unknown`), `Conversation { id; mode; title: string;
+    node_id: string | null; created_at: string }`, `Message { id: number; conversation_id; question: string; answer:
+    Answer; quiz_choice: string | null; created_at: string }` (`quiz_choice` is text in `models.Message`; the page
+    compares it with `String(index)`), `QuizOutcome { correct: boolean; answer_index: number; explanation?: string }`,
+    `DomainProgress { domain: string; weight; quiz_correct; quiz_total; topics_seen: number }`, `Progress { domains?:
+    DomainProgress[] }`, `LearnerRow { name: string; disabled: boolean; role?: string }`, `ApiError extends Error {
+    status?: number; request_id?: string }`.
+  - `interface Document { getElementById(elementId: string): HTMLElement; }`, with a comment: every id the page asks
+    for is in its own markup, so this overload (merged into the DOM's `Document`, chosen first) gives an element; code
+    that may run without that markup (the drawers, `applyViewAs` on a stand-in document) still checks for null.
+- The other errors go with type-only changes, so `tsc` emits what it emits today:
+  - every function parameter typed, using `types.ts`; `layout.ts` gains the interfaces `PlacedNode`, `PlacedEdge`,
+    `ColumnTitle`, `Layout` (what `layout()` returns) and `COLUMN_TITLES: Record<string, string>`.
+  - in `main.ts`: `async function api<T = any>(path: string, options: any = {}): Promise<T>`; the `let` state typed
+    (`current: Graph | null`, `data: GraphData | null`, `selectedRegion: string | null`, `currentMe: Me | null`, ...);
+    `catch (error: any)`; `!` where the code has already set the value (`current!`, `data!`, `currentMe!`,
+    `citation.tool!`, `document.querySelector("#learner-token")!`); `data = await response.json() as GraphData;`.
+  - casts written as `as HTMLInputElement`, `as HTMLSelectElement`, `as HTMLElement | null`,
+    `as NodeListOf<HTMLElement>`, never the generic `querySelector<...>()` forms, because tests match the call text
+    (`querySelectorAll("[data-check-answer]")`, `label[for="mode"]` in `accounts.ts`).
+  - `accounts.ts` keeps `declare function api(path: string, options?: any): Promise<any>;` exactly (piece 4's test
+    pins it); `regionOfNode` iterates `(data && data.graphs as Graph[]) || []`.
+  - the comment `// An error as the page shows it: the message, then the request id ...` moves from above `chatVisible`
+    in `tutor.ts` to above `errorText` in `errors.ts` (piece 4 left it above the wrong function).
+- Page tests in `aws-assist-ui/web/test/`:
+  - `tsconfig.test.json`: `target` ES2022, `module` and `moduleResolution` `nodenext`, `lib` `["ES2022"]`, `rootDir`
+    `test`, `outDir` `dist/test`, `strict` true, `skipLibCheck` true, `types` `["node"]`, `include` `["test"]`.
+  - `test/load.ts` exports `load(...names: string[]): any`, which runs each `dist/<name>.js` (read with
+    `new URL(`../${name}.js`, import.meta.url)`) in one `vm.createContext({})` in the order given and returns the
+    context, and `plain<T>(value: T): T` (a JSON copy, so `assert.deepStrictEqual` can compare the context's arrays).
+  - `node:test` + `node:assert/strict` files, each `load`ing only its own script: `errors.test.ts` (`errorText` with
+    and without a request id, a thrown string, null; `learnerListError`), `layout.test.ts` (columns in `COLUMN_ORDER`
+    sorted by label, curves only between placed nodes, an empty graph is 0 by 0, `neighbours` both ways once each),
+    `tutor.test.ts` (`chatVisible` for a learner, an admin with and without a view-as name, nobody), `accounts.test.ts`
+    (`whoLabel` for a learner, an admin, logged out, an empty name; `tokenMessage`).
+  - `package.json` `test` = `tsc -p . && tsc -p tsconfig.test.json && node --test dist/test/*.test.js && node build.mjs
+    --check` (`build` unchanged).
+- `.github/workflows/deploy.yaml`: after "Test s3-storage", "Install test dependencies (aws-assist-ui web)" (`npm ci`)
+  and "Test aws-assist-ui web" (`npm test`), both `working-directory: aws-assist-ui/web`.
+- Existing tests this changes (named; nothing else):
+  - `test_aws_assist_frontend_4.py::test_package_json_pins_and_scripts` (the new `test` script) and
+    `::test_tsconfig_options` (`strict` is True); `::test_only_named_existing_tests_changed` and its `NAMED` set are
+    removed: they pinned piece 4's own test changes against piece 4's approved tag, and every later piece adds a test
+    file (the pipeline's scope check guards each piece).
+  - `test_aws_assist_companion_2.py::test_anchor_node_focuses_question_and_sets_status` and
+    `test_aws_assist_workspace_3.py::test_anchor_node_shows_the_docked_chat_without_switching_views` find
+    `"async function anchorNode(node: GraphNode)"`.
+  - `test_aws_assist_workspace_1.py::test_api_copies_x_request_id_header_on_error` reads `api` from the built page
+    (`INDEX`, which node can run): from `"    async function api(path, options = {}) {"` to the next `"\n    }\n"`,
+    with no annotation stripping.
+- Tests (`tests/test_aws_assist_frontend_5.py`): the tsconfig's `strict`; `tsconfig.test.json`'s options; `types.ts`
+  declares the interfaces above, has no `import`/`export`, and is not in `ORDER`; the four test files exist and `load.ts`
+  uses `node:vm`; the `test` script; the comment sits above `errorText` and not in `tutor.ts`; `accounts.ts` has no
+  `querySelector<`; the two `deploy.yaml` steps. (`test_committed_page_is_fresh` already runs the new `npm test`.)
 
 ## Piece 6: Who is logged in
 
