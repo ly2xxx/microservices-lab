@@ -56,3 +56,11 @@ port-forward fallback; `aws-assist-ui/README.md`'s "Plain HTTP" note became "###
 Deviations: `tests/test_aws_assist_accounts_4.py` reads `aws-assist-ui/README.md` (its `README`), not the root README as
 the plan says, so the updated test asserts `HTTPS`, `ACM certificate`, `CNAME` and `port-forward` there; the new
 `test_readmes_document_https_acm_cname_and_port_forward` covers both READMEs.
+
+## After verify: security scan false positive
+
+Run 49711754660's verify passed, but its security scan (gitleaks) flagged `tests/test_aws_assist_frontend_1.py:136`
+(commit 8253a22) as a generic API key: `secret = "sentinel-invalid-arn-12345"`, the made-up invalid certificate ARN the
+phase 2 test hands `up.sh` to prove it is rejected without being echoed. Not a secret, nothing to rotate. Its fingerprint
+went into `.gitleaksignore` on the epic branch (#470, as #110 and #158 did), and the epic branch was merged into this
+branch. Verified again with a `start: build` issue.
