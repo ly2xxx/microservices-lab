@@ -61,3 +61,26 @@ account"}` before the store is called; the machine credential has no account, so
   exercise), so they gain the `role: str = "learner"` parameter but still raise rather than return a `Learner`.
 - `test_admin_can_create_list_disable_learner` and `test_admin_can_add_learner_and_token_is_returned` already
   matched on whole rows; their expected rows gain `"role": "learner"` (both create learners).
+
+## Phase 4: MCP role, first-admin docs, and secure-cookie rule
+
+**Status:** done. **Files:** `aws-assist-mcp/server.py`, `aws-assist-ui/README.md`, `aws-assist-ui/deploy/up.sh`,
+`tests/test_aws_assist_frontend_2.py`.
+
+The MCP `create_learner(name, role="learner")` sends the role, and the README explains creating the first admin with the
+machine credential (port-forward + curl, or the MCP tool) and no longer tells people to log in to the page with it.
+`up.sh` sets `ASSIST_UI_SECURE_COOKIE=1` only under the same condition that applies the public HTTPS Service (not
+production, a token, a certificate ARN), so a port-forwarded production UI keeps a cookie the browser will send.
+
+- `sdlc_stage.py verify --feature 059-aws-assist-frontend-piece-2-admins --phase 4 --full`: PASSED (whole suite and
+  the Verify blocks of phases 1 to 4; scope inside targets, no frozen file touched, contract matches the tag).
+- `python -m pytest -q tests/`: 1373 passed, 11 skipped.
+
+**Deviations:**
+- The curl example's JSON body is written `{"name": "victor", "role": "admin"}` (with spaces), not the plan's
+  `{"name":"victor","role":"admin"}`, because the plan's own README test looks for `"role": "admin"` with a space.
+  It uses port 8080, the port-forward the README already documents, for the plan's `<port>`.
+- The README also had to stop saying the machine credential logs in to the page (the "Learners and their history"
+  and "Login and logout" paragraphs), and its routes table now gives the `role` field, the `invalid role` 400 and the
+  own-account 409. These are corrections to the target file so it matches phases 2 and 3; no test pins those words.
+- The MCP tool's docstring now says it creates an account with a role.
