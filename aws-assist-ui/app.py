@@ -57,6 +57,7 @@ LLM_TIMEOUT = 120  # seconds for one LiteLLM call
 QUESTION_MAX = 2000
 SEARCH_K = 6
 SEARCH_MAX = 20
+GRAPH_RETRY_SECONDS = 30.0  # after a failed collect the tutor keeps the last good graph this long before trying again
 CACHE_SECONDS = 60.0  # the graph's AWS calls are free, but there is no need to repeat them on every view
 _REGION_RE = re.compile(r"[a-z]{2}(-[a-z]+)+-[0-9]")  # as the pod inspector's AUDIT_REGIONS
 
@@ -188,21 +189,50 @@ ROUTES = ("/healthz", "/", "/api/graph")
 
 def make_handler(settings: Settings, page: str, collect=None, store: Store | None = None):
     lock = threading.Lock()
-    cache = {"value": None, "at": 0.0}
+    cache = {"value": None, "at": 0.0, "failed_at": None}
     chunks = corpus.load(_corpus_root())  # the corpus is in the image: load it once
     by_id = {chunk.chunk_id: chunk for chunk in chunks}
+    # One lock per learner, held from the daily-limit check to the stored message, so parallel asks can't pass the
+    # limit (the UI runs one replica).
+    learner_locks: dict[int, threading.Lock] = {}
+    learner_locks_guard = threading.Lock()
+
+    def _learner_lock(learner_id: int) -> threading.Lock:
+        with learner_locks_guard:
+            return learner_locks.setdefault(learner_id, threading.Lock())
 
     def get_graph() -> dict:
         """The cached graph for the tutor's context (collected when stale); no graph without a collector."""
         if collect is None:
             return {"graphs": []}
-        with lock:
-            if cache["value"] is None or time.monotonic() - cache["at"] >= CACHE_SECONDS:
-                try:
-                    cache["value"], cache["at"] = collect(), time.monotonic()
-                except Exception:  # noqa: BLE001 - the tutor still answers from the notes without the graph
-                    return {"graphs": []}
+
+        def last_good() -> dict:
+            return cache["value"] if cache["value"] is not None else {"graphs": []}
+
+        def fresh() -> bool:
+            return cache["value"] is not None and time.monotonic() - cache["at"] < CACHE_SECONDS
+
+        def failed_recently() -> bool:
+            return cache["failed_at"] is not None and time.monotonic() - cache["failed_at"] < GRAPH_RETRY_SECONDS
+
+        if fresh():
             return cache["value"]
+        if failed_recently():  # a collect just failed: don't make every question wait for AWS again
+            return last_good()
+        if not lock.acquire(blocking=False):  # a collect is running (one at a time): answer now, don't wait for it
+            return last_good()
+        try:
+            if fresh() or failed_recently():  # it changed while we took the lock
+                return last_good()
+            try:
+                value = collect()
+            except Exception:  # noqa: BLE001 - the tutor still answers from the notes and the last good graph
+                cache["failed_at"] = time.monotonic()
+                return last_good()
+            cache["value"], cache["at"], cache["failed_at"] = value, time.monotonic(), None
+            return value
+        finally:
+            lock.release()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "aws-assist-ui"
@@ -339,9 +369,7 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
                 return self._send(409, {"error": "already answered"})
             correct = choice == check["answer_index"]
             domain, service = message.answer["exam_domain"], message.answer["services"][0]
-            seen = next((row for row in store.progress(learner.id) if (row["domain"], row["service"]) == (domain, service)),
-                        {"quiz_correct": 0, "quiz_total": 0})
-            store.record_quiz(learner.id, domain, service, seen["quiz_correct"] + (1 if correct else 0), seen["quiz_total"] + 1)
+            store.add_quiz_result(learner.id, domain, service, correct)  # one atomic increment in the store
             return self._send(200, {"correct": correct, "answer_index": check["answer_index"],
                                     "explanation": check.get("explanation", "")})
 
@@ -430,6 +458,11 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
             question = body.get("question")
             if not isinstance(question, str) or not 1 <= len(question) <= QUESTION_MAX or not question.strip():
                 return self._send(400, {"error": f"question must be 1 to {QUESTION_MAX} characters"})
+            lock = _learner_lock(learner.id)
+            with lock:
+                return self._ask_locked(learner, conversation, question)
+
+        def _ask_locked(self, learner, conversation, question):
             if store.questions_today(learner.id) >= settings.tutor_daily_limit:
                 return self._send(429, {"error": "daily question limit reached"})
             history = store.list_messages(learner.id, conversation.id)
@@ -640,6 +673,8 @@ def make_handler(settings: Settings, page: str, collect=None, store: Store | Non
         def log_message(self, format, *args):
             pass
 
+    Handler._learner_lock = staticmethod(_learner_lock)  # for offline tests
+    Handler.get_graph = staticmethod(get_graph)
     return Handler
 
 

@@ -12,6 +12,7 @@ import hmac
 import itertools
 import re
 import secrets
+import threading
 import time
 import uuid
 from contextlib import contextmanager
@@ -132,6 +133,10 @@ class Store:
     def record_quiz(self, learner_id: int, domain: str, service: str, quiz_correct: int, quiz_total: int) -> None:
         raise NotImplementedError
 
+    def add_quiz_result(self, learner_id: int, domain: str, service: str, correct: bool) -> None:
+        """One more answer (and one more right answer when correct) for the learner's (domain, service), atomically."""
+        raise NotImplementedError
+
 
 class MemoryStore(Store):
     """Everything in dicts, for tests. Same rules as PostgresStore: names checked, tokens hashed, rows per learner."""
@@ -142,6 +147,7 @@ class MemoryStore(Store):
         self._conversations: dict[UUID, Conversation] = {}
         self._messages: list[Message] = []
         self._progress: dict[tuple[int, str, str], dict] = {}
+        self._quiz_lock = threading.Lock()
         self._ids = itertools.count(1)
         self._message_ids = itertools.count(1)
         self._sessions: dict[str, tuple[int | None, bool, float]] = {}  # token hash -> (learner id, admin, expires)
@@ -283,6 +289,13 @@ class MemoryStore(Store):
     def record_quiz(self, learner_id: int, domain: str, service: str, quiz_correct: int, quiz_total: int) -> None:
         self._progress[(learner_id, domain, service)] = {
             "quiz_correct": quiz_correct, "quiz_total": quiz_total, "last_seen": datetime.now(timezone.utc)}
+
+    def add_quiz_result(self, learner_id: int, domain: str, service: str, correct: bool) -> None:
+        with self._quiz_lock:
+            row = next((r for r in self.progress(learner_id) if (r["domain"], r["service"]) == (domain, service)),
+                       {"quiz_correct": 0, "quiz_total": 0})
+            self.record_quiz(learner_id, domain, service, row["quiz_correct"] + (1 if correct else 0),
+                             row["quiz_total"] + 1)
 
 
 class PostgresStore(Store):
@@ -475,3 +488,14 @@ class PostgresStore(Store):
                 "VALUES (%s, %s, %s, %s, %s, now()) ON CONFLICT (learner_id, domain, service) DO UPDATE SET "
                 "quiz_correct = EXCLUDED.quiz_correct, quiz_total = EXCLUDED.quiz_total, last_seen = now()",
                 (learner_id, domain, service, quiz_correct, quiz_total))
+
+    def add_quiz_result(self, learner_id: int, domain: str, service: str, correct: bool) -> None:
+        with self._tx(learner_id, False) as cur:
+            cur.execute(  # one statement: parallel answers each add one, none overwrites another
+                "INSERT INTO progress (learner_id, domain, service, quiz_correct, quiz_total, last_seen) "
+                "VALUES (%s, %s, %s, %s, 1, now()) "
+                "ON CONFLICT (learner_id, domain, service) "
+                "DO UPDATE SET quiz_correct = progress.quiz_correct + EXCLUDED.quiz_correct, "
+                "quiz_total = progress.quiz_total + 1, "
+                "last_seen = now()",
+                (learner_id, domain, service, 1 if correct else 0))

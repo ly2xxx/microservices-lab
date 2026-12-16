@@ -106,8 +106,13 @@ def _content(response: dict):
 def _parse_tool_plan(response: dict) -> ToolPlan:
     """The calls the model asked for: known tools only, dict args only, at most the first three."""
     content = _content(response)
-    raw = json.loads(content) if isinstance(content, str) else content
-    if not isinstance(raw, dict):
+    if not isinstance(content, str) or not content.strip():
+        return ToolPlan()
+    try:
+        raw = json.loads(content)
+    except (TypeError, ValueError):  # prose instead of JSON: no tools, answer from the notes
+        return ToolPlan()
+    if not isinstance(raw, dict) or not isinstance(raw.get("calls"), list):
         return ToolPlan()
     calls = []
     for entry in raw.get("calls", [])[:3]:
