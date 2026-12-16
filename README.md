@@ -110,11 +110,12 @@ server: see [aws-assist-mcp/README.md](aws-assist-mcp/README.md) for its six too
 
 Every **Deploy** run installs it in namespace `aws-assist` (`aws-assist-ui/deploy/up.sh`) and **Destroy** removes it
 (`aws-assist-ui/deploy/down.sh`). Its AWS access is its own read-only EKS Pod Identity role
-(`aws_iam_role.aws_assist_ui`); it never calls the Kubernetes API. Login and exposure are the pod inspector's: with
-`DEPLOY_PROFILE` `dev` (the default) and `LITELLM_MASTER_KEY` set, it gets an internet-facing NLB and the run prints
-`AWS assist UI: http://<host>/` (log in with any user name and `LITELLM_MASTER_KEY`), with a warning that it is public
-over plain HTTP; otherwise reach it with `kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80`. Its NLB
-costs about $0.40 a day plus its public IPs.
+(`aws_iam_role.aws_assist_ui`); it never calls the Kubernetes API. It is public only over HTTPS: with
+`DEPLOY_PROFILE` `dev` (the default), `LITELLM_MASTER_KEY` set and the variable `AWS_ASSIST_UI_CERT_ARN` naming an
+ACM certificate, it gets an internet-facing NLB on port 443 with that certificate and the run prints
+`AWS assist UI: https://<host>/`; create a DNS CNAME from the certificate's name to that host. Without a certificate
+(or with `DEPLOY_PROFILE=production`) there is no public load balancer, and the run says so; reach it with
+`kubectl port-forward -n aws-assist svc/aws-assist-ui 8080:80`. The NLB costs about $0.40 a day plus its public IPs.
 
 
 ## Logs

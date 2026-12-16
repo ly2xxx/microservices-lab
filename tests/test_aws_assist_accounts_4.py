@@ -96,8 +96,10 @@ def test_logout_posts_and_returns_to_login():
 
 def test_readme_documents_login_logout_basic_auth_and_plain_http_caveat():
     text = README.read_text(encoding="utf-8")
-    for part in ("## Login and logout", "POST /api/login", "POST /api/logout", "Basic auth still works for scripts",
-                 "as exposed as Basic credentials"):
+    for part in ("## Login and logout", "POST /api/login", "POST /api/logout", "Basic auth still works for scripts"):
+        assert part in text, part
+    # The plain-HTTP caveat gave way to HTTPS (docs/aws-assist-frontend.md#piece-1).
+    for part in ("HTTPS", "ACM certificate", "CNAME", "port-forward"):
         assert part in text, part
 
 
