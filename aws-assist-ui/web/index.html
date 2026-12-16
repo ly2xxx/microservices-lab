@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AWS Assist</title>
+<style>
+  :root { --bg: #f6f7f9; --panel: #fff; --text: #1d2430; --muted: #5b6575; --line: #dde1e7; --accent: #2563eb;
+          --edge: #8a94a3; --warn: #b00020;
+          --internet: #6b7280; --eip: #0d9488; --load_balancer: #7c3aed; --nat_gateway: #ea580c;
+          --k8s_service: #2563eb; --instance: #16a34a; --volume: #ca8a04; --eks_cluster: #4f46e5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #11151b; --panel: #181e26; --text: #e3e8ef; --muted: #96a0ae; --line: #2b333e; --accent: #6ea0ff;
+            --edge: #5d6775; --warn: #ff6b81; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 17px; margin: 0 8px 0 0; }
+  h2 { font-size: 14px; margin: 0 0 8px; }
+  label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+  select, button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+                   border-radius: 6px; padding: 4px 8px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .muted { color: var(--muted); }
+  #errors { margin: 0 16px; }
+  #errors div { margin-top: 8px; padding: 6px 10px; border-radius: 6px; color: var(--warn); border: 1px solid var(--warn); }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 12px 16px; align-items: start; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-width: 0; }
+  #diagram-wrap { overflow-x: auto; overflow-y: hidden; padding: 0; }
+  #diagram { display: block; min-width: max-content; }
+  #diagram .column-title { fill: var(--muted); font-size: 12px; font-weight: 600; text-anchor: middle; }
+  .edge { fill: none; stroke: var(--edge); stroke-width: 1.5; opacity: .8; }
+  .edge.highlight { stroke: var(--accent); stroke-width: 3; opacity: 1; }
+  .edge-label { fill: var(--accent); font-size: 11px; font-weight: 600; text-anchor: middle; paint-order: stroke;
+                stroke: var(--panel); stroke-width: 4px; display: none; }
+  .edge-label.highlight { display: inline; }  /* labels show for the selected box's links only */
+  .node { cursor: pointer; }
+  .node rect { fill: var(--panel); stroke: currentColor; stroke-width: 1.5; }
+  .node .stripe { stroke: none; fill: currentColor; }
+  .node .name { fill: var(--text); font-size: 12px; font-weight: 600; }
+  .node .sub { fill: var(--muted); font-size: 11px; }
+  .node.flagged rect.box { stroke: #b00020; stroke: var(--warn); stroke-width: 3; }
+  .node.flagged .sub { fill: var(--warn); }
+  .node.selected rect.box { stroke-width: 4; }
+  .node.dim rect.box { stroke-opacity: .3; }  /* the box stays opaque, so lines never show through it */
+  .node.dim text, .node.dim .stripe { fill-opacity: .35; }
+  #detail-body dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 10px; margin: 8px 0; }
+  #detail-body dt { color: var(--muted); }
+  #detail-body dd { margin: 0; overflow-wrap: anywhere; }
+  #detail-body ul { margin: 4px 0 0; padding-left: 18px; }
+  .flag { color: var(--warn); font-weight: 600; }
+  #legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+  #legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 5px;
+                         border-radius: 2px; border: 2px solid var(--swatch); vertical-align: -1px; }
+  .tabs { display: inline-flex; gap: 4px; }
+  .tabs button[aria-selected="true"] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  /* One grid for the workspace: <main> lends its children to it (display: contents), so the chat after </main> sits
+     right under the diagram while the detail panel spans both rows beside them. */
+  #diagram-view { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 12px; padding: 12px 16px;
+    align-items: start; }
+  #diagram-view > main { display: contents; }
+  #diagram-view > #errors { grid-column: 1 / -1; }
+  #diagram-view #diagram-wrap { grid-column: 1; grid-row: 2; }
+  #diagram-view #detail { grid-column: 2; grid-row: 2 / span 2; }
+  #diagram-view > #chat { grid-column: 1; grid-row: 3; }
+  #chat #tutor-main { border: 0; padding: 0; background: none; }
+  #history-close, #admin-close { float: right; }
+  #learner-list li.error { color: var(--warn); }
+  #admin-drawer, #history-drawer { position: fixed; top: 0; right: 0; height: 100vh; width: min(340px, 100vw); overflow-y: auto;
+    background: var(--panel, var(--bg)); border-left: 1px solid var(--line, #ccc); padding: 12px; z-index: 10;
+    box-shadow: -4px 0 12px rgba(0, 0, 0, 0.2); }
+  #conversation-list { list-style: none; margin: 8px 0 0; padding: 0; }
+  #conversation-list button { width: 100%; text-align: left; margin-top: 4px; }
+  #conversation-list button.open { border-color: var(--accent); }
+  #progress-rows { margin: 6px 0 0; padding-left: 18px; }
+  #messages article { border-top: 1px solid var(--line); padding: 10px 0; }
+  #messages article:first-child { border-top: 0; }
+  .question { font-weight: 600; margin: 0 0 6px; }
+  .answer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin: 10px 0 4px; }
+  .answer ul, .answer dl { margin: 0; padding-left: 18px; }
+  .answer dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; padding-left: 0; }
+  .answer dt { color: var(--muted); }
+  .answer dd { margin: 0; }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--accent); color: var(--accent); }
+  .answer fieldset { border: 1px solid var(--line); border-radius: 6px; margin: 4px 0; }
+  .answer fieldset label { display: flex; color: var(--text); margin: 2px 0; }
+  .node-link { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; }
+  #ask { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+  #question { font: inherit; width: 100%; min-height: 64px; padding: 6px; color: var(--text); background: var(--panel);
+              border: 1px solid var(--line); border-radius: 6px; }
+  #explain { margin-top: 10px; }
+  #learner-list { list-style: none; margin: 8px 0 0; padding: 0; }
+  #learner-list li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+  #learner-name { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
+                  border-radius: 6px; padding: 4px 8px; }
+  #learner-token { display: block; margin-top: 6px; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) {
+    main { grid-template-columns: 1fr; padding: 8px; }
+    #diagram-view { grid-template-columns: 1fr; padding: 8px; }
+    #diagram-view #diagram-wrap, #diagram-view #detail, #diagram-view > #chat { grid-column: 1; grid-row: auto; }
+    header { padding: 8px; }
+  }
+</style>
+<style>
+body.login-only > :not(#login):not(#session-bar) { display: none !important; }
+</style>
+</head>
+<body>
+<form id="login" hidden>
+  <label for="login-name">Name</label>
+  <input id="login-name" name="name" autocomplete="username" required>
+  <label for="login-password">Password</label>
+  <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+  <button id="login-submit" type="submit">Log in</button>
+  <p id="login-error" role="alert"></p>
+</form>
+<header id="session-bar" hidden>
+  <span id="whoami"></span>
+  <button id="logout" type="button">Log out</button>
+</header>
+<header>
+  <h1>AWS Assist</h1>
+  <button id="history-toggle" type="button" aria-expanded="false" aria-controls="history-drawer" hidden>History</button>
+  <button id="admin-toggle" type="button" aria-expanded="false" aria-controls="admin-drawer" hidden>Learners</button>
+  <label>Region <select id="region"></select></label>
+  <button id="refresh" type="button">Refresh</button>
+  <span id="generated" class="muted"></span>
+</header>
+<div id="diagram-view">
+<div id="errors"></div>
+<main>
+  <section id="diagram-wrap">
+    <svg id="diagram" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="AWS infrastructure diagram"></svg>
+  </section>
+  <section id="detail">
+    <h2>Details</h2>
+    <div id="detail-body" class="muted">Click a box to see its details and connections. Every line is a link AWS
+      records: a public IP's network interface, a load balancer's targets, a volume attachment, a tag.</div>
+    <div id="legend">
+      <span style="--swatch: var(--internet)">internet</span>
+      <span style="--swatch: var(--eip)">public IP</span>
+      <span style="--swatch: var(--load_balancer)">load balancer</span>
+      <span style="--swatch: var(--nat_gateway)">NAT gateway</span>
+      <span style="--swatch: var(--k8s_service)">Kubernetes Service</span>
+      <span style="--swatch: var(--instance)">node (EC2)</span>
+      <span style="--swatch: var(--volume)">volume</span>
+      <span style="--swatch: var(--eks_cluster)">EKS cluster</span>
+      <span style="--swatch: var(--warn)">flagged (idle, unattached, no targets, unhealthy, stopped)</span>
+    </div>
+  </section>
+</section>
+</main>
+<section id="chat" hidden>
+  <section id="tutor-main">
+    <div id="messages" class="muted">Start a conversation, or pick one, then ask about an AWS component.</div>
+    <form id="ask" hidden>
+      <textarea id="question" maxlength="2000" placeholder="Ask about an AWS component, e.g. When would I use an NLB instead of an ALB?"></textarea>
+      <button id="send" type="submit">Ask</button>
+      <span id="ask-status" class="muted"></span>
+    </form>
+  </section>
+</div>
+  <aside id="admin-drawer" hidden>
+    <button id="admin-close" type="button">Close</button>
+    <div id="learners" hidden>
+      <h2>Learners</h2>
+      <form id="add-learner-form">
+        <input id="learner-name" placeholder="name, e.g. alice" maxlength="32" autocomplete="off">
+        <button id="add-learner" type="submit">Add</button>
+      </form>
+      <output id="learner-token" class="muted"></output>
+      <ul id="learner-list"></ul>
+      <label for="view-as">View as</label>
+      <select id="view-as"><option value="">— pick a learner —</option></select>
+      <div id="view-as-banner" hidden></div>
+    </div>
+  </aside>
+  <aside id="history-drawer" hidden>
+    <button id="history-close" type="button">Close</button>
+    <div id="progress">
+      <h2>Progress (SAA-C03)</h2>
+      <ul id="progress-rows" class="muted"></ul>
+    </div>
+    <div id="conversations">
+      <h2>Conversations</h2>
+      <label><input type="checkbox" id="practice"> Practice</label>
+      <label for="mode">Mode <select id="mode">
+        <option value="learn" selected>learn</option>
+        <option value="quiz">quiz</option>
+        <option value="compare">compare</option>
+        <option value="explain">explain</option>
+      </select></label>
+      <button id="new-conversation" type="button">New</button>
+      <ul id="conversation-list"></ul>
+    </div>
+  </aside>
+<script>
+/*@app*/</script>
+</body>
+</html>
