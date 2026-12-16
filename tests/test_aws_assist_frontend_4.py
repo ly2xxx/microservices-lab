@@ -1,0 +1,92 @@
+"""AWS assist front-end piece 4: the page builds from TypeScript (docs/aws-assist-frontend.md#piece-4)."""
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import pytest  # noqa: F401
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "aws-assist-ui" / "web"
+PAGE = ROOT / "aws-assist-ui" / "index.html"
+ORDER = ["errors", "layout", "tutor", "accounts", "drawers", "main"]
+IMPORT_EXPORT = re.compile(r"^\s*(import|export)\b", re.M)
+
+
+def _json(name):
+    return json.loads((WEB / name).read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- phase 1: the package, config, template, build
+
+def test_package_json_pins_and_scripts():
+    package = _json("package.json")
+    assert package["name"] == "aws-assist-ui-web"
+    assert package["private"] is True
+    assert package["type"] == "module"
+    assert package["devDependencies"] == {"typescript": "7.0.2", "@types/node": "22.20.8"}
+    assert package["scripts"] == {"build": "tsc -p . && node build.mjs", "test": "tsc -p . && node build.mjs --check"}
+    assert "dependencies" not in package
+
+
+def test_package_lock_pins_typescript_and_types_node():
+    packages = _json("package-lock.json")["packages"]
+    assert packages[""]["devDependencies"] == {"typescript": "7.0.2", "@types/node": "22.20.8"}
+    assert packages["node_modules/typescript"]["version"] == "7.0.2"
+    assert packages["node_modules/@types/node"]["version"] == "22.20.8"
+
+
+def test_tsconfig_options():
+    config = _json("tsconfig.json")
+    options = config["compilerOptions"]
+    assert options["target"] == "ES2022"
+    assert options["lib"] == ["ES2022", "DOM"]
+    assert options["rootDir"] == "src"
+    assert options["outDir"] == "dist"
+    assert options["strict"] is False
+    assert options["skipLibCheck"] is True
+    assert options["types"] == []
+    assert config["include"] == ["src"]
+
+
+def test_web_gitignore_lists_node_modules_and_dist():
+    lines = {line.strip() for line in (WEB / ".gitignore").read_text(encoding="utf-8").splitlines()}
+    assert {"node_modules/", "dist/"} <= lines
+
+
+def test_template_has_app_placeholder_and_single_script():
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    assert html.count("<script") == 1
+    assert html.count("</script>") == 1
+    assert "<script src" not in html
+    assert "<link" not in html
+    assert re.search(r"<script>(.*?)</script>", html, re.S).group(1).strip() == "/*@app*/"
+
+
+def _source(name):
+    return (WEB / "src" / f"{name}.ts").read_text(encoding="utf-8")
+
+
+def _assert_global_script(text):
+    assert not IMPORT_EXPORT.search(text)
+    assert not text.startswith('"use strict";')
+
+
+def test_errors_and_layout_sources_are_global_scripts():
+    errors, layout = _source("errors"), _source("layout")
+    for text in (errors, layout):
+        _assert_global_script(text)
+    for name in ("learnerListError", "errorText"):
+        assert f"function {name}(" in errors, name
+    for name in ("COLUMN_ORDER", "SVG_NS"):
+        assert f"const {name} =" in layout, name
+    for name in ("layout", "neighbours", "graphForRegion", "subtitle", "shorten", "nodeAnchorText", "regionOfNode"):
+        assert f"function {name}(" in layout, name
+
+
+def test_build_mjs_order_and_replacer():
+    text = (WEB / "build.mjs").read_text(encoding="utf-8")
+    assert 'const ORDER = ["errors", "layout", "tutor", "accounts", "drawers", "main"];' in text
+    assert 'replace("/*@app*/", () =>' in text
+    assert not re.search(r"^\s*export\b", text, re.M)  # a CLI: it exports nothing
