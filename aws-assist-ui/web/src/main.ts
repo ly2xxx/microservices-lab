@@ -5,17 +5,48 @@ if (typeof document !== "undefined") {
   let current: Graph | null = null;
   let currentMe: Me | null = null;
   let openConversationId: string | null = null;
-  // A 401 from any read: the page's own login form (the server sends no Basic challenge to this page).
-  function showLogin() {
+  // A 401 from any read: the page's own login form (the server sends no Basic challenge to this page), saying why
+  // when someone was logged in (loginMessage); logout comes here too. Nothing of the last account stays.
+  function showLogin(message: string = ""): void {
     const form = document.getElementById("login");
     if (form) form.hidden = false;
-    const bar = document.getElementById("session-bar");
-    if (bar) bar.hidden = true;
+    if (message !== "") $("login-error").textContent = message;
     document.body.classList.add("login-only");
     for (const id of ["learners", "progress", "conversations", "tutor-main"]) {
       const view = document.getElementById(id);
       if (view) view.hidden = true;
     }
+    clearViews();
+  }
+  // Every view back to empty: no one named, no history, no learners, drawers shut.
+  function clearViews(): void {
+    currentMe = null;
+    openConversationId = null;
+    $("identity").hidden = true;
+    $("logout").hidden = true;
+    $("chat").hidden = true;
+    $("history-toggle").hidden = true;
+    $("admin-toggle").hidden = true;
+    $("identity-name").textContent = "";
+    $("identity-role").textContent = "";
+    $("learner-token").textContent = "";
+    $("ask-status").textContent = "";
+    $("messages").replaceChildren();
+    $("conversation-list").replaceChildren();
+    $("progress-rows").replaceChildren();
+    $("learner-list").replaceChildren();
+    ($("view-as") as HTMLSelectElement).value = "";
+    closeAdminDrawer();
+    closeHistoryDrawer();
+  }
+  // The header's chip: who is logged in (and whom an admin views as), with Log out beside it.
+  function renderIdentity(): void {
+    const chip = identityChip(currentMe, selectedLearnerName(document));
+    $("identity").hidden = chip === null;
+    $("identity-name").textContent = chip ? chip.name : "";
+    $("identity-role").textContent = chip ? chip.role : "";
+    $("view-as-stop").hidden = !(chip && chip.readOnly);
+    $("logout").hidden = chip === null;
   }
   async function api<T = any>(path: string, options: any = {}): Promise<T> {
     const headers = new Headers((options && options.headers) || {});
@@ -28,7 +59,7 @@ if (typeof document !== "undefined") {
     }
     const response = await fetch(path, { ...init, headers });
     if (loginView(null, response.status) === "login") {
-      showLogin();
+      showLogin(loginMessage(currentMe, response.status));
     }
     let body = null;
     try { body = await response.json(); } catch (e) { /* not JSON */ }
@@ -401,11 +432,7 @@ if (typeof document !== "undefined") {
       loadConversations();
       loadProgress();
     }
-    const label = whoLabel(currentMe);
-    const who = document.getElementById("whoami");
-    if (who) who.textContent = label;
-    const bar = document.getElementById("session-bar");
-    if (bar) bar.hidden = label === "";
+    renderIdentity();
   }
   // ---------------------------------------------------------------- the admin's learners
   function learnerRow(learner: LearnerRow) {
@@ -472,6 +499,7 @@ if (typeof document !== "undefined") {
     list.replaceChildren();
     for (const learner of learners) list.appendChild(learnerRow(learner));
     populateViewAs(document, learners);  // every learner, disabled ones too
+    renderIdentity();  // the view-as choice may have gone with the reload
   }
   async function addLearner(name: string) {
     const output = $("learner-token");
@@ -496,7 +524,7 @@ if (typeof document !== "undefined") {
       const response = await fetch(refresh ? "/api/graph?refresh=1" : "/api/graph",
                                    { cache: "no-store", headers: { "X-Requested-With": "aws-assist-ui" } });
       if (loginView(null, response.status) === "login") {
-        showLogin();
+        showLogin(loginMessage(currentMe, response.status));
         $("generated").textContent = "";
         return;
       }
@@ -556,6 +584,7 @@ if (typeof document !== "undefined") {
   });
   $("view-as").addEventListener("change", (event: Event) => {
     applyViewAs(document, (event.target as HTMLSelectElement).value);
+    renderIdentity();
     if ((event.target as HTMLSelectElement).value) closeAdminDrawer();  // the learner's chat comes into sight
     openConversationId = null;
     $("messages").replaceChildren(element("p", "Pick a conversation to read it.", "muted"));
@@ -563,6 +592,11 @@ if (typeof document !== "undefined") {
       loadProgress();
       loadConversations();
     }
+  });
+  // Stop viewing as: back to the admin's own view, as if "— pick a learner —" were chosen.
+  $("view-as-stop").addEventListener("click", () => {
+    ($("view-as") as HTMLSelectElement).value = "";
+    $("view-as").dispatchEvent(new Event("change"));
   });
   $("add-learner-form").addEventListener("submit", (event: SubmitEvent) => {
     event.preventDefault();
@@ -604,7 +638,7 @@ if (typeof document !== "undefined") {
       try {
         await api("/api/logout", { method: "POST" });
       } catch (failure: any) {  // the session may still be live: say so rather than look logged out
-        document.getElementById("whoami").textContent = "Log out failed: " + failure.message
+        $("identity-role").textContent = "Log out failed: " + failure.message
           + (failure.request_id ? " (request " + failure.request_id + ")" : "");
         return;
       }

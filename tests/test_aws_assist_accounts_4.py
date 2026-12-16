@@ -39,18 +39,18 @@ def test_who_label_admin_learner_missing():
 def test_index_html_has_login_form_and_session_controls():
     html = INDEX.read_text(encoding="utf-8")
     assert '<form id="login" hidden>' in html
-    for part in ('id="login-name"', 'id="login-password"', 'id="login-submit"', 'id="login-error"', 'id="whoami"',
-                 'id="logout"'):
+    for part in ('id="login-name"', 'id="login-password"', 'id="login-submit"', 'id="login-error"', 'id="identity"',
+                 'id="identity-name"', 'id="identity-role"', 'id="view-as-stop"', 'id="logout"'):
         assert part in html, part
     assert 'type="password"' in re.search(r'<input[^>]*id="login-password"[^>]*>', html).group(0)
 
 
 def test_index_html_login_state_css_hides_app_shell():
     html = INDEX.read_text(encoding="utf-8")
-    assert "body.login-only > :not(#login):not(#session-bar) { display: none !important; }" in html
+    assert "body.login-only > :not(#login) { display: none !important; }" in html
     body = html[html.index("<body>") + len("<body>"):]
     assert body.lstrip().startswith('<form id="login" hidden>')
-    assert '</form>\n<header id="session-bar" hidden>' in body
+    assert '</form>\n<header>' in body
 
 
 # Phase 2: the wiring and the README.
@@ -66,9 +66,12 @@ def test_api_401_shows_login_and_hides_views():
     assert 'loginView(null, response.status) === "login"' in html
     assert "showLogin();" in html
     assert 'document.body.classList.add("login-only");' in html
-    block = html[html.index("function showLogin()"):html.index("async function api(")]
+    start = html.index("function showLogin(")
+    block = html[start:html.index("\n    }\n", start) + 6]  # showLogin, to its closing brace in the page's block
     for view in ("learners", "progress", "conversations", "tutor-main"):
         assert f'"{view}"' in block, view
+    assert 'if (message !== "")' in block  # a failed login's own error stays
+    assert block.rstrip().removesuffix("}").rstrip().endswith("clearViews();")
 
 
 def test_login_submit_posts_login_and_reloads_state():
@@ -80,12 +83,12 @@ def test_login_submit_posts_login_and_reloads_state():
         assert part in html, part
 
 
-def test_load_me_labels_whoami_and_shows_session_bar():
+def test_load_me_calls_render_identity():
     html = INDEX.read_text(encoding="utf-8")
-    for part in ("const label = whoLabel(currentMe);", 'const who = document.getElementById("whoami");',
-                 "who.textContent = label", 'const bar = document.getElementById("session-bar");',
-                 'bar.hidden = label === ""'):
-        assert part in html, part
+    load_me = html[html.index("async function loadMe()"):]
+    load_me = load_me[:load_me.index("\n    }\n")]
+    assert "renderIdentity();" in load_me
+    assert "whoami" not in load_me and "session-bar" not in load_me
 
 
 def test_logout_posts_and_returns_to_login():

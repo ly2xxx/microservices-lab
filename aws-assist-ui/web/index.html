@@ -97,6 +97,28 @@
   #learner-name { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line);
                   border-radius: 6px; padding: 4px 8px; }
   #learner-token { display: block; margin-top: 6px; overflow-wrap: anywhere; font-family: ui-monospace, monospace; }
+  #login {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(360px, calc(100vw - 32px));
+    margin: 12vh auto 0;
+    padding: 24px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  #login h2 {
+    margin: 0 0 8px;
+  }
+  #identity {
+    display: inline-flex;
+    gap: 6px;
+  }
+  #identity-role {
+    border-radius: 999px;
+    background: var(--muted);
+  }
   [hidden] { display: none !important; }
   @media (max-width: 760px) {
     main { grid-template-columns: 1fr; padding: 8px; }
@@ -106,24 +128,23 @@
   }
 </style>
 <style>
-body.login-only > :not(#login):not(#session-bar) { display: none !important; }
+body.login-only > :not(#login) { display: none !important; }
 </style>
 </head>
 <body>
 <form id="login" hidden>
+  <h2>Log in to AWS Assist</h2>
   <label for="login-name">Name</label>
   <input id="login-name" name="name" autocomplete="username" required>
-  <label for="login-password">Password</label>
+  <label for="login-password">Token</label>
   <input id="login-password" name="password" type="password" autocomplete="current-password" required>
   <button id="login-submit" type="submit">Log in</button>
   <p id="login-error" role="alert"></p>
 </form>
-<header id="session-bar" hidden>
-  <span id="whoami"></span>
-  <button id="logout" type="button">Log out</button>
-</header>
 <header>
   <h1>AWS Assist</h1>
+  <span id="identity" hidden><strong id="identity-name"></strong><span id="identity-role"></span><button id="view-as-stop" type="button" hidden>Stop viewing</button></span>
+  <button id="logout" type="button" hidden>Log out</button>
   <button id="history-toggle" type="button" aria-expanded="false" aria-controls="history-drawer" hidden>History</button>
   <button id="admin-toggle" type="button" aria-expanded="false" aria-controls="admin-drawer" hidden>Learners</button>
   <label>Region <select id="region"></select></label>
