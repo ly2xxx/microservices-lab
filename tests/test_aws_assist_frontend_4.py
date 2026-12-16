@@ -107,7 +107,8 @@ DECLARATIONS = {
               "explainQuestion"],
     "accounts": ["loginView", "whoLabel", "viewAsQuery", "viewAsOptions", "viewAsVisibility", "viewAsBannerText",
                  "applyViewAs", "populateViewAs", "selectedLearnerName", "learnerQuery", "tokenMessage",
-                 "tokenConfirm", "tokenPath", "newTokenButtonLabel", "applyTokenReset", "requestNewToken"],
+                 "tokenConfirm", "tokenPath", "newTokenButtonLabel", "applyTokenReset", "identityChip", "SESSION_ENDED",
+                 "loginMessage", "roleLabel", "isOwnRow", "requestNewToken"],
     "drawers": ["setDrawerOpen", "closeAdminDrawer", "closeHistoryDrawer", "openAdminDrawer", "openHistoryDrawer"],
 }
 TOP_LEVEL = re.compile(r"^(?:async function|function|const) (\w+)", re.M)

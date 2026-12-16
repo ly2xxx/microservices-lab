@@ -123,10 +123,6 @@ interface ApiError extends Error {
   request_id?: string;
 }
 
-interface ApiOptions extends Omit<RequestInit, "body"> {
-  body?: unknown;
-}
-
 // Every id the page asks for is in its own markup (web/index.html), so here getElementById gives an element. The
 // overload merges into the DOM's Document and is chosen first; code that may run without that markup (the drawers,
 // applyViewAs on a stand-in document) still checks for null.

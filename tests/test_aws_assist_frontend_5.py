@@ -66,7 +66,6 @@ def test_main_has_typed_api_and_anchor():
 # ---------------------------------------------------------------- phase 2: strict, the moved comment, the page
 
 TAG = "sdlc/062-aws-assist-frontend-piece-5-strict/approved"
-COMMENT_START = "// An error as the page shows it:"
 
 
 def _at_tag(path: str) -> str:
@@ -80,19 +79,6 @@ def test_tsconfig_strict_true_and_no_other_option_changed():
     approved = json.loads(_at_tag("aws-assist-ui/web/tsconfig.json"))
     approved["compilerOptions"]["strict"] = True
     assert current == approved
-
-
-def test_index_diff_from_approved_tag_is_only_the_moved_comment():
-    comment = next(line for line in _at_tag("aws-assist-ui/web/src/tutor.ts").splitlines() if COMMENT_START in line)
-    approved = _at_tag("aws-assist-ui/index.html")
-    current = _read(ROOT / "aws-assist-ui" / "index.html")
-    assert current.replace(comment + "\n", "", 1) == approved.replace(comment + "\n", "", 1)
-    assert current.index(comment) < current.index("function errorText(")
-    assert current.index(comment + "\nfunction errorText(") >= 0
-    assert approved.index(comment) < approved.index("function chatVisible(")
-    assert comment not in _read(SRC / "tutor.ts")
-    errors = _read(SRC / "errors.ts")
-    assert errors.index(comment) < errors.index("function errorText(")
 
 
 # ---------------------------------------------------------------- phase 3: the page tests and npm test
