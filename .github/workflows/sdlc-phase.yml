@@ -15,5 +15,8 @@ jobs:
   phase:
     uses: ly2xxx/.github/.github/workflows/sdlc-phase.yml@main
     with:
+      # The default install (requirements-dev.txt) plus the AWS assist page's TypeScript toolchain, which the
+      # page's Verify blocks and tests run (npm --prefix aws-assist-ui/web test); skipped where it does not exist yet.
+      install-command: uv pip install -r requirements-dev.txt && if [ -f aws-assist-ui/web/package-lock.json ]; then npm --prefix aws-assist-ui/web ci; fi
       # The same test suite as sdlc.yml.
       test-command: npm --prefix video-streaming ci && npm --prefix video-streaming test

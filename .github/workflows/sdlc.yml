@@ -72,6 +72,9 @@ jobs:
       model: ${{ vars.OLLAMA_MODEL }}
       think: ${{ vars.OLLAMA_THINK }}
       ollama-host: ${{ vars.OLLAMA_HOST }}
+      # The default install (requirements-dev.txt) plus the AWS assist page's TypeScript toolchain, which the
+      # page's Verify blocks and tests run (npm --prefix aws-assist-ui/web test); skipped where it does not exist yet.
+      install-command: uv pip install -r requirements-dev.txt && if [ -f aws-assist-ui/web/package-lock.json ]; then npm --prefix aws-assist-ui/web ci; fi
       # The whole test suite; it must fail when it finds no tests.
       test-command: npm --prefix video-streaming ci && npm --prefix video-streaming test
       build-wait-minutes: 180
